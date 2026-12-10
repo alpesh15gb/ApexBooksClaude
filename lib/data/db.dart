@@ -1,0 +1,203 @@
+import 'package:drift/drift.dart';
+import 'package:drift_flutter/drift_flutter.dart';
+
+part 'db.g.dart';
+
+class Parties extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get name => text()();
+
+  /// customer, supplier or both
+  TextColumn get partyType => text().withDefault(const Constant('customer'))();
+  TextColumn get phone => text().withDefault(const Constant(''))();
+  TextColumn get email => text().withDefault(const Constant(''))();
+  TextColumn get gstin => text().withDefault(const Constant(''))();
+  TextColumn get stateCode => text().withDefault(const Constant(''))();
+  TextColumn get billingAddress => text().withDefault(const Constant(''))();
+  TextColumn get shippingAddress => text().withDefault(const Constant(''))();
+
+  /// Positive: party owes us (to receive). Negative: we owe them (to pay).
+  RealColumn get openingBalance => real().withDefault(const Constant(0))();
+  DateTimeColumn get openingDate => dateTime().withDefault(currentDateAndTime)();
+  RealColumn get creditLimit => real().withDefault(const Constant(0))();
+  IntColumn get creditDays => integer().withDefault(const Constant(0))();
+  BoolColumn get isActive => boolean().withDefault(const Constant(true))();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+}
+
+class Items extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get name => text()();
+
+  /// product or service
+  TextColumn get itemType => text().withDefault(const Constant('product'))();
+  TextColumn get code => text().withDefault(const Constant(''))();
+  TextColumn get hsn => text().withDefault(const Constant(''))();
+  TextColumn get unit => text().withDefault(const Constant('PCS'))();
+  TextColumn get category => text().withDefault(const Constant(''))();
+  RealColumn get salePrice => real().withDefault(const Constant(0))();
+  BoolColumn get salePriceInclTax => boolean().withDefault(const Constant(false))();
+  RealColumn get purchasePrice => real().withDefault(const Constant(0))();
+  BoolColumn get purchasePriceInclTax => boolean().withDefault(const Constant(false))();
+  RealColumn get mrp => real().withDefault(const Constant(0))();
+  RealColumn get taxRate => real().withDefault(const Constant(0))();
+  RealColumn get openingStock => real().withDefault(const Constant(0))();
+  RealColumn get lowStockAlert => real().withDefault(const Constant(0))();
+  TextColumn get description => text().withDefault(const Constant(''))();
+  BoolColumn get isActive => boolean().withDefault(const Constant(true))();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+}
+
+class Accounts extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get name => text()();
+
+  /// cash or bank
+  TextColumn get kind => text().withDefault(const Constant('bank'))();
+  TextColumn get bankName => text().withDefault(const Constant(''))();
+  TextColumn get accountNumber => text().withDefault(const Constant(''))();
+  TextColumn get ifsc => text().withDefault(const Constant(''))();
+  TextColumn get upiId => text().withDefault(const Constant(''))();
+  RealColumn get openingBalance => real().withDefault(const Constant(0))();
+  BoolColumn get isActive => boolean().withDefault(const Constant(true))();
+}
+
+@DataClassName('Txn')
+class Txns extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  /// [TxnType.name]
+  TextColumn get type => text()();
+  TextColumn get prefix => text().withDefault(const Constant(''))();
+  IntColumn get number => integer().withDefault(const Constant(0))();
+
+  /// Free reference: supplier bill no, original invoice no, cheque no.
+  TextColumn get refNo => text().withDefault(const Constant(''))();
+  DateTimeColumn get date => dateTime()();
+  DateTimeColumn get dueDate => dateTime().nullable()();
+  IntColumn get partyId => integer().nullable().references(Parties, #id)();
+  TextColumn get partyName => text().withDefault(const Constant(''))();
+  TextColumn get partyGstin => text().withDefault(const Constant(''))();
+  TextColumn get partyPhone => text().withDefault(const Constant(''))();
+  TextColumn get billingAddress => text().withDefault(const Constant(''))();
+  TextColumn get shippingAddress => text().withDefault(const Constant(''))();
+  TextColumn get placeOfSupply => text().withDefault(const Constant(''))();
+  BoolColumn get interState => boolean().withDefault(const Constant(false))();
+  RealColumn get gross => real().withDefault(const Constant(0))();
+  RealColumn get discount => real().withDefault(const Constant(0))();
+  RealColumn get taxable => real().withDefault(const Constant(0))();
+  RealColumn get cgst => real().withDefault(const Constant(0))();
+  RealColumn get sgst => real().withDefault(const Constant(0))();
+  RealColumn get igst => real().withDefault(const Constant(0))();
+  RealColumn get additionalCharges => real().withDefault(const Constant(0))();
+  RealColumn get roundOff => real().withDefault(const Constant(0))();
+  RealColumn get total => real().withDefault(const Constant(0))();
+
+  /// Amount received or paid at the time of the document.
+  RealColumn get paid => real().withDefault(const Constant(0))();
+  IntColumn get accountId => integer().nullable().references(Accounts, #id)();
+  IntColumn get toAccountId => integer().nullable().references(Accounts, #id)();
+  TextColumn get paymentMode => text().withDefault(const Constant('Cash'))();
+  TextColumn get category => text().withDefault(const Constant(''))();
+  TextColumn get notes => text().withDefault(const Constant(''))();
+  TextColumn get terms => text().withDefault(const Constant(''))();
+
+  /// active, converted or cancelled
+  TextColumn get status => text().withDefault(const Constant('active'))();
+  IntColumn get linkedTxnId => integer().nullable()();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+}
+
+class TxnLines extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get txnId =>
+      integer().references(Txns, #id, onDelete: KeyAction.cascade)();
+  IntColumn get itemId => integer().nullable().references(Items, #id)();
+  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
+  TextColumn get name => text()();
+  TextColumn get description => text().withDefault(const Constant(''))();
+  TextColumn get hsn => text().withDefault(const Constant(''))();
+  TextColumn get unit => text().withDefault(const Constant(''))();
+  RealColumn get qty => real().withDefault(const Constant(1))();
+  RealColumn get rate => real().withDefault(const Constant(0))();
+  RealColumn get discountPercent => real().withDefault(const Constant(0))();
+  RealColumn get discount => real().withDefault(const Constant(0))();
+  RealColumn get taxRate => real().withDefault(const Constant(0))();
+  BoolColumn get priceIncludesTax => boolean().withDefault(const Constant(false))();
+  RealColumn get taxable => real().withDefault(const Constant(0))();
+  RealColumn get cgst => real().withDefault(const Constant(0))();
+  RealColumn get sgst => real().withDefault(const Constant(0))();
+  RealColumn get igst => real().withDefault(const Constant(0))();
+  RealColumn get total => real().withDefault(const Constant(0))();
+}
+
+class StockAdjustments extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get itemId =>
+      integer().references(Items, #id, onDelete: KeyAction.cascade)();
+  DateTimeColumn get date => dateTime()();
+
+  /// Signed quantity: positive adds stock, negative removes it.
+  RealColumn get qty => real()();
+  TextColumn get note => text().withDefault(const Constant(''))();
+}
+
+class AppSettings extends Table {
+  TextColumn get key => text()();
+  TextColumn get value => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {key};
+}
+
+@DriftDatabase(tables: [
+  Parties,
+  Items,
+  Accounts,
+  Txns,
+  TxnLines,
+  StockAdjustments,
+  AppSettings,
+])
+class AppDatabase extends _$AppDatabase {
+  AppDatabase(super.e);
+
+  /// Opens the on-device database (SQLite on mobile/desktop, WASM on web).
+  factory AppDatabase.open() => AppDatabase(
+        driftDatabase(
+          name: 'apexbooks',
+          web: DriftWebOptions(
+            sqlite3Wasm: Uri.parse('sqlite3.wasm'),
+            driftWorker: Uri.parse('drift_worker.js'),
+          ),
+        ),
+      );
+
+  @override
+  int get schemaVersion => 1;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        onCreate: (m) async {
+          await m.createAll();
+          await into(accounts).insert(
+              AccountsCompanion.insert(name: 'Cash in Hand', kind: const Value('cash')));
+        },
+        beforeOpen: (details) async {
+          await customStatement('PRAGMA foreign_keys = ON');
+        },
+      );
+
+  /// Id of the default cash account (created on first run).
+  Future<int> cashAccountId() async {
+    final row = await (select(accounts)
+          ..where((a) => a.kind.equals('cash'))
+          ..orderBy([(a) => OrderingTerm.asc(a.id)])
+          ..limit(1))
+        .getSingleOrNull();
+    if (row != null) return row.id;
+    return into(accounts).insert(
+        AccountsCompanion.insert(name: 'Cash in Hand', kind: const Value('cash')));
+  }
+}
