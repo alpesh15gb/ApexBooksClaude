@@ -55,7 +55,7 @@ class _PartyDetail extends ConsumerWidget {
           title: Text(p.name),
           actions: [
             IconButton(
-              tooltip: 'Share statement',
+              tooltip: '$shareVerb statement',
               icon: const Icon(Icons.picture_as_pdf_outlined),
               onPressed: () async {
                 final business = await ref.read(businessProvider.future);

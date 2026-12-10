@@ -115,7 +115,7 @@ class _Detail extends ConsumerWidget {
                 Expanded(
                   child: OutlinedButton.icon(
                     icon: const Icon(Icons.share_outlined),
-                    label: const Text('Share PDF'),
+                    label: Text('$shareVerb PDF'),
                     onPressed: () async =>
                         shareDocumentPdf(await ref.read(businessProvider.future), doc),
                   ),

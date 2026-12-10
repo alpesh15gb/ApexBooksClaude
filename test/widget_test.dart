@@ -53,4 +53,22 @@ void main() {
     expect(find.text('Net sales'), findsWidgets);
     await db.close();
   });
+
+  testWidgets('wide windows use a side menu', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final db = memoryDb();
+    await db.batch((b) => b.insertAll(db.appSettings, [
+          AppSettingsCompanion.insert(key: 'business.name', value: 'Shree Traders'),
+          AppSettingsCompanion.insert(key: 'business.stateCode', value: '27'),
+        ]));
+    await pumpApp(tester, db);
+    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
+    await tester.tap(find.descendant(of: find.byType(NavigationRail), matching: find.text('Items')));
+    await tester.pumpAndSettle();
+    expect(find.text('Add Item'), findsOneWidget);
+    await db.close();
+  });
 }

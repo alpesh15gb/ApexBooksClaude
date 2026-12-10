@@ -78,7 +78,7 @@ class QuickActionGrid extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: LayoutBuilder(builder: (context, c) {
-        final perRow = c.maxWidth > 600 ? 6 : 4;
+        final perRow = c.maxWidth > 1000 ? 8 : (c.maxWidth > 600 ? 6 : 4);
         final w = c.maxWidth / perRow;
         return Wrap(
           children: [for (final t in tiles) SizedBox(width: w, child: t)],

@@ -9,13 +9,13 @@ final NumberFormat _inrCompact =
 final NumberFormat _qty = NumberFormat('#,##,##0.###', 'en_IN');
 
 /// ₹1,23,456.78
-String inr(num value) => _inr.format(value);
+String inr(num value) => _inr.format(value == 0 ? 0 : value);
 
 /// 1,23,456.78 (no symbol)
-String inrPlain(num value) => _inrPlain.format(value).trim();
+String inrPlain(num value) => _inrPlain.format(value == 0 ? 0 : value).trim();
 
 /// ₹1,23,457 (rounded, no paise)
-String inrRound(num value) => _inrCompact.format(value);
+String inrRound(num value) => _inrCompact.format(value == 0 ? 0 : value);
 
 /// Short form for dashboards: ₹1.2L, ₹3.4Cr, ₹12.5K
 String inrShort(num value) {

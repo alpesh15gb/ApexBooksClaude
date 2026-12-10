@@ -1,7 +1,8 @@
 # ApexBooks
 
 GST billing, inventory and accounting for Indian small businesses, built with Flutter.
-ApexBooks works fully offline: all data is stored on the device in SQLite.
+ApexBooks runs on Android, iOS, Windows, macOS, Linux and the web, and works fully offline:
+all data is stored on the device in SQLite.
 
 It follows the everyday flows that Indian billing apps have made familiar (quick sale from a
 big button, party ledgers with "to collect / to pay", items with HSN and stock, one-tap
@@ -51,25 +52,50 @@ myBillBook or Swipe.
 - Dashboard with receivable, payable, cash and bank, this month's sales, purchases and expenses, 6-month sales chart, overdue and low-stock alerts
 - Light and dark themes, ₹ formatting with lakh/crore grouping
 - Backup to a JSON file and restore
+- Desktop and tablet layout: side menu on wide windows, screens centred at a readable width,
+  PDFs, CSVs and backups saved through a Save dialog, Ctrl+N for a new sale and Ctrl+1 to Ctrl+5
+  to switch sections
 
 ## Getting started
 
-Requirements: Flutter 3.50 or newer (Dart 3.14), the Android SDK for Android builds, Xcode for iOS.
+Requirements: Flutter 3.50 or newer (Dart 3.14). Each platform also needs its own tools:
+
+| Platform | Build on | Extra tools |
+| --- | --- | --- |
+| Android | any OS | Android SDK (Android Studio) and JDK 17 |
+| iOS, macOS | a Mac | Xcode and CocoaPods |
+| Windows | Windows | Visual Studio 2022 with "Desktop development with C++" |
+| Linux | Linux | `clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev` |
+| Web | any OS | none |
 
 ```bash
 flutter pub get
-flutter run            # on a connected device or emulator
-flutter run -d chrome  # in the browser
+flutter run              # on a connected phone or emulator
+flutter run -d windows   # or -d macos, -d linux
+flutter run -d chrome    # in the browser
 ```
 
-Builds:
+Release builds:
 
 ```bash
-flutter build apk --release
-flutter build appbundle --release
+flutter build apk --release        # Android APK
+flutter build appbundle --release  # Android App Bundle for the Play Store
 flutter build ios --release
+flutter build windows --release
+flutter build macos --release
+flutter build linux --release
 flutter build web --release
 ```
+
+The Android release build is signed with the debug key until you add your own keystore in
+`android/app/build.gradle.kts`. Use your own key before publishing to the Play Store.
+
+### Builds on GitHub
+
+`.github/workflows/build.yml` runs `flutter analyze` and the tests on every push to `main`, then
+builds Android (APK), Linux, Windows, macOS, iOS (unsigned, as a compile check) and web. The
+Android, Linux, Windows, macOS and web builds can be downloaded from the run's **Artifacts**
+section on the Actions tab.
 
 The database code in `lib/data/db.g.dart` is generated and committed. After changing tables in
 `lib/data/db.dart`, regenerate it:
@@ -113,6 +139,14 @@ changes, so balances and reports are always in step with the latest entry.
 - Profit and loss values goods sold at each item's current purchase price, excluding GST.
 - GST reports are working summaries to check before filing on the GST portal. They do not cover
   reverse charge, exports, imports or opening ITC.
+
+## Where data is stored
+
+- Android and iOS: the app's documents folder.
+- Windows: `%APPDATA%\in.apexbooks\ApexBooks`.
+- macOS: `~/Library/Containers/in.apexbooks.apexbooks/Data/Library/Application Support/in.apexbooks.apexbooks`.
+- Linux: `~/.local/share/in.apexbooks.apexbooks`.
+- Web: the browser's storage for the site.
 
 ## Web notes
 

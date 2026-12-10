@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
@@ -22,9 +24,44 @@ String _safe(String s) => s.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
 String documentFileName(TxnWithLines doc) =>
     '${_safe(doc.type.shortLabel)}_${_safe(docNumber(doc.txn))}.pdf';
 
+/// True on Windows, macOS and Linux, where files are saved instead of shared.
+bool get isDesktop =>
+    !kIsWeb &&
+    const {TargetPlatform.linux, TargetPlatform.macOS, TargetPlatform.windows}.contains(defaultTargetPlatform);
+
+/// Label for the share action: desktop saves the file, mobile opens the share sheet.
+String get shareVerb => isDesktop ? 'Save' : 'Share';
+
+/// Hands a generated file to the user: a save dialog on desktop, the share
+/// sheet on mobile and a download on the web.
+Future<void> deliverFile(Uint8List bytes, String filename, String mime) async {
+  if (isDesktop) {
+    final ext = filename.contains('.') ? filename.split('.').last : null;
+    await FilePicker.saveFile(
+      fileName: filename,
+      bytes: bytes,
+      mimeType: mime,
+      dialogTitle: 'Save $filename',
+      darwinOptions: DarwinOptions(saveExtensions: ext == null ? null : [ext]),
+      windowsOptions: WindowsOptions(saveExtensions: ext == null ? null : [ext]),
+      linuxOptions: LinuxOptions(saveExtensions: ext == null ? null : [ext]),
+    );
+    return;
+  }
+  if (mime == 'application/pdf') {
+    await Printing.sharePdf(bytes: bytes, filename: filename);
+    return;
+  }
+  await SharePlus.instance.share(ShareParams(
+    files: [XFile.fromData(bytes, mimeType: mime, name: filename)],
+    fileNameOverrides: [filename],
+    subject: filename,
+  ));
+}
+
 Future<void> shareDocumentPdf(BusinessProfile b, TxnWithLines doc) async {
   final bytes = await buildDocumentPdf(b, doc, await loadPdfFonts());
-  await Printing.sharePdf(bytes: bytes, filename: documentFileName(doc));
+  await deliverFile(bytes, documentFileName(doc), 'application/pdf');
 }
 
 Future<void> printDocumentPdf(BusinessProfile b, TxnWithLines doc) async {
@@ -37,7 +74,7 @@ Future<void> printDocumentPdf(BusinessProfile b, TxnWithLines doc) async {
 
 Future<void> sharePartyStatement(BusinessProfile b, Party p, List<LedgerEntry> entries) async {
   final bytes = await buildStatementPdf(b, p, entries, await loadPdfFonts());
-  await Printing.sharePdf(bytes: bytes, filename: 'Statement_${_safe(p.name)}.pdf');
+  await deliverFile(bytes, 'Statement_${_safe(p.name)}.pdf', 'application/pdf');
 }
 
 String _csvCell(Object? v) {
@@ -52,10 +89,5 @@ String toCsv(List<List<Object?>> rows) =>
     rows.map((r) => r.map(_csvCell).join(',')).join('\n');
 
 Future<void> shareTextFile(String filename, String content, {String mime = 'text/csv'}) async {
-  final bytes = Uint8List.fromList(utf8.encode(content));
-  await SharePlus.instance.share(ShareParams(
-    files: [XFile.fromData(bytes, mimeType: mime, name: filename)],
-    fileNameOverrides: [filename],
-    subject: filename,
-  ));
+  await deliverFile(Uint8List.fromList(utf8.encode(content)), filename, mime);
 }

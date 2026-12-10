@@ -35,6 +35,7 @@ void main() {
       expect(inr(1234567.8), '₹12,34,567.80');
       expect(inrPlain(100000), '1,00,000.00');
       expect(inrShort(250000), '₹2.50L');
+      expect(inr(-0.0), '₹0.00');
     });
   });
 

@@ -1,5 +1,7 @@
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:path_provider/path_provider.dart';
 
 part 'db.g.dart';
 
@@ -160,6 +162,11 @@ class AppSettings extends Table {
   StockAdjustments,
   AppSettings,
 ])
+bool get _isDesktop =>
+    !kIsWeb &&
+    const {TargetPlatform.linux, TargetPlatform.macOS, TargetPlatform.windows}
+        .contains(defaultTargetPlatform);
+
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
@@ -167,6 +174,12 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.open() => AppDatabase(
         driftDatabase(
           name: 'apexbooks',
+          native: DriftNativeOptions(
+            // Desktop keeps app data in the per-user app data folder
+            // (e.g. ~/.local/share, %APPDATA%, ~/Library/Application Support)
+            // rather than the Documents folder, which may not exist on Linux.
+            databaseDirectory: _isDesktop ? getApplicationSupportDirectory : null,
+          ),
           web: DriftWebOptions(
             sqlite3Wasm: Uri.parse('sqlite3.wasm'),
             driftWorker: Uri.parse('drift_worker.js'),

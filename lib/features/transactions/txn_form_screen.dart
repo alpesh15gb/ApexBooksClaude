@@ -394,7 +394,7 @@ class _TxnFormScreenState extends ConsumerState<TxnFormScreen> {
               ),
               OutlinedButton(
                 onPressed: _saving ? null : () => _save(share: true),
-                child: const Text('Save & Share'),
+                child: Text('Save & $shareVerb'),
               ),
               const SizedBox(width: 8),
               FilledButton(
