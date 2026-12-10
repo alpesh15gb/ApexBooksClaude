@@ -1,4 +1,4 @@
-package `in`.apexbooks.apexbooks
+package com.apexbooks.app
 
 import io.flutter.embedding.android.FlutterActivity
 

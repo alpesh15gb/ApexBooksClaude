@@ -87,6 +87,7 @@ flutter build linux --release
 flutter build web --release
 ```
 
+The Android app ID is `com.apexbooks.app`; the other platforms use `in.apexbooks.apexbooks`.
 The Android release build is signed with the debug key until you add your own keystore in
 `android/app/build.gradle.kts`. Use your own key before publishing to the Play Store.
 
