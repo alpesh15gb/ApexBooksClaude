@@ -4,12 +4,8 @@ import '../../data/txn_type.dart';
 import '../nav.dart';
 import '../transactions/txn_tile.dart';
 
-Future<void> showQuickCreate(BuildContext context) => showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (ctx) => const QuickCreateSheet(),
-    );
+/// Opens the app-wide Create menu (kept for older call sites).
+Future<void> showQuickCreate(BuildContext context) => showCreateMenu(context);
 
 class QuickCreateSheet extends StatelessWidget {
   const QuickCreateSheet({super.key});

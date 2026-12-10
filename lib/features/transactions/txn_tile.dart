@@ -8,28 +8,11 @@ import '../../data/providers.dart';
 import '../../data/txn_type.dart';
 import '../../widgets/common.dart';
 import '../nav.dart';
+import '../../ui/doc_style.dart';
+export '../../ui/doc_style.dart';
 
-IconData iconFor(TxnType t) => switch (t) {
-      TxnType.saleInvoice => Icons.receipt_long,
-      TxnType.estimate => Icons.request_quote_outlined,
-      TxnType.deliveryChallan => Icons.local_shipping_outlined,
-      TxnType.saleReturn => Icons.assignment_return_outlined,
-      TxnType.paymentIn => Icons.south_west,
-      TxnType.purchaseBill => Icons.shopping_cart_outlined,
-      TxnType.purchaseOrder => Icons.assignment_outlined,
-      TxnType.purchaseReturn => Icons.keyboard_return,
-      TxnType.paymentOut => Icons.north_east,
-      TxnType.expense => Icons.account_balance_wallet_outlined,
-      TxnType.otherIncome => Icons.savings_outlined,
-      TxnType.transfer => Icons.swap_horiz,
-    };
 
-Color colorFor(TxnType t) => switch (t) {
-      TxnType.saleInvoice || TxnType.paymentIn || TxnType.otherIncome => AppColors.positive,
-      TxnType.purchaseBill || TxnType.paymentOut || TxnType.expense => AppColors.negative,
-      TxnType.saleReturn || TxnType.purchaseReturn => AppColors.warning,
-      _ => AppColors.brand,
-    };
+
 
 class TxnTile extends StatelessWidget {
   const TxnTile({super.key, required this.txn, required this.snapshot, this.showType = true});

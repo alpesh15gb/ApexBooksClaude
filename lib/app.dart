@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/theme.dart';
 import 'data/providers.dart';
-import 'features/home/home_shell.dart';
+import 'app/shell.dart';
 import 'widgets/responsive.dart';
 import 'features/onboarding/business_form_screen.dart';
 import 'widgets/common.dart';
@@ -40,7 +40,7 @@ class _RootGate extends ConsumerWidget {
     return AsyncBody(
       value: business,
       builder: (b) => b.isSetUp
-          ? const HomeShell()
+          ? const AppShell()
           : const WideFrame(maxWidth: 720, child: BusinessFormScreen(onboarding: true)),
     );
   }

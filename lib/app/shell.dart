@@ -1,0 +1,494 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../data/providers.dart';
+import '../data/txn_type.dart';
+import '../features/nav.dart';
+import '../ui/ui.dart';
+import '../widgets/responsive.dart';
+import 'command_palette.dart';
+import 'sections.dart';
+
+/// The app frame.
+///
+/// Desktop and tablets (width >= 840): a sidebar with search, Create and the
+/// sections; each section has its own navigator, so screens opened from it
+/// stay inside the content pane and keep their back stack when you switch.
+///
+/// Phones: a bottom bar with Home, Sales, a raised Create button, Parties
+/// and More. Screens opened from a tab cover the bar.
+///
+/// Shortcuts: Ctrl/Cmd K search, Ctrl/Cmd N new sale, Ctrl/Cmd 1-7 sections.
+class AppShell extends ConsumerStatefulWidget {
+  const AppShell({super.key});
+
+  @override
+  ConsumerState<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends ConsumerState<AppShell> {
+  final _navKeys = {for (final s in AppSection.values) s: GlobalKey<NavigatorState>()};
+  final _built = <AppSection>{};
+
+  /// Context to open new screens from: the current section's navigator on
+  /// desktop, the shell itself on phones.
+  BuildContext get _host {
+    final s = ref.read(sectionProvider);
+    return (isWide(context) ? _navKeys[s]?.currentContext : null) ?? context;
+  }
+
+  void _go(AppSection s) {
+    final cur = ref.read(sectionProvider);
+    if (cur == s) {
+      // Tapping the current section again returns to its first screen.
+      _navKeys[s]?.currentState?.popUntil((r) => r.isFirst);
+    }
+    ref.read(sectionProvider.notifier).go(s);
+  }
+
+  void _newSale() => openNewTxn(_host, TxnType.saleInvoice);
+  void _search() => showCommandPalette(context, host: _host);
+  void _create() => showCreateMenu(context, host: _host);
+
+  Map<ShortcutActivator, VoidCallback> get _shortcuts {
+    final order = AppSection.values.where((s) => s != AppSection.more).toList();
+    return {
+      for (final meta in [false, true]) ...{
+        SingleActivator(LogicalKeyboardKey.keyK, control: !meta, meta: meta): _search,
+        SingleActivator(LogicalKeyboardKey.keyN, control: !meta, meta: meta): _newSale,
+        for (var i = 0; i < order.length && i < 9; i++)
+          SingleActivator(LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i), control: !meta, meta: meta):
+              () => _go(order[i]),
+      },
+    };
+  }
+
+  Widget _sectionNavigator(AppSection s) => Navigator(
+        key: _navKeys[s],
+        onGenerateRoute: (_) => PageRouteBuilder(
+          pageBuilder: (_, _, _) => s.build(),
+          transitionDuration: Duration.zero,
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final section = ref.watch(sectionProvider);
+    final wide = isWide(context);
+
+    if (wide) {
+      final current = section == AppSection.more ? AppSection.home : section;
+      _built.add(current);
+      final order = AppSection.values.where((s) => s != AppSection.more).toList();
+      return CallbackShortcuts(
+        bindings: _shortcuts,
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            body: Row(children: [
+              _Sidebar(
+                key: const Key('sidebar'),
+                current: current,
+                extended: MediaQuery.sizeOf(context).width >= 1200,
+                onSelect: _go,
+                onSearch: _search,
+                onCreate: _create,
+              ),
+              Expanded(
+                child: IndexedStack(
+                  index: order.indexOf(current),
+                  children: [
+                    for (final s in order)
+                      _built.contains(s)
+                          ? HeroMode(enabled: s == current, child: _sectionNavigator(s))
+                          : const SizedBox.shrink(),
+                  ],
+                ),
+              ),
+            ]),
+          ),
+        ),
+      );
+    }
+
+    final tabs = AppSection.mobileTabs;
+    final current = tabs.contains(section) ? section : AppSection.home;
+    _built.add(current);
+    return CallbackShortcuts(
+      bindings: _shortcuts,
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          extendBody: false,
+          body: IndexedStack(
+            index: tabs.indexOf(current),
+            children: [for (final s in tabs) _built.contains(s) ? s.build() : const SizedBox.shrink()],
+          ),
+          bottomNavigationBar: _BottomBar(
+            key: const Key('bottom-bar'),
+            current: current,
+            onSelect: _go,
+            onCreate: _create,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- sidebar
+
+class _Sidebar extends ConsumerWidget {
+  const _Sidebar({
+    super.key,
+    required this.current,
+    required this.extended,
+    required this.onSelect,
+    required this.onSearch,
+    required this.onCreate,
+  });
+
+  final AppSection current;
+  final bool extended;
+  final ValueChanged<AppSection> onSelect;
+  final VoidCallback onSearch;
+  final VoidCallback onCreate;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final business = ref.watch(businessProvider).value;
+    final prefs = ref.watch(prefsProvider).value;
+    final dark = context.isDark;
+    final w = extended ? 248.0 : 80.0;
+
+    Widget item(AppSection s) => _NavItem(
+          section: s,
+          selected: s == current,
+          extended: extended,
+          onTap: () => onSelect(s),
+        );
+
+    return AnimatedContainer(
+      duration: Motion.medium,
+      curve: Motion.curve,
+      width: w,
+      decoration: BoxDecoration(
+        color: context.panel,
+        border: Border(right: BorderSide(color: context.line)),
+      ),
+      child: SafeArea(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(extended ? Space.lg : Space.md, Space.lg, Space.md, Space.md),
+            child: Row(children: [
+              const AppLogo(size: 36),
+              if (extended) ...[
+                const SizedBox(width: Space.md),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('ApexBooks', style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+                    Text(business?.name ?? '',
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
+                  ]),
+                ),
+              ],
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.xs),
+            child: extended
+                ? _SearchButton(onTap: onSearch)
+                : Tooltip(
+                    message: 'Search (Ctrl K)',
+                    child: IconButton.outlined(onPressed: onSearch, icon: const Icon(Icons.search_rounded)),
+                  ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.md, Space.sm),
+            child: extended
+                ? GradientButton(label: 'Create', icon: Icons.add_rounded, onPressed: onCreate, height: 46)
+                : Tooltip(
+                    message: 'Create',
+                    child: SizedBox(
+                      height: 48,
+                      child: GradientButton(label: '', icon: Icons.add_rounded, onPressed: onCreate, height: 48),
+                    ),
+                  ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: Space.md),
+              children: [
+                for (final (title, sections) in AppSection.sidebarGroups) ...[
+                  if (title != null && extended)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(Space.md, Space.lg, 0, Space.xs),
+                      child: Text(title.toUpperCase(),
+                          style: context.tt.labelSmall
+                              ?.copyWith(color: context.cs.onSurfaceVariant, letterSpacing: 1)),
+                    )
+                  else if (title != null)
+                    const Padding(padding: EdgeInsets.symmetric(vertical: Space.sm), child: Divider()),
+                  for (final s in sections) item(s),
+                ],
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(Space.md),
+            child: Column(children: [
+              item(AppSection.settings),
+              const SizedBox(height: Space.xs),
+              _NavButton(
+                icon: dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                label: dark ? 'Light mode' : 'Dark mode',
+                extended: extended,
+                onTap: () => ref
+                    .read(settingsRepoProvider)
+                    .set('app.theme', dark ? 'light' : 'dark'),
+                trailing: prefs?.themeMode == 'system' ? 'Auto' : null,
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  const _NavItem({required this.section, required this.selected, required this.extended, required this.onTap});
+  final AppSection section;
+  final bool selected;
+  final bool extended;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => _NavButton(
+        icon: selected ? section.selectedIcon : section.icon,
+        label: section.label,
+        selected: selected,
+        extended: extended,
+        onTap: onTap,
+      );
+}
+
+class _NavButton extends StatelessWidget {
+  const _NavButton({
+    required this.icon,
+    required this.label,
+    required this.extended,
+    required this.onTap,
+    this.selected = false,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool extended;
+  final bool selected;
+  final VoidCallback onTap;
+  final String? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = selected ? context.cs.primary : context.cs.onSurfaceVariant;
+    final tile = AnimatedContainer(
+      duration: Motion.fast,
+      margin: const EdgeInsets.symmetric(vertical: 2),
+      decoration: BoxDecoration(
+        color: selected ? context.cs.primaryContainer.withValues(alpha: context.isDark ? 0.6 : 0.8) : null,
+        borderRadius: BorderRadius.circular(Radii.md),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Radii.md),
+          onTap: onTap,
+          child: SizedBox(
+            height: 44,
+            child: Row(
+              mainAxisAlignment: extended ? MainAxisAlignment.start : MainAxisAlignment.center,
+              children: [
+                if (extended) const SizedBox(width: Space.md),
+                Icon(icon, size: 21, color: fg),
+                if (extended) ...[
+                  const SizedBox(width: Space.md),
+                  Expanded(
+                    child: Text(label,
+                        style: context.tt.labelLarge?.copyWith(
+                          color: selected ? context.cs.onSurface : context.cs.onSurfaceVariant,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        )),
+                  ),
+                  if (trailing != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: Space.md),
+                      child: Text(trailing!, style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant)),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    return extended ? tile : Tooltip(message: label, child: tile);
+  }
+}
+
+class _SearchButton extends StatelessWidget {
+  const _SearchButton({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: context.cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(Radii.md),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Radii.md),
+          onTap: onTap,
+          child: Container(
+            height: 42,
+            padding: const EdgeInsets.symmetric(horizontal: Space.md),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(Radii.md),
+              border: Border.all(color: context.line),
+            ),
+            child: Row(children: [
+              Icon(Icons.search_rounded, size: 19, color: context.cs.onSurfaceVariant),
+              const SizedBox(width: Space.sm),
+              Expanded(
+                child: Text('Search or jump to',
+                    style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant)),
+              ),
+              const KbdHint('Ctrl K'),
+            ]),
+          ),
+        ),
+      );
+}
+
+// ------------------------------------------------------------- bottom bar
+
+class _BottomBar extends StatelessWidget {
+  const _BottomBar({super.key, required this.current, required this.onSelect, required this.onCreate});
+  final AppSection current;
+  final ValueChanged<AppSection> onSelect;
+  final VoidCallback onCreate;
+
+  @override
+  Widget build(BuildContext context) {
+    final tabs = AppSection.mobileTabs;
+    Widget tab(AppSection s) {
+      final sel = s == current;
+      return Expanded(
+        child: InkResponse(
+          onTap: () => onSelect(s),
+          radius: 36,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            AnimatedContainer(
+              duration: Motion.fast,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              decoration: BoxDecoration(
+                color: sel ? context.cs.primaryContainer : Colors.transparent,
+                borderRadius: BorderRadius.circular(Radii.pill),
+              ),
+              child: Icon(sel ? s.selectedIcon : s.icon,
+                  size: 22, color: sel ? context.cs.primary : context.cs.onSurfaceVariant),
+            ),
+            const SizedBox(height: 4),
+            Text(s.label,
+                style: context.tt.labelSmall?.copyWith(
+                  color: sel ? context.cs.onSurface : context.cs.onSurfaceVariant,
+                  fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
+                )),
+          ]),
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: context.panel,
+        border: Border(top: BorderSide(color: context.line)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 68,
+          child: Row(children: [
+            tab(tabs[0]),
+            tab(tabs[1]),
+            Expanded(
+              child: Center(
+                child: Semantics(
+                  button: true,
+                  label: 'Create',
+                  child: Pressable(
+                    onTap: onCreate,
+                    scale: 0.92,
+                    child: Container(
+                      width: 54,
+                      height: 54,
+                      decoration: BoxDecoration(
+                        gradient: AppGradients.brand,
+                        borderRadius: BorderRadius.circular(18),
+                        boxShadow: Elevations.glow(AppColors.brand),
+                      ),
+                      child: const Icon(Icons.add_rounded, color: Colors.white, size: 30),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            tab(tabs[2]),
+            tab(tabs[3]),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// The ApexBooks mark: a gradient tile with an upward "A" stroke.
+class AppLogo extends StatelessWidget {
+  const AppLogo({super.key, this.size = 40});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          gradient: AppGradients.brand,
+          borderRadius: BorderRadius.circular(size * 0.3),
+          boxShadow: Elevations.glow(AppColors.brand),
+        ),
+        child: CustomPaint(painter: _LogoPainter()),
+      );
+}
+
+class _LogoPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size s) {
+    final p = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = s.width * 0.1
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final path = Path()
+      ..moveTo(s.width * 0.26, s.height * 0.74)
+      ..lineTo(s.width * 0.5, s.height * 0.26)
+      ..lineTo(s.width * 0.74, s.height * 0.74);
+    canvas.drawPath(path, p);
+    canvas.drawLine(Offset(s.width * 0.36, s.height * 0.56), Offset(s.width * 0.64, s.height * 0.56),
+        p..strokeWidth = s.width * 0.08);
+    canvas.drawCircle(Offset(s.width * 0.5, s.height * 0.26), s.width * 0.07, Paint()..color = const Color(0xFF5EEAD4));
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}

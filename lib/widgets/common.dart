@@ -3,29 +3,32 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/format.dart';
-import '../core/theme.dart';
 import '../data/books.dart';
+import '../ui/ui.dart';
 
 /// Shows data as soon as it exists, keeping the previous value while a
 /// dependency refreshes (no flashing spinners after every save).
 class AsyncBody<T> extends StatelessWidget {
-  const AsyncBody({super.key, required this.value, required this.builder});
+  const AsyncBody({super.key, required this.value, required this.builder, this.loading});
 
   final AsyncValue<T> value;
   final Widget Function(T data) builder;
+
+  /// Shown on first load; defaults to a shimmering list skeleton.
+  final Widget? loading;
 
   @override
   Widget build(BuildContext context) {
     if (value.hasValue) return builder(value.requireValue);
     if (value.hasError) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text('Something went wrong:\n${value.error}', textAlign: TextAlign.center),
-        ),
+      return EmptyIllustration(
+        icon: Icons.error_outline_rounded,
+        color: AppColors.negative,
+        title: 'Something went wrong',
+        message: '${value.error}',
       );
     }
-    return const Center(child: CircularProgressIndicator());
+    return loading ?? const SkeletonList(header: false);
   }
 }
 
@@ -44,33 +47,8 @@ class EmptyState extends StatelessWidget {
   final Widget? action;
 
   @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircleAvatar(
-              radius: 36,
-              backgroundColor: cs.primaryContainer,
-              child: Icon(icon, size: 36, color: cs.onPrimaryContainer),
-            ),
-            const SizedBox(height: 16),
-            Text(title, style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
-            if (message != null) ...[
-              const SizedBox(height: 6),
-              Text(message!,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: cs.onSurfaceVariant)),
-            ],
-            if (action != null) ...[const SizedBox(height: 16), action!],
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      EmptyIllustration(icon: icon, title: title, message: message, action: action);
 }
 
 class SectionTitle extends StatelessWidget {
@@ -80,15 +58,15 @@ class SectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 20, 8, 8),
+        padding: const EdgeInsets.fromLTRB(16, 24, 8, 10),
         child: Row(
           children: [
             Expanded(
               child: Text(text,
                   style: Theme.of(context)
                       .textTheme
-                      .titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w700, letterSpacing: 0.2)),
+                      .titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700)),
             ),
             ?trailing,
           ],
@@ -135,21 +113,13 @@ class StatusPill extends StatelessWidget {
 
   factory StatusPill.pay(PayStatus s) => switch (s) {
         PayStatus.paid => const StatusPill(label: 'Paid', color: AppColors.positive),
-        PayStatus.partial => const StatusPill(label: 'Partial', color: AppColors.warning),
-        PayStatus.unpaid => const StatusPill(label: 'Unpaid', color: AppColors.brand),
+        PayStatus.partial => const StatusPill(label: 'Partial', color: AppColors.sky),
+        PayStatus.unpaid => const StatusPill(label: 'Unpaid', color: AppColors.warning),
         PayStatus.overdue => const StatusPill(label: 'Overdue', color: AppColors.negative),
       };
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Text(label,
-            style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600)),
-      );
+  Widget build(BuildContext context) => Badge2(label, color: color);
 }
 
 class KeyValueRow extends StatelessWidget {
@@ -290,15 +260,7 @@ class SearchBox extends StatelessWidget {
   final bool autofocus;
 
   @override
-  Widget build(BuildContext context) => TextField(
-        autofocus: autofocus,
-        decoration: InputDecoration(
-          hintText: hint,
-          prefixIcon: const Icon(Icons.search),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(30)),
-        ),
-        onChanged: onChanged,
-      );
+  Widget build(BuildContext context) => SearchPill(hint: hint, onChanged: onChanged, autofocus: autofocus);
 }
 
 /// Simple colored square icon used on tiles.
@@ -309,18 +271,7 @@ class TileIcon extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) {
-    final c = color ?? Theme.of(context).colorScheme.primary;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: c.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Icon(icon, color: c, size: size * 0.55),
-    );
-  }
+  Widget build(BuildContext context) => IconBadge(icon, color: color, size: size);
 }
 
 /// Initials avatar for parties.
@@ -335,15 +286,26 @@ class InitialsAvatar extends StatelessWidget {
     final initials = parts.isEmpty
         ? '?'
         : (parts.first[0] + (parts.length > 1 ? parts[1][0] : '')).toUpperCase();
-    final palette = [
-      const Color(0xFF1F4FD1), const Color(0xFF138A4B), const Color(0xFFB7791F),
-      const Color(0xFF8E44AD), const Color(0xFFD03B3B), const Color(0xFF0E7C86),
-    ];
-    final color = palette[name.hashCode.abs() % palette.length];
-    return CircleAvatar(
-      radius: radius,
-      backgroundColor: color.withValues(alpha: 0.15),
-      child: Text(initials, style: TextStyle(color: color, fontWeight: FontWeight.w700)),
+    var h = 0;
+    for (final c in name.codeUnits) {
+      h = (h * 31 + c) & 0x7fffffff;
+    }
+    final color = AppColors.series[h % AppColors.series.length];
+    return Container(
+      width: radius * 2,
+      height: radius * 2,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [color.withValues(alpha: 0.22), color.withValues(alpha: 0.10)],
+        ),
+      ),
+      child: Text(initials,
+          style: TextStyle(
+              color: color, fontWeight: FontWeight.w700, fontSize: radius * 0.72, letterSpacing: 0.3)),
     );
   }
 }

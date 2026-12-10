@@ -155,8 +155,14 @@ The web build uses SQLite compiled to WebAssembly (`web/sqlite3.wasm` and `web/d
 so data persists in the browser's storage. Serve it over HTTPS (or localhost) for the best storage
 support.
 
+## Design
+
+The design system, navigation and the redesign plan are described in
+[docs/REDESIGN.md](docs/REDESIGN.md). Screens use the UI kit in `lib/ui/` (import `lib/ui/ui.dart`).
+
 ## Licence
 
 App code: all rights reserved by the repository owner unless a licence is added. The bundled
 DejaVu Sans font (used so the ₹ sign prints in PDFs) is under its own free licence, see
-`assets/fonts/DejaVu-LICENSE.txt`.
+`assets/fonts/DejaVu-LICENSE.txt`. The app's interface font, Inter, is under the SIL Open Font
+Licence 1.1, see `assets/fonts/inter/LICENSE-OFL.txt`.

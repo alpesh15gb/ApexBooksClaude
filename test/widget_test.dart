@@ -1,6 +1,8 @@
 import 'package:apexbooks/app.dart';
 import 'package:apexbooks/data/db.dart';
 import 'package:apexbooks/data/providers.dart';
+import 'package:apexbooks/ui/motion.dart';
+import 'package:flutter/services.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,6 +22,7 @@ Future<void> pumpApp(WidgetTester tester, AppDatabase db) async {
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  FadeSlideIn.enabled = false; // no looping shimmer or entrance animations in tests
 
   testWidgets('first launch asks for business details', (tester) async {
     final db = memoryDb();
@@ -37,15 +40,34 @@ void main() {
           AppSettingsCompanion.insert(key: 'business.gstin', value: '27AAPFU0939F1ZV'),
         ]));
     await pumpApp(tester, db);
-    expect(find.text('New Sale'), findsOneWidget);
+    final bar = find.byKey(const Key('bottom-bar'));
+    expect(bar, findsOneWidget);
 
-    for (final tab in ['Parties', 'Items', 'Reports', 'More']) {
-      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text(tab)));
+    for (final tab in ['Sales', 'Parties', 'More', 'Home']) {
+      await tester.tap(find.descendant(of: bar, matching: find.text(tab)));
       await tester.pumpAndSettle();
     }
-    expect(find.text('GSTR-1'), findsNothing); // Reports tab is no longer visible.
 
-    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Reports')));
+    // The centre button opens the Create menu.
+    await tester.tap(find.bySemanticsLabel('Create'));
+    await tester.pumpAndSettle();
+    expect(find.text('New sale invoice'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    // Ctrl K opens search.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('Search parties, items, invoices or type a command'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    // Reports open from More.
+    await tester.tap(find.descendant(of: bar, matching: find.text('More')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reports').last);
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Profit & Loss'), 200, scrollable: find.byType(Scrollable).last);
     await tester.tap(find.text('Profit & Loss'));
@@ -64,9 +86,10 @@ void main() {
           AppSettingsCompanion.insert(key: 'business.stateCode', value: '27'),
         ]));
     await pumpApp(tester, db);
-    expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.byType(NavigationBar), findsNothing);
-    await tester.tap(find.descendant(of: find.byType(NavigationRail), matching: find.text('Items')));
+    final sidebar = find.byKey(const Key('sidebar'));
+    expect(sidebar, findsOneWidget);
+    expect(find.byKey(const Key('bottom-bar')), findsNothing);
+    await tester.tap(find.descendant(of: sidebar, matching: find.text('Items')));
     await tester.pumpAndSettle();
     expect(find.text('Add Item'), findsOneWidget);
     await db.close();

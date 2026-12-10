@@ -1,0 +1,566 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../core/theme.dart';
+import '../widgets/responsive.dart';
+import 'charts.dart';
+import 'motion.dart';
+import 'surfaces.dart';
+
+/// Standard page layout: a large title header that collapses on scroll,
+/// optional actions, an optional sticky toolbar (search, filters) and a
+/// body made of slivers or a plain list of widgets.
+///
+/// On wide windows the content is centred with [maxWidth].
+class AppPage extends StatelessWidget {
+  const AppPage({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.actions = const [],
+    this.toolbar,
+    this.toolbarHeight = 64,
+    this.children,
+    this.slivers,
+    this.floatingActionButton,
+    this.bottomBar,
+    this.maxWidth = 1120,
+    this.leading,
+    this.onRefresh,
+    this.padding = const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.xxxl + 40),
+  }) : assert(children != null || slivers != null);
+
+  final String title;
+  final String? subtitle;
+  final List<Widget> actions;
+
+  /// Sticky area under the header, e.g. a SearchPill and FilterChipBar.
+  final Widget? toolbar;
+  final double toolbarHeight;
+  final List<Widget>? children;
+  final List<Widget>? slivers;
+  final Widget? floatingActionButton;
+  final Widget? bottomBar;
+  final double maxWidth;
+  final Widget? leading;
+  final Future<void> Function()? onRefresh;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = isWide(context);
+    final canPop = Navigator.of(context).canPop();
+    final content = <Widget>[
+      SliverAppBar(
+        pinned: true,
+        floating: false,
+        expandedHeight: subtitle == null ? 104 : 120,
+        leading: leading,
+        automaticallyImplyLeading: canPop,
+        actions: [...actions, const SizedBox(width: Space.sm)],
+        flexibleSpace: _CollapsingTitle(title: title, subtitle: subtitle, indent: canPop || leading != null),
+      ),
+      if (toolbar != null)
+        SliverPersistentHeader(
+          pinned: true,
+          delegate: _ToolbarDelegate(toolbar!, toolbarHeight, Theme.of(context).scaffoldBackgroundColor),
+        ),
+      if (children != null)
+        SliverPadding(
+          padding: padding,
+          sliver: SliverList.list(children: children!),
+        ),
+      ...?slivers,
+    ];
+
+    Widget scroll = CustomScrollView(slivers: content);
+    if (onRefresh != null) scroll = RefreshIndicator(onRefresh: onRefresh!, child: scroll);
+    if (wide) {
+      scroll = Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth), child: scroll),
+      );
+    }
+    return Scaffold(
+      body: scroll,
+      floatingActionButton: floatingActionButton,
+      bottomNavigationBar: bottomBar,
+    );
+  }
+}
+
+class _CollapsingTitle extends StatelessWidget {
+  const _CollapsingTitle({required this.title, this.subtitle, required this.indent});
+  final String title;
+  final String? subtitle;
+  final bool indent;
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = context.dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>();
+    final top = MediaQuery.paddingOf(context).top;
+    final min = (settings?.minExtent ?? kToolbarHeight);
+    final max = (settings?.maxExtent ?? 104);
+    final cur = settings?.currentExtent ?? max;
+    final t = ((cur - min) / (max - min)).clamp(0.0, 1.0);
+    final size = 17 + 11 * t;
+    final left = Space.lg + (indent ? 40 * (1 - t) : 0);
+    return Stack(children: [
+      Positioned(
+        left: left,
+        right: 120 * (1 - t) + Space.lg,
+        bottom: subtitle == null ? 14 + 4 * t : 12 + 4 * t,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.tt.headlineLarge?.copyWith(fontSize: size, letterSpacing: -0.4 - 0.4 * t)),
+            if (subtitle != null && t > 0.4)
+              Opacity(
+                opacity: ((t - 0.4) / 0.6).clamp(0, 1),
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
+                ),
+              ),
+          ],
+        ),
+      ),
+      SizedBox(height: top),
+    ]);
+  }
+}
+
+class _ToolbarDelegate extends SliverPersistentHeaderDelegate {
+  _ToolbarDelegate(this.child, this.height, this.bg);
+  final Widget child;
+  final double height;
+  final Color bg;
+
+  @override
+  double get minExtent => height;
+  @override
+  double get maxExtent => height;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) => Container(
+        color: bg,
+        padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.sm),
+        alignment: Alignment.centerLeft,
+        child: child,
+      );
+
+  @override
+  bool shouldRebuild(covariant _ToolbarDelegate old) =>
+      old.child != child || old.height != height || old.bg != bg;
+}
+
+/// Rounded search field.
+class SearchPill extends StatelessWidget {
+  const SearchPill({
+    super.key,
+    required this.hint,
+    this.onChanged,
+    this.controller,
+    this.autofocus = false,
+    this.trailing,
+    this.onTap,
+    this.readOnly = false,
+  });
+
+  final String hint;
+  final ValueChanged<String>? onChanged;
+  final TextEditingController? controller;
+  final bool autofocus;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final bool readOnly;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = BorderRadius.circular(Radii.pill);
+    OutlineInputBorder b(Color c, [double w = 1]) =>
+        OutlineInputBorder(borderRadius: r, borderSide: BorderSide(color: c, width: w));
+    return TextField(
+      controller: controller,
+      autofocus: autofocus,
+      readOnly: readOnly,
+      onTap: onTap,
+      onChanged: onChanged,
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        hintText: hint,
+        prefixIcon: const Icon(Icons.search_rounded, size: 21),
+        suffixIcon: trailing,
+        filled: true,
+        fillColor: context.panel,
+        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        border: b(context.line),
+        enabledBorder: b(context.line),
+        focusedBorder: b(context.cs.primary, 1.6),
+      ),
+    );
+  }
+}
+
+/// One option of a [FilterChipBar].
+class FilterOption<T> {
+  const FilterOption(this.value, this.label, {this.count, this.icon});
+  final T value;
+  final String label;
+  final int? count;
+  final IconData? icon;
+}
+
+/// Horizontally scrolling single-select chips ("All", "Unpaid", ...).
+class FilterChipBar<T> extends StatelessWidget {
+  const FilterChipBar({super.key, required this.options, required this.selected, required this.onSelected});
+  final List<FilterOption<T>> options;
+  final T selected;
+  final ValueChanged<T> onSelected;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 38,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: options.length,
+          separatorBuilder: (_, _) => const SizedBox(width: Space.sm),
+          itemBuilder: (context, i) {
+            final o = options[i];
+            final sel = o.value == selected;
+            return AnimatedContainer(
+              duration: Motion.fast,
+              decoration: BoxDecoration(
+                color: sel ? context.cs.onSurface : context.panel,
+                borderRadius: BorderRadius.circular(Radii.pill),
+                border: Border.all(color: sel ? context.cs.onSurface : context.line),
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(Radii.pill),
+                  onTap: () => onSelected(o.value),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      if (o.icon != null) ...[
+                        Icon(o.icon, size: 16, color: sel ? context.panel : context.cs.onSurfaceVariant),
+                        const SizedBox(width: 6),
+                      ],
+                      Text(o.label,
+                          style: context.tt.labelMedium
+                              ?.copyWith(color: sel ? context.panel : context.cs.onSurface)),
+                      if (o.count != null) ...[
+                        const SizedBox(width: 6),
+                        Text('${o.count}',
+                            style: context.tt.labelSmall?.copyWith(
+                                color: sel
+                                    ? context.panel.withValues(alpha: 0.7)
+                                    : context.cs.onSurfaceVariant)),
+                      ],
+                    ]),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+}
+
+/// Key figure card: label, big amount, optional icon, change and sparkline.
+class StatCard extends StatelessWidget {
+  const StatCard({
+    super.key,
+    required this.label,
+    required this.value,
+    this.icon,
+    this.color,
+    this.caption,
+    this.delta,
+    this.goodWhenUp = true,
+    this.trend,
+    this.onTap,
+    this.animateValue,
+    this.formatValue,
+  });
+
+  final String label;
+
+  /// Formatted amount (e.g. inr(x)).
+  final String value;
+  final IconData? icon;
+  final Color? color;
+  final String? caption;
+  final double? delta;
+  final bool goodWhenUp;
+  final List<double>? trend;
+  final VoidCallback? onTap;
+
+  /// When set with [formatValue], the amount counts up on first show.
+  final double? animateValue;
+  final String Function(double)? formatValue;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = color ?? context.cs.primary;
+    Widget money(String s) => MoneyText(s, size: 22, color: context.cs.onSurface);
+    return Pressable(
+      onTap: onTap,
+      child: Panel(
+        onTap: onTap,
+        padding: const EdgeInsets.all(Space.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(children: [
+              if (icon != null) ...[IconBadge(icon!, color: c, size: 32), const SizedBox(width: 10)],
+              Expanded(
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.tt.labelMedium?.copyWith(color: context.cs.onSurfaceVariant)),
+              ),
+              if (delta != null) DeltaChip(delta, goodWhenUp: goodWhenUp),
+            ]),
+            const SizedBox(height: Space.md),
+            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Expanded(
+                child: animateValue != null && formatValue != null
+                    ? AnimatedNumber(
+                        value: animateValue!, format: formatValue!, builder: (_, s) => money(s))
+                    : money(value),
+              ),
+              if (trend != null && trend!.length > 1) Sparkline(values: trend!, color: c, width: 72, height: 30),
+            ]),
+            if (caption != null) ...[
+              const SizedBox(height: 4),
+              Text(caption!, style: context.tt.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Modern list row: leading visual, title / subtitle, trailing amount area.
+class ListRow extends StatelessWidget {
+  const ListRow({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.leading,
+    this.trailing,
+    this.trailingSub,
+    this.onTap,
+    this.onLongPress,
+    this.dense = false,
+    this.badge,
+  });
+
+  final String title;
+  final String? subtitle;
+  final Widget? leading;
+
+  /// Usually an amount; rendered bold and tabular when a String.
+  final Object? trailing;
+  final Widget? trailingSub;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final bool dense;
+  final Widget? badge;
+
+  @override
+  Widget build(BuildContext context) {
+    final tr = trailing;
+    return InkWell(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      borderRadius: BorderRadius.circular(Radii.md),
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: Space.md, vertical: dense ? 8 : 12),
+        child: Row(children: [
+          if (leading != null) ...[leading!, const SizedBox(width: Space.md)],
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Flexible(
+                  child: Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.tt.titleSmall?.copyWith(fontSize: 14.5)),
+                ),
+                if (badge != null) ...[const SizedBox(width: 6), badge!],
+              ]),
+              if (subtitle != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
+                ),
+            ]),
+          ),
+          if (tr != null || trailingSub != null)
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              if (tr is String)
+                Text(tr,
+                    style: context.tt.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w700, fontFeatures: tabular, fontSize: 14.5))
+              else if (tr is Widget)
+                tr,
+              if (trailingSub != null) Padding(padding: const EdgeInsets.only(top: 3), child: trailingSub),
+            ]),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Illustrated empty state: layered rings behind an icon, title, message
+/// and an optional call to action.
+class EmptyIllustration extends StatelessWidget {
+  const EmptyIllustration({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.message,
+    this.action,
+    this.color,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? message;
+  final Widget? action;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = color ?? context.cs.primary;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(Space.xxl),
+        child: FadeSlideIn(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox.square(
+                dimension: 132,
+                child: Stack(alignment: Alignment.center, children: [
+                  for (final (s, a) in [(132.0, 0.05), (100.0, 0.08), (70.0, 0.0)])
+                    Container(
+                      width: s,
+                      height: s,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: c.withValues(alpha: a),
+                        gradient: a == 0 ? AppGradients.tint(c) : null,
+                        boxShadow: a == 0 ? Elevations.glow(c) : null,
+                      ),
+                    ),
+                  Icon(icon, color: Colors.white, size: 32),
+                  Positioned(top: 18, right: 22, child: _dot(c, 10)),
+                  Positioned(bottom: 22, left: 16, child: _dot(AppColors.accent, 8)),
+                  Positioned(top: 34, left: 10, child: _dot(AppColors.warning, 6)),
+                ]),
+              ),
+              const SizedBox(height: Space.xl),
+              Text(title, textAlign: TextAlign.center, style: context.tt.titleLarge),
+              if (message != null) ...[
+                const SizedBox(height: Space.sm),
+                Text(message!,
+                    textAlign: TextAlign.center,
+                    style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant)),
+              ],
+              if (action != null) ...[const SizedBox(height: Space.xl), action!],
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _dot(Color c, double s) =>
+      Container(width: s, height: s, decoration: BoxDecoration(color: c, shape: BoxShape.circle));
+}
+
+/// Grid of quick actions: icon tiles with a label.
+class ActionTile extends StatelessWidget {
+  const ActionTile({super.key, required this.icon, required this.label, required this.onTap, this.color});
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => Pressable(
+        onTap: onTap,
+        child: Panel(
+          onTap: onTap,
+          elevated: false,
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            IconBadge(icon, color: color, size: 42),
+            const SizedBox(height: 8),
+            Text(label,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: context.tt.labelMedium?.copyWith(height: 1.2)),
+          ]),
+        ),
+      );
+}
+
+/// Responsive grid that picks a column count from the available width.
+class AutoGrid extends StatelessWidget {
+  const AutoGrid({
+    super.key,
+    required this.children,
+    this.minItemWidth = 160,
+    this.spacing = Space.md,
+    this.maxColumns = 6,
+  });
+
+  final List<Widget> children;
+  final double minItemWidth;
+  final double spacing;
+  final int maxColumns;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
+        final cols = ((c.maxWidth + spacing) / (minItemWidth + spacing)).floor().clamp(1, maxColumns);
+        final w = (c.maxWidth - spacing * (cols - 1)) / cols;
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: [for (final ch in children) SizedBox(width: w, child: ch)],
+        );
+      });
+}
+
+/// Bottom bar that holds a total and a primary action, used by forms.
+class StickyActionBar extends StatelessWidget {
+  const StickyActionBar({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: BoxDecoration(
+          color: context.panel,
+          border: Border(top: BorderSide(color: context.line)),
+          boxShadow: Elevations.e2(Theme.of(context).brightness),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.md),
+            child: child,
+          ),
+        ),
+      );
+}
