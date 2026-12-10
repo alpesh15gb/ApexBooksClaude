@@ -1,91 +1,311 @@
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
-import '../../core/theme.dart';
 import '../../data/books.dart';
 import '../../data/db.dart';
 import '../../data/providers.dart';
 import '../../data/txn_type.dart';
+import '../../pdf/pdf_actions.dart' show shareTextFile, shareVerb, toCsv;
+import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/period.dart';
 import '../nav.dart';
+import '../parties/money_kit.dart';
 import '../parties/party_detail_screen.dart' show LedgerTable;
+import '../parties/party_insights.dart';
+import '../transactions/transfer_form_screen.dart';
 
+const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/// Dated balance changes of one account (or all of them when [accountId] is null).
+List<(DateTime, double)> _changes(BooksSnapshot s, {int? accountId}) {
+  final ids = accountId == null ? [for (final a in s.accounts) a.id] : [accountId];
+  final out = <(DateTime, double)>[];
+  for (final t in s.txns) {
+    var d = 0.0;
+    for (final id in ids) {
+      d += accountDelta(t, id);
+    }
+    if (d.abs() > 0.004) out.add((t.date, d));
+  }
+  return out;
+}
+
+/// The money hub: what's in cash and every bank, how it moved, and quick
+/// ways to deposit, withdraw or transfer.
 class CashBankScreen extends ConsumerWidget {
   const CashBankScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final snap = ref.watch(snapshotProvider);
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Cash & Bank'),
-        actions: [
-          IconButton(
-            tooltip: 'Transfer between accounts',
-            icon: const Icon(Icons.swap_horiz),
-            onPressed: () => openNewTxn(context, TxnType.transfer),
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'add-bank',
-        onPressed: () => push(context, const AccountFormScreen()),
-        icon: const Icon(Icons.account_balance),
-        label: const Text('Add Bank'),
-      ),
-      body: AsyncBody(
-        value: snap,
-        builder: (s) {
-          final total = s.accounts.fold<double>(0, (a, acc) => a + (s.accountBalance[acc.id] ?? 0));
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 96),
-            children: [
-              Card(
-                margin: const EdgeInsets.all(16),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Total cash and bank balance', style: Theme.of(context).textTheme.bodyMedium),
-                      const SizedBox(height: 4),
-                      Text(inr(total),
-                          style: Theme.of(context)
-                              .textTheme
-                              .headlineSmall
-                              ?.copyWith(fontWeight: FontWeight.w700, color: total < 0 ? AppColors.negative : null)),
-                    ],
+    return AsyncBody(
+      value: snap,
+      loading: const Scaffold(body: SkeletonList()),
+      builder: (s) {
+        final today = DateTime.now();
+        final accounts = s.accounts;
+        double bal(Account a) => s.accountBalance[a.id] ?? 0;
+        final total = accounts.fold<double>(0, (x, a) => x + bal(a));
+        final cash = accounts.where((a) => a.kind == 'cash').fold<double>(0, (x, a) => x + bal(a));
+        final banks = accounts.where((a) => a.kind != 'cash').toList();
+        final cashAcc = accounts.where((a) => a.kind == 'cash').firstOrNull;
+        final opening = accounts.fold<double>(0, (x, a) => x + a.openingBalance);
+        final all = _changes(s);
+        final trend = monthEndBalances(opening: opening, changes: all, today: today);
+        final flows = monthlyFlows(changes: all, today: today);
+        final thisMonth = flows.last;
+        final recent = s.txns
+            .where((t) => isActive(t) && accounts.any((a) => accountDelta(t, a.id) != 0 || t.toAccountId == a.id))
+            .take(8)
+            .toList();
+        final wide = MediaQuery.sizeOf(context).width >= 840;
+
+        return AppPage(
+          title: 'Cash & bank',
+          subtitle: '${accounts.length} ${accounts.length == 1 ? 'account' : 'accounts'}',
+          actions: [
+            IconButton(
+              tooltip: 'Move money',
+              icon: const Icon(Icons.swap_horiz_rounded),
+              onPressed: () => push(context, const TransferFormScreen()),
+            ),
+            IconButton(
+              tooltip: 'Add bank account',
+              icon: const Icon(Icons.add_card_rounded),
+              onPressed: () => push(context, const AccountFormScreen()),
+            ),
+          ],
+          floatingActionButton: wide
+              ? null
+              : FloatingActionButton.extended(
+                  heroTag: 'move-money',
+                  onPressed: () => push(context, const TransferFormScreen()),
+                  icon: const Icon(Icons.swap_horiz_rounded),
+                  label: const Text('Move money'),
+                ),
+          children: [
+            FadeSlideIn(
+              child: HeroCard(
+                child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Cash and bank balance',
+                          style: context.tt.bodyMedium?.copyWith(color: Colors.white.withValues(alpha: 0.85))),
+                      const SizedBox(height: Space.xs),
+                      AnimatedNumber(
+                        value: total,
+                        format: inr,
+                        builder: (_, v) => MoneyText(v, size: 32, color: Colors.white),
+                      ),
+                      const SizedBox(height: Space.sm),
+                      Text('Cash ${inr(cash)}  ·  Bank ${inr(total - cash)}',
+                          style: context.tt.bodySmall?.copyWith(color: Colors.white.withValues(alpha: 0.85))),
+                      const SizedBox(height: Space.xs),
+                      Text(
+                        'This month: ${inr(thisMonth.$2)} in, ${inr(thisMonth.$3)} out',
+                        style: context.tt.bodySmall?.copyWith(color: Colors.white.withValues(alpha: 0.85)),
+                      ),
+                    ]),
+                  ),
+                  if (trend.any((v) => v != trend.first))
+                    Sparkline(values: trend, color: Colors.white, height: 48, width: 110),
+                ]),
+              ),
+            ),
+            const SizedBox(height: Space.lg),
+            FadeSlideIn(
+              index: 1,
+              child: AutoGrid(minItemWidth: 120, maxColumns: 6, children: [
+                ActionTile(
+                  icon: Icons.swap_horiz_rounded,
+                  label: 'Move money',
+                  onTap: () => push(context, const TransferFormScreen()),
+                ),
+                if (cashAcc != null && banks.isNotEmpty) ...[
+                  ActionTile(
+                    icon: Icons.south_west_rounded,
+                    label: 'Deposit cash',
+                    color: AppColors.positive,
+                    onTap: () => push(context, TransferFormScreen(fromId: cashAcc.id, toId: banks.first.id)),
+                  ),
+                  ActionTile(
+                    icon: Icons.north_east_rounded,
+                    label: 'Withdraw cash',
+                    color: AppColors.warning,
+                    onTap: () => push(context, TransferFormScreen(fromId: banks.first.id, toId: cashAcc.id)),
+                  ),
+                ],
+                ActionTile(
+                  icon: Icons.call_received_rounded,
+                  label: 'Payment in',
+                  color: AppColors.positive,
+                  onTap: () => openNewTxn(context, TxnType.paymentIn),
+                ),
+                ActionTile(
+                  icon: Icons.call_made_rounded,
+                  label: 'Payment out',
+                  color: AppColors.negative,
+                  onTap: () => openNewTxn(context, TxnType.paymentOut),
+                ),
+                if (banks.isEmpty)
+                  ActionTile(
+                    icon: Icons.add_card_rounded,
+                    label: 'Add bank',
+                    onTap: () => push(context, const AccountFormScreen()),
+                  ),
+              ]),
+            ),
+            const SectionHeader('Accounts', subtitle: 'Tap one for its statement'),
+            AutoGrid(minItemWidth: 260, maxColumns: 3, children: [
+              for (final (i, a) in accounts.indexed)
+                FadeSlideIn(
+                  index: i + 2,
+                  child: AccountCard(
+                    account: a,
+                    index: i,
+                    balance: bal(a),
+                    trend: monthEndBalances(
+                      opening: a.openingBalance,
+                      changes: _changes(s, accountId: a.id),
+                      today: today,
+                    ),
+                    onTap: () => push(context, AccountStatementScreen(accountId: a.id)),
                   ),
                 ),
-              ),
-              for (final a in s.accounts)
-                ListTile(
-                  leading: TileIcon(a.kind == 'cash' ? Icons.payments_outlined : Icons.account_balance_outlined,
-                      color: a.kind == 'cash' ? AppColors.positive : AppColors.brand),
-                  title: Text(a.name),
-                  subtitle: Text(a.kind == 'cash'
-                      ? 'Cash'
-                      : [if (a.bankName.isNotEmpty) a.bankName, if (a.accountNumber.isNotEmpty) 'A/c ${_mask(a.accountNumber)}']
-                          .join(' · ')),
-                  trailing: Text(inr(s.accountBalance[a.id] ?? 0),
-                      style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: (s.accountBalance[a.id] ?? 0) < 0 ? AppColors.negative : null)),
-                  onTap: () => push(context, AccountStatementScreen(accountId: a.id)),
+              _AddAccountCard(onTap: () => push(context, const AccountFormScreen())),
+            ]),
+            const SectionHeader('Money in and out', subtitle: 'Last 6 months, all accounts'),
+            Panel(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Row(children: [
+                  _Legend(color: AppColors.positive, label: 'In'),
+                  SizedBox(width: Space.lg),
+                  _Legend(color: AppColors.negative, label: 'Out'),
+                ]),
+                const SizedBox(height: Space.md),
+                BarChart(
+                  points: [for (final f in flows) ChartPoint(_months[f.$1.month - 1], f.$2)],
+                  second: [for (final f in flows) ChartPoint(_months[f.$1.month - 1], f.$3)],
+                  color: AppColors.positive,
+                  secondColor: AppColors.negative,
+                  highlightLast: false,
                 ),
-            ],
-          );
-        },
-      ),
+              ]),
+            ),
+            const SectionHeader('Recent movements'),
+            if (recent.isEmpty)
+              const Panel(
+                child: EmptyIllustration(
+                  icon: Icons.receipt_long_rounded,
+                  title: 'No money movements yet',
+                  message: 'Payments, expenses and transfers will show here.',
+                ),
+              )
+            else
+              Panel(
+                padding: const EdgeInsets.symmetric(vertical: Space.sm),
+                child: Column(children: [
+                  for (final t in recent) _MovementRow(t: t, s: s),
+                ]),
+              ),
+          ],
+        );
+      },
     );
   }
 }
 
-String _mask(String n) => n.length <= 4 ? n : 'XX${n.substring(n.length - 4)}';
+class _MovementRow extends StatelessWidget {
+  const _MovementRow({required this.t, required this.s});
+  final Txn t;
+  final BooksSnapshot s;
 
+  @override
+  Widget build(BuildContext context) {
+    final type = typeOf(t);
+    final party = t.partyId == null ? null : s.partyById[t.partyId];
+    final from = s.accountById[t.accountId];
+    final to = s.accountById[t.toAccountId];
+    final isTransfer = type == TxnType.transfer;
+    final delta = isTransfer ? 0.0 : s.accounts.fold<double>(0, (x, a) => x + accountDelta(t, a.id));
+    final title = isTransfer
+        ? '${from?.name ?? 'Account'} → ${to?.name ?? 'Account'}'
+        : party?.name ?? (t.notes.isNotEmpty ? t.notes : type.label);
+    final where = isTransfer ? 'Transfer' : '${type.label} · ${from?.name ?? ''}';
+    final color = isTransfer
+        ? context.cs.onSurface
+        : delta >= 0
+            ? AppColors.positive
+            : AppColors.negative;
+    return ListRow(
+      dense: true,
+      title: title,
+      subtitle: '$where · ${dateFmt(t.date)}',
+      leading: IconBadge(
+        isTransfer
+            ? Icons.swap_horiz_rounded
+            : delta >= 0
+                ? Icons.south_west_rounded
+                : Icons.north_east_rounded,
+        color: isTransfer ? AppColors.brand : color,
+        size: 36,
+      ),
+      trailing: MoneyText(
+        isTransfer ? inr(t.total) : '${delta >= 0 ? '+' : '−'}${inr(delta.abs())}',
+        size: 15,
+        color: color,
+      ),
+      onTap: () => openTxn(context, t),
+    );
+  }
+}
+
+class _Legend extends StatelessWidget {
+  const _Legend({required this.color, required this.label});
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)),
+        ),
+        const SizedBox(width: 6),
+        Text(label, style: context.tt.labelMedium),
+      ]);
+}
+
+class _AddAccountCard extends StatelessWidget {
+  const _AddAccountCard({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+        onTap: onTap,
+        elevated: false,
+        child: SizedBox(
+          height: 112,
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(Icons.add_card_rounded, color: context.cs.primary, size: 28),
+            const SizedBox(height: Space.sm),
+            Text('Add bank account', style: context.tt.titleSmall?.copyWith(color: context.cs.primary)),
+            const SizedBox(height: 2),
+            Text('Track every rupee in one place',
+                style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
+          ]),
+        ),
+      );
+}
+
+enum _StatementView { timeline, table }
+
+/// One account's movements over a period, with a running balance and CSV export.
 class AccountStatementScreen extends ConsumerStatefulWidget {
   const AccountStatementScreen({super.key, required this.accountId});
   final int accountId;
@@ -96,69 +316,143 @@ class AccountStatementScreen extends ConsumerStatefulWidget {
 
 class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen> {
   Period _period = Period.of(PeriodPreset.thisMonth);
+  _StatementView _view = _StatementView.timeline;
+
+  Future<void> _export(Account a, List<LedgerEntry> entries) async {
+    final rows = <List<Object?>>[
+      ['Date', 'Details', 'Money in', 'Money out', 'Balance'],
+      for (final e in entries)
+        [dateShort(e.date), e.label, e.debit == 0 ? '' : e.debit, e.credit == 0 ? '' : e.credit, e.balance],
+    ];
+    final name = a.name.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '-');
+    await shareTextFile('$name-statement-${dateShort(_period.from).replaceAll('/', '')}.csv', toCsv(rows));
+  }
 
   @override
   Widget build(BuildContext context) {
     final snap = ref.watch(snapshotProvider);
-    final account = snap.value?.accountById[widget.accountId];
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(account?.name ?? 'Account'),
-        actions: [
-          if (account != null)
+    return AsyncBody(
+      value: snap,
+      loading: const Scaffold(body: SkeletonList()),
+      builder: (s) {
+        final a = s.accountById[widget.accountId];
+        if (a == null || !s.accounts.contains(a)) {
+          return Scaffold(
+            appBar: AppBar(),
+            body: const EmptyIllustration(
+              icon: Icons.account_balance_rounded,
+              title: 'Account not found',
+              message: 'It may have been removed.',
+            ),
+          );
+        }
+        final index = s.accounts.indexOf(a);
+        final entries = accountStatement(a, s.txns, from: _period.from, to: _period.to);
+        final body = entries.skip(1).toList();
+        final inflow = body.fold<double>(0, (x, e) => x + e.debit);
+        final outflow = body.fold<double>(0, (x, e) => x + e.credit);
+        final closing = entries.isEmpty ? 0.0 : entries.last.balance;
+        final openingBal = entries.isEmpty ? 0.0 : entries.first.balance;
+
+        return AppPage(
+          title: a.name,
+          subtitle: accountCaption(a),
+          actions: [
+            IconButton(
+              tooltip: '$shareVerb statement (CSV)',
+              icon: const Icon(Icons.file_download_outlined),
+              onPressed: () => _export(a, entries),
+            ),
             IconButton(
               tooltip: 'Edit account',
               icon: const Icon(Icons.edit_outlined),
-              onPressed: () => push(context, AccountFormScreen(account: account)),
+              onPressed: () => push(context, AccountFormScreen(account: a)),
             ),
-        ],
-      ),
-      body: AsyncBody(
-        value: snap,
-        builder: (s) {
-          final a = s.accountById[widget.accountId];
-          if (a == null) return const EmptyState(icon: Icons.account_balance, title: 'Account not found');
-          final entries = accountStatement(a, s.txns, from: _period.from, to: _period.to);
-          final inflow = entries.skip(1).fold<double>(0, (x, e) => x + e.debit);
-          final outflow = entries.skip(1).fold<double>(0, (x, e) => x + e.credit);
-          return Column(
-            children: [
-              PeriodBar(period: _period, onChanged: (p) => setState(() => _period = p)),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Row(
-                  children: [
-                    Expanded(child: _Stat('Money in', inflow, AppColors.positive)),
-                    Expanded(child: _Stat('Money out', outflow, AppColors.negative)),
-                    Expanded(child: _Stat('Closing', entries.last.balance, null)),
-                  ],
-                ),
+          ],
+          children: [
+            FadeSlideIn(
+              child: AccountCard(account: a, index: index, balance: s.accountBalance[a.id] ?? 0),
+            ),
+            const SizedBox(height: Space.md),
+            Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
+              ActionChip(
+                avatar: const Icon(Icons.swap_horiz_rounded, size: 18),
+                label: const Text('Move money from here'),
+                onPressed: () => push(context, TransferFormScreen(fromId: a.id)),
               ),
-              Expanded(child: LedgerTable(entries: entries, debitLabel: 'In', creditLabel: 'Out')),
-            ],
-          );
-        },
-      ),
+              ActionChip(
+                avatar: const Icon(Icons.call_received_rounded, size: 18),
+                label: const Text('Payment in'),
+                onPressed: () => openNewTxn(context, TxnType.paymentIn),
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.call_made_rounded, size: 18),
+                label: const Text('Payment out'),
+                onPressed: () => openNewTxn(context, TxnType.paymentOut),
+              ),
+            ]),
+            const SizedBox(height: Space.md),
+            PeriodBar(period: _period, onChanged: (p) => setState(() => _period = p)),
+            const SizedBox(height: Space.md),
+            AutoGrid(minItemWidth: 160, maxColumns: 3, children: [
+              StatCard(
+                label: 'Money in',
+                value: inr(inflow),
+                icon: Icons.south_west_rounded,
+                color: AppColors.positive,
+                animateValue: inflow,
+                formatValue: inr,
+              ),
+              StatCard(
+                label: 'Money out',
+                value: inr(outflow),
+                icon: Icons.north_east_rounded,
+                color: AppColors.negative,
+                animateValue: outflow,
+                formatValue: inr,
+              ),
+              StatCard(
+                label: 'Closing balance',
+                value: inr(closing),
+                icon: Icons.account_balance_wallet_rounded,
+                caption: 'Opening ${inr(openingBal)}',
+              ),
+            ]),
+            const SizedBox(height: Space.lg),
+            Panel(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(child: Text('Movements', style: context.tt.titleMedium)),
+                  PillToggle<_StatementView>(
+                    options: const [(_StatementView.timeline, 'Timeline'), (_StatementView.table, 'Table')],
+                    selected: _view,
+                    onChanged: (v) => setState(() => _view = v),
+                  ),
+                ]),
+                const SizedBox(height: Space.md),
+                if (body.isEmpty)
+                  const EmptyIllustration(
+                    icon: Icons.event_busy_rounded,
+                    title: 'No movements in this period',
+                    message: 'Try another period above.',
+                  )
+                else if (_view == _StatementView.timeline)
+                  LedgerTimeline(entries: entries, balanceSuffix: false)
+                else
+                  LedgerTable(entries: entries, debitLabel: 'In', creditLabel: 'Out', drCr: false),
+              ]),
+            ),
+          ],
+        );
+      },
     );
   }
 }
 
-class _Stat extends StatelessWidget {
-  const _Stat(this.label, this.value, this.color);
-  final String label;
-  final double value;
-  final Color? color;
+final _ifscPattern = RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$');
 
-  @override
-  Widget build(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
-          Text(inr(value), style: TextStyle(fontWeight: FontWeight.w700, color: color)),
-        ],
-      );
-}
-
+/// Add or edit a bank account (or rename the cash account), with a live
+/// preview of the card it becomes.
 class AccountFormScreen extends ConsumerStatefulWidget {
   const AccountFormScreen({super.key, this.account});
   final Account? account;
@@ -175,7 +469,8 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
   late final _ifsc = TextEditingController(text: widget.account?.ifsc ?? '');
   late final _upi = TextEditingController(text: widget.account?.upiId ?? '');
   late final _opening = TextEditingController(
-      text: (widget.account?.openingBalance ?? 0) == 0 ? '' : inrPlain(widget.account!.openingBalance).replaceAll(',', ''));
+      text: (widget.account?.openingBalance ?? 0) == 0 ? '' : numInput(widget.account!.openingBalance));
+  bool _saving = false;
 
   bool get _isCash => widget.account?.kind == 'cash';
 
@@ -188,19 +483,25 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
   }
 
   Future<void> _save() async {
-    if (!_form.currentState!.validate()) return;
-    final repo = ref.read(accountRepoProvider);
-    await repo.save(AccountsCompanion(
-      id: widget.account == null ? const Value.absent() : Value(widget.account!.id),
-      name: Value(_name.text.trim()),
-      kind: Value(_isCash ? 'cash' : 'bank'),
-      bankName: Value(_bank.text.trim()),
-      accountNumber: Value(_number.text.trim()),
-      ifsc: Value(_ifsc.text.trim().toUpperCase()),
-      upiId: Value(_upi.text.trim()),
-      openingBalance: Value(parseAmount(_opening.text)),
-    ));
-    if (mounted) Navigator.pop(context);
+    if (_saving || !_form.currentState!.validate()) return;
+    setState(() => _saving = true);
+    try {
+      await ref.read(accountRepoProvider).save(AccountsCompanion(
+            id: widget.account == null ? const Value.absent() : Value(widget.account!.id),
+            name: Value(_name.text.trim()),
+            kind: Value(_isCash ? 'cash' : 'bank'),
+            bankName: Value(_bank.text.trim()),
+            accountNumber: Value(_number.text.replaceAll(' ', '').trim()),
+            ifsc: Value(_ifsc.text.trim().toUpperCase()),
+            upiId: Value(_upi.text.trim()),
+            openingBalance: Value(parseAmount(_opening.text)),
+          ));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+    if (!mounted) return;
+    Navigator.pop(context);
+    showSnack(context, widget.account == null ? 'Bank account added' : 'Account saved');
   }
 
   Future<void> _delete() async {
@@ -212,63 +513,202 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
         message: used
             ? 'This account has transactions, so it will be hidden from lists. Its history stays in reports.'
             : 'This account will be removed.',
-        confirm: 'Remove');
+        confirm: 'Remove',
+        destructive: true);
     if (!ok) return;
     await ref.read(accountRepoProvider).deactivate(a.id);
-    if (mounted) {
-      Navigator.of(context)
-        ..pop()
-        ..pop();
-    }
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    nav.pop();
+    await nav.maybePop();
+  }
+
+  Widget _preview(BuildContext context) {
+    final name = _name.text.trim().isEmpty ? (_isCash ? 'Cash in hand' : 'Bank account') : _name.text.trim();
+    final bank = _bank.text.trim();
+    final number = _number.text.replaceAll(' ', '');
+    final opening = parseAmount(_opening.text);
+    return AnimatedContainer(
+      duration: Motion.medium,
+      height: 150,
+      padding: const EdgeInsets.all(Space.xl),
+      decoration: BoxDecoration(
+        gradient: _isCash ? AppGradients.tint(AppColors.positive) : AppGradients.brand,
+        borderRadius: BorderRadius.circular(Radii.lg),
+      ),
+      child: DefaultTextStyle(
+        style: const TextStyle(color: Colors.white),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(_isCash ? Icons.payments_rounded : Icons.account_balance_rounded, color: Colors.white),
+            const SizedBox(width: Space.sm),
+            Expanded(
+              child: Text(bank.isEmpty ? name : bank,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.tt.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w700)),
+            ),
+            if (_ifsc.text.trim().isNotEmpty)
+              Text(_ifsc.text.trim().toUpperCase(),
+                  style: context.tt.labelSmall?.copyWith(color: Colors.white.withValues(alpha: 0.8))),
+          ]),
+          const Spacer(),
+          if (number.isNotEmpty)
+            Text(maskAccount(number),
+                style: context.tt.titleMedium
+                    ?.copyWith(color: Colors.white, letterSpacing: 2, fontFeatures: tabular)),
+          const SizedBox(height: Space.xs),
+          Row(children: [
+            Expanded(
+              child: Text(bank.isEmpty ? '' : name,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.tt.bodySmall?.copyWith(color: Colors.white.withValues(alpha: 0.85))),
+            ),
+            Text('Opening ${inr(opening)}',
+                style: context.tt.bodySmall?.copyWith(color: Colors.white.withValues(alpha: 0.85))),
+          ]),
+        ]),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.account == null ? 'Add bank account' : 'Edit account'),
-        actions: [
-          if (widget.account != null && !_isCash)
-            IconButton(tooltip: 'Remove', icon: const Icon(Icons.delete_outline), onPressed: _delete),
+    final isNew = widget.account == null;
+    final form = Form(
+      key: _form,
+      onChanged: () => setState(() {}),
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, Space.xxxl),
+        children: [
+          FadeSlideIn(child: _preview(context)),
+          const SizedBox(height: Space.lg),
+          FadeSlideIn(
+            index: 1,
+            child: Panel(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Account', style: context.tt.titleMedium),
+                const SizedBox(height: Space.md),
+                TextFormField(
+                  controller: _name,
+                  autofocus: isNew,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(labelText: 'Display name *', hintText: 'e.g. HDFC Current'),
+                  validator: (v) => (v ?? '').trim().isEmpty ? 'Enter a name' : null,
+                ),
+                if (!_isCash) ...[
+                  const SizedBox(height: Space.md),
+                  TextFormField(
+                    controller: _bank,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(labelText: 'Bank name', hintText: 'e.g. HDFC Bank'),
+                  ),
+                ],
+              ]),
+            ),
+          ),
+          if (!_isCash) ...[
+            const SizedBox(height: Space.lg),
+            FadeSlideIn(
+              index: 2,
+              child: Panel(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Bank details', style: context.tt.titleMedium),
+                  const SizedBox(height: 2),
+                  Text('Optional. Shown on your statements.',
+                      style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
+                  const SizedBox(height: Space.md),
+                  TextFormField(
+                    controller: _number,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9 ]'))],
+                    decoration: const InputDecoration(labelText: 'Account number'),
+                  ),
+                  const SizedBox(height: Space.md),
+                  TextFormField(
+                    controller: _ifsc,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: InputDecoration(
+                      labelText: 'IFSC',
+                      hintText: 'e.g. HDFC0001234',
+                      suffixIcon: _ifscPattern.hasMatch(_ifsc.text.trim().toUpperCase())
+                          ? const Icon(Icons.check_circle_rounded, color: AppColors.positive)
+                          : null,
+                    ),
+                    validator: (v) {
+                      final s = (v ?? '').trim().toUpperCase();
+                      if (s.isEmpty) return null;
+                      return _ifscPattern.hasMatch(s) ? null : 'IFSC looks wrong (e.g. HDFC0001234)';
+                    },
+                  ),
+                  const SizedBox(height: Space.md),
+                  TextFormField(
+                    controller: _upi,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'UPI ID', hintText: 'e.g. business@hdfcbank'),
+                    validator: (v) {
+                      final s = (v ?? '').trim();
+                      if (s.isEmpty) return null;
+                      return s.contains('@') ? null : 'A UPI ID looks like name@bank';
+                    },
+                  ),
+                ]),
+              ),
+            ),
+          ],
+          const SizedBox(height: Space.lg),
+          FadeSlideIn(
+            index: 3,
+            child: Panel(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Opening balance', style: context.tt.titleMedium),
+                const SizedBox(height: 2),
+                Text('What was in this account when you started using ApexBooks.',
+                    style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
+                const SizedBox(height: Space.md),
+                AmountField(controller: _opening, label: 'Opening balance'),
+              ]),
+            ),
+          ),
+          if (!isNew && !_isCash) ...[
+            const SizedBox(height: Space.xl),
+            Center(
+              child: TextButton.icon(
+                onPressed: _delete,
+                style: TextButton.styleFrom(foregroundColor: AppColors.negative),
+                icon: const Icon(Icons.delete_outline_rounded),
+                label: const Text('Remove this account'),
+              ),
+            ),
+          ],
         ],
       ),
-      body: Form(
-        key: _form,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            TextFormField(
-              controller: _name,
-              decoration: const InputDecoration(labelText: 'Account display name *', hintText: 'e.g. HDFC Current'),
-              validator: (v) => (v ?? '').trim().isEmpty ? 'Enter a name' : null,
-            ),
-            if (!_isCash) ...[
-              const SizedBox(height: 12),
-              TextFormField(controller: _bank, decoration: const InputDecoration(labelText: 'Bank name')),
-              const SizedBox(height: 12),
-              TextFormField(
-                  controller: _number,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Account number')),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _ifsc,
-                textCapitalization: TextCapitalization.characters,
-                decoration: const InputDecoration(labelText: 'IFSC'),
-                validator: (v) {
-                  final s = (v ?? '').trim().toUpperCase();
-                  if (s.isEmpty) return null;
-                  return RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(s) ? null : 'IFSC looks wrong (e.g. HDFC0001234)';
-                },
+    );
+    final wide = MediaQuery.sizeOf(context).width >= 840;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _save,
+      },
+      child: Scaffold(
+        appBar: AppBar(title: Text(isNew ? 'Add bank account' : 'Edit account')),
+        body: wide
+            ? Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: form),
+              )
+            : form,
+        bottomNavigationBar: StickyActionBar(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: GradientButton(
+                label: isNew ? 'Add account' : 'Save changes',
+                icon: Icons.check_rounded,
+                expand: true,
+                onPressed: _saving ? null : _save,
               ),
-              const SizedBox(height: 12),
-              TextFormField(controller: _upi, decoration: const InputDecoration(labelText: 'UPI ID')),
-            ],
-            const SizedBox(height: 12),
-            AmountField(controller: _opening, label: 'Opening balance'),
-            const SizedBox(height: 24),
-            FilledButton(onPressed: _save, child: const Text('Save')),
-          ],
+            ),
+          ),
         ),
       ),
     );
