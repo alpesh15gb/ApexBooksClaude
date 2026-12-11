@@ -21,7 +21,10 @@ Future<bool> runBackup(BuildContext context, WidgetRef ref) async {
     if (context.mounted) showSnack(context, ok ? 'Backup saved' : 'Backup cancelled');
     return ok;
   } catch (e) {
-    if (context.mounted) showSnack(context, 'Backup failed: $e');
+    debugPrint('Backup failed: $e');
+    if (context.mounted) {
+      showSnack(context, "Couldn't save the backup. Check that this device can open a save dialog, then try again.");
+    }
     return false;
   }
 }
@@ -29,13 +32,13 @@ Future<bool> runBackup(BuildContext context, WidgetRef ref) async {
 /// Picks a backup file, shows what is in it, asks before replacing
 /// everything, then restores. Returns true when data was replaced.
 Future<bool> runRestore(BuildContext context, WidgetRef ref, {bool firstRun = false}) async {
-  final files = await FilePicker.pickFiles(
-    dialogTitle: 'Choose an ApexBooks backup',
-    type: FileType.custom,
-    allowedExtensions: ['json'],
-  );
-  if (files.isEmpty || !context.mounted) return false;
   try {
+    final files = await FilePicker.pickFiles(
+      dialogTitle: 'Choose an ApexBooks backup',
+      type: FileType.custom,
+      allowedExtensions: ['json'],
+    );
+    if (files.isEmpty || !context.mounted) return false;
     final json = String.fromCharCodes(await files.first.readAsBytes());
     final s = inspectBackup(json);
     if (!context.mounted) return false;
@@ -54,7 +57,10 @@ Future<bool> runRestore(BuildContext context, WidgetRef ref, {bool firstRun = fa
   } on FormatException catch (e) {
     if (context.mounted) showSnack(context, e.message);
   } catch (e) {
-    if (context.mounted) showSnack(context, 'Restore failed: $e');
+    debugPrint('Restore failed: $e');
+    if (context.mounted) {
+      showSnack(context, "Couldn't restore that file. Make sure it's an ApexBooks backup and try again.");
+    }
   }
   return false;
 }
