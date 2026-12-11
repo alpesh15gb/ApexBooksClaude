@@ -1,14 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../data/txn_type.dart';
-import '../transactions/txn_list_screen.dart';
+import 'doc_list.dart';
+import 'sales_logic.dart';
 
-/// Entry screen of the Sales section (area 1, see docs/REDESIGN.md).
-/// Placeholder from the foundation: shows sale invoices until area 1
-/// replaces it with the full sales hub. Keep the class name.
+/// Entry screen of the Sales section: invoices, estimates, challans,
+/// payments in and credit notes in one place, with a summary of this
+/// month's sales and what is unpaid or overdue.
 class SalesHome extends StatelessWidget {
-  const SalesHome({super.key});
+  const SalesHome({super.key, this.initialTab = SalesTab.invoices});
+
+  final SalesTab initialTab;
 
   @override
-  Widget build(BuildContext context) => const TxnListScreen(type: TxnType.saleInvoice);
+  Widget build(BuildContext context) => DocBrowser(
+        title: 'Sales',
+        subtitle: 'Invoices, estimates, challans and payments',
+        tabs: [for (final t in SalesTab.values) DocTab(t.label, t.type)],
+        initialTab: initialTab.index,
+      );
 }
