@@ -179,6 +179,9 @@ void main() {
       ]);
       expect(s.map((e) => e.value).toList(), [10, 26, 20]);
       expect(s[1].key, DateTime(2026, 11, 5));
+      final even = sampleSeries(s, end: DateTime(2026, 11, 11), count: 4);
+      expect(even.map((e) => e.key.day).toList(), [1, 4, 8, 11]);
+      expect(even.map((e) => e.value).toList(), [10, 10, 26, 20]);
     });
 
     test('HSN help and letters', () {

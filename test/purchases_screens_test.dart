@@ -92,7 +92,7 @@ void main() {
     await pumpScreen(tester, db, const PurchasesHome(), size: const Size(820, 1000));
     expect(find.text('Purchases'), findsWidgets);
     expect(find.text('Gupta Wholesale'), findsOneWidget);
-    expect(find.text('To pay suppliers'), findsOneWidget);
+    expect(find.text('To pay'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).first, 'nothing like this');
     await tester.pumpAndSettle();

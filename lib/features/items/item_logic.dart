@@ -79,6 +79,29 @@ List<MapEntry<DateTime, double>> stockSeries(
   return out;
 }
 
+/// Samples a stock series at [count] evenly spaced dates from its first
+/// date to [end], so a chart's x axis reads as real time.
+List<MapEntry<DateTime, double>> sampleSeries(List<MapEntry<DateTime, double>> series,
+    {DateTime? end, int count = 12}) {
+  if (series.isEmpty) return const [];
+  final first = series.first.key;
+  final last = dateOnly(end ?? DateTime.now());
+  final span = last.difference(first).inDays;
+  if (span <= 0 || count < 2) return [MapEntry(first, series.last.value)];
+  final out = <MapEntry<DateTime, double>>[];
+  var i = 0;
+  var level = series.first.value;
+  for (var k = 0; k < count; k++) {
+    final d = first.add(Duration(days: (span * k / (count - 1)).round()));
+    while (i < series.length && !series[i].key.isAfter(d)) {
+      level = series[i].value;
+      i++;
+    }
+    out.add(MapEntry(d, level));
+  }
+  return out;
+}
+
 /// First letter header for a list grouped alphabetically.
 String letterOf(String name) {
   final t = name.trim();

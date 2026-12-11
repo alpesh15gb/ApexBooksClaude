@@ -375,7 +375,11 @@ class ItemCard extends StatelessWidget {
             stockBadge(item, stock),
           ]),
           const SizedBox(height: Space.md),
-          Text(item.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.titleSmall),
+          // Two lines are always reserved so cards in a row line up.
+          SizedBox(
+            height: _twoLines(context),
+            child: Text(item.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.titleSmall),
+          ),
           const SizedBox(height: 2),
           Text(item.category.isEmpty ? 'GST ${gstLabel(item.taxRate)}' : item.category,
               maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
@@ -397,9 +401,16 @@ class ItemCard extends StatelessWidget {
                       ? AppColors.warning
                       : AppColors.positive,
             ),
-          ],
+          ] else
+            const SizedBox(height: Space.sm + 5),
         ]),
       ),
     );
   }
+}
+
+double _twoLines(BuildContext context) {
+  final style = context.tt.titleSmall;
+  final size = MediaQuery.textScalerOf(context).scale(style?.fontSize ?? 14);
+  return size * (style?.height ?? 1.43) * 2 + 2;
 }

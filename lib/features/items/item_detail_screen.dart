@@ -223,7 +223,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
         caption: item.salePriceInclTax ? 'With GST ${gstLabel(item.taxRate)}' : '+ GST ${gstLabel(item.taxRate)}',
       ),
       StatCard(
-        label: 'Purchase price',
+        label: 'Cost',
         value: inr(item.purchasePrice),
         icon: Icons.shopping_bag_rounded,
         color: AppColors.sky,
@@ -235,8 +235,8 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
         icon: Icons.trending_up_rounded,
         color: m.amount < 0 ? AppColors.negative : AppColors.violet,
         caption: item.purchasePrice <= 0 || m.percent == null
-            ? 'Add a purchase price to see it'
-            : '${m.percent!.toStringAsFixed(1)}% of the sale price',
+            ? 'Needs a cost price'
+            : '${m.percent!.toStringAsFixed(1)}% of sale',
       ),
     ]);
   }
@@ -249,7 +249,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
         for (final a in h.adjustments) StockMove(a.date, a.qty),
       ],
     ];
-    final series = stockSeries(item.openingStock, item.createdAt, moves);
+    final series = sampleSeries(stockSeries(item.openingStock, item.createdAt, moves));
     final fmt = DateFormat('dd MMM');
     final points = [for (final e in series) ChartPoint(fmt.format(e.key), e.value)];
     if (points.length == 1) points.add(ChartPoint('Now', points.first.value));

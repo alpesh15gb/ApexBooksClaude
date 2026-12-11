@@ -173,7 +173,7 @@ class _PurchasesHomeState extends ConsumerState<PurchasesHome> {
       FadeSlideIn(
         child: AutoGrid(minItemWidth: 210, maxColumns: 3, children: [
           StatCard(
-            label: 'Purchases this month',
+            label: 'Purchases',
             value: inr(pMonth),
             animateValue: pMonth,
             formatValue: inr,
@@ -182,11 +182,11 @@ class _PurchasesHomeState extends ConsumerState<PurchasesHome> {
             delta: percentChange(pMonth, monthTotal(s.txns, TxnType.purchaseBill, lastMonth)),
             goodWhenUp: false,
             trend: [for (final e in purchases) e.value],
-            caption: 'vs ${monthYear(lastMonth)}',
+            caption: 'This month vs ${monthYear(lastMonth)}',
             onTap: () => _setTab(PurchaseTab.bills),
           ),
           StatCard(
-            label: 'To pay suppliers',
+            label: 'To pay',
             value: inr(toPay),
             animateValue: toPay,
             formatValue: inr,
@@ -202,7 +202,7 @@ class _PurchasesHomeState extends ConsumerState<PurchasesHome> {
             }),
           ),
           StatCard(
-            label: 'Expenses this month',
+            label: 'Expenses',
             value: inr(eMonth),
             animateValue: eMonth,
             formatValue: inr,
@@ -211,7 +211,7 @@ class _PurchasesHomeState extends ConsumerState<PurchasesHome> {
             delta: percentChange(eMonth, monthTotal(s.txns, TxnType.expense, lastMonth)),
             goodWhenUp: false,
             trend: [for (final e in expenses) e.value],
-            caption: 'vs ${monthYear(lastMonth)}',
+            caption: 'This month vs ${monthYear(lastMonth)}',
             onTap: () => _setTab(PurchaseTab.expenses),
           ),
         ]),
