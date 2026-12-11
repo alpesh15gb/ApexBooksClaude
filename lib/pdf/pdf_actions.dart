@@ -34,10 +34,13 @@ String get shareVerb => isDesktop ? 'Save' : 'Share';
 
 /// Hands a generated file to the user: a save dialog on desktop, the share
 /// sheet on mobile and a download on the web.
-Future<void> deliverFile(Uint8List bytes, String filename, String mime) async {
+///
+/// Returns false when the user cancelled the save dialog or share sheet
+/// (where the platform tells us), true otherwise.
+Future<bool> deliverFile(Uint8List bytes, String filename, String mime) async {
   if (isDesktop) {
     final ext = filename.contains('.') ? filename.split('.').last : null;
-    await FilePicker.saveFile(
+    final path = await FilePicker.saveFile(
       fileName: filename,
       bytes: bytes,
       mimeType: mime,
@@ -46,17 +49,17 @@ Future<void> deliverFile(Uint8List bytes, String filename, String mime) async {
       windowsOptions: WindowsOptions(saveExtensions: ext == null ? null : [ext]),
       linuxOptions: LinuxOptions(saveExtensions: ext == null ? null : [ext]),
     );
-    return;
+    return path != null;
   }
   if (mime == 'application/pdf') {
-    await Printing.sharePdf(bytes: bytes, filename: filename);
-    return;
+    return Printing.sharePdf(bytes: bytes, filename: filename);
   }
-  await SharePlus.instance.share(ShareParams(
+  final result = await SharePlus.instance.share(ShareParams(
     files: [XFile.fromData(bytes, mimeType: mime, name: filename)],
     fileNameOverrides: [filename],
     subject: filename,
   ));
+  return result.status != ShareResultStatus.dismissed;
 }
 
 Future<void> shareDocumentPdf(BusinessProfile b, TxnWithLines doc) async {
@@ -88,6 +91,5 @@ String _csvCell(Object? v) {
 String toCsv(List<List<Object?>> rows) =>
     rows.map((r) => r.map(_csvCell).join(',')).join('\n');
 
-Future<void> shareTextFile(String filename, String content, {String mime = 'text/csv'}) async {
-  await deliverFile(Uint8List.fromList(utf8.encode(content)), filename, mime);
-}
+Future<bool> shareTextFile(String filename, String content, {String mime = 'text/csv'}) =>
+    deliverFile(Uint8List.fromList(utf8.encode(content)), filename, mime);

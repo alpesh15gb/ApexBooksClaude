@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,12 +6,16 @@ import '../../core/gstin.dart';
 import '../../core/indian_states.dart';
 import '../../data/business.dart';
 import '../../data/providers.dart';
+import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/pickers.dart';
+import '../../widgets/responsive.dart';
+import 'onboarding_screen.dart';
 
-const businessTypes = ['Retail', 'Wholesale', 'Distributor', 'Manufacturer', 'Services', 'Other'];
+export 'onboarding_screen.dart' show businessTypes, OnboardingScreen;
 
-/// Business profile form, used for first-run setup and later edits.
+/// Business profile: the first-run flow when [onboarding] is true, the
+/// profile editor (from Settings) otherwise.
 class BusinessFormScreen extends ConsumerStatefulWidget {
   const BusinessFormScreen({super.key, this.initial, this.onboarding = false});
 
@@ -68,16 +73,20 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
     final g = Gstin.normalize(v);
     if (g.length >= 2) {
       final code = Gstin.stateCodeOf(g);
-      if (code != null && code != _stateCode) setState(() => _stateCode = code);
+      if (code != null && code != _stateCode && stateByCode(code) != null) setState(() => _stateCode = code);
     }
     if (g.length >= 12 && _c['pan']!.text.isEmpty) {
       _c['pan']!.text = Gstin.panOf(g) ?? '';
     }
+    setState(() {});
   }
 
   Future<void> _save() async {
     setState(() => _stateMissing = _stateCode.isEmpty);
-    if (!_form.currentState!.validate() || _stateCode.isEmpty) return;
+    if (!_form.currentState!.validate() || _stateCode.isEmpty) {
+      showSnack(context, 'Check the highlighted fields');
+      return;
+    }
     setState(() => _saving = true);
     String t(String k) => _c[k]!.text.trim();
     final profile = BusinessProfile(
@@ -102,220 +111,279 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
     await ref.read(settingsRepoProvider).saveBusiness(profile);
     if (!mounted) return;
     setState(() => _saving = false);
-    if (!widget.onboarding) {
-      Navigator.pop(context);
-      showSnack(context, 'Business profile saved');
-    }
+    Navigator.pop(context);
+    showSnack(context, 'Business profile saved');
   }
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: widget.onboarding ? null : AppBar(title: const Text('Business profile')),
-      body: SafeArea(
-        child: Form(
-          key: _form,
-          child: ListView(
-            padding: const EdgeInsets.all(16),
+    if (widget.onboarding) return const OnboardingScreen();
+    final wide = isWide(context);
+    final gstinValid = Gstin.isValid(_c['gstin']!.text);
+    Widget pair(Widget a, Widget b) => wide
+        ? Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (widget.onboarding) ...[
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                          color: cs.primary, borderRadius: BorderRadius.circular(12)),
-                      child: Icon(Icons.auto_graph, color: cs.onPrimary),
-                    ),
-                    const SizedBox(width: 12),
-                    Text('ApexBooks',
-                        style: Theme.of(context)
-                            .textTheme
-                            .headlineSmall
-                            ?.copyWith(fontWeight: FontWeight.w800)),
-                  ],
+              Expanded(child: a),
+              const SizedBox(width: Space.md),
+              Expanded(child: b),
+            ],
+          )
+        : Column(
+            children: [
+              a,
+              const SizedBox(height: Space.md),
+              b,
+            ],
+          );
+
+    final business = _Section(
+      icon: Icons.storefront_rounded,
+      color: AppColors.brand,
+      title: 'Business',
+      subtitle: 'Printed at the top of every invoice',
+      children: [
+        TextFormField(
+          controller: _c['name'],
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(labelText: 'Business name *'),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter your business name' : null,
+        ),
+        pair(
+          TextFormField(
+            controller: _c['gstin'],
+            textCapitalization: TextCapitalization.characters,
+            maxLength: 15,
+            decoration: InputDecoration(
+              labelText: 'GSTIN',
+              helperText: gstinValid ? 'Valid GSTIN' : 'State and PAN fill in from a valid GSTIN',
+              helperStyle: gstinValid ? const TextStyle(color: AppColors.positive, fontWeight: FontWeight.w600) : null,
+              counterText: '',
+              suffixIcon: gstinValid ? const Icon(Icons.check_circle_rounded, color: AppColors.positive) : null,
+            ),
+            onChanged: _onGstinChanged,
+            validator: (v) => Gstin.validate(v),
+          ),
+          PickerField(
+            label: 'State *',
+            valueText: stateByCode(_stateCode)?.label,
+            errorText: _stateMissing ? 'Select your state' : null,
+            onTap: () async {
+              final s = await pickState(context, current: _stateCode);
+              if (s != null) setState(() => _stateCode = s.code);
+            },
+          ),
+        ),
+        pair(
+          TextFormField(
+            controller: _c['phone'],
+            keyboardType: TextInputType.phone,
+            decoration: const InputDecoration(labelText: 'Phone', prefixIcon: Icon(Icons.phone_outlined)),
+          ),
+          TextFormField(
+            controller: _c['email'],
+            keyboardType: TextInputType.emailAddress,
+            decoration: const InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.mail_outline_rounded)),
+          ),
+        ),
+        TextFormField(
+          controller: _c['pan'],
+          textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(labelText: 'PAN'),
+        ),
+        TextFormField(
+          controller: _c['address'],
+          maxLines: 3,
+          minLines: 2,
+          decoration: const InputDecoration(labelText: 'Business address'),
+        ),
+        Text('Business type', style: context.tt.labelLarge),
+        Wrap(
+          spacing: Space.sm,
+          runSpacing: Space.xs,
+          children: [
+            for (final t in businessTypes)
+              ChoiceChip(
+                label: Text(t),
+                selected: _businessType == t,
+                showCheckmark: false,
+                onSelected: (_) => setState(() => _businessType = t),
+              ),
+          ],
+        ),
+      ],
+    );
+
+    final paid = _Section(
+      icon: Icons.qr_code_2_rounded,
+      color: AppColors.accent,
+      title: 'Getting paid',
+      subtitle: 'Shown on invoices so customers can pay you',
+      children: [
+        TextFormField(
+          controller: _c['upiId'],
+          autocorrect: false,
+          decoration: const InputDecoration(labelText: 'UPI ID', hintText: 'yourname@bank'),
+          validator: validateUpi,
+        ),
+        Material(
+          type: MaterialType.transparency,
+          child: SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Print UPI QR code on invoices'),
+            value: _showUpi,
+            onChanged: (v) => setState(() => _showUpi = v),
+          ),
+        ),
+        pair(
+          TextFormField(
+            controller: _c['accountNo'],
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: const InputDecoration(labelText: 'Account number'),
+          ),
+          TextFormField(
+            controller: _c['ifsc'],
+            textCapitalization: TextCapitalization.characters,
+            decoration: const InputDecoration(labelText: 'IFSC'),
+            validator: validateIfsc,
+          ),
+        ),
+        pair(
+          TextFormField(
+            controller: _c['bankName'],
+            decoration: const InputDecoration(labelText: 'Bank name'),
+          ),
+          TextFormField(
+            controller: _c['accountHolder'],
+            decoration: const InputDecoration(labelText: 'Account holder'),
+          ),
+        ),
+        Material(
+          type: MaterialType.transparency,
+          child: SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Print bank details on invoices'),
+            value: _showBank,
+            onChanged: (v) => setState(() => _showBank = v),
+          ),
+        ),
+      ],
+    );
+
+    final invoice = _Section(
+      icon: Icons.draw_rounded,
+      color: AppColors.violet,
+      title: 'Terms and signature',
+      subtitle: 'Printed at the bottom of invoices',
+      children: [
+        TextFormField(
+          controller: _c['terms'],
+          maxLines: 4,
+          minLines: 2,
+          decoration: const InputDecoration(labelText: 'Default terms and conditions'),
+        ),
+        TextFormField(
+          controller: _c['signatory'],
+          decoration: const InputDecoration(labelText: 'Authorised signatory name'),
+        ),
+      ],
+    );
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _save,
+      },
+      child: Form(
+        key: _form,
+        child: AppPage(
+          title: 'Business profile',
+          subtitle: 'How your business appears to customers',
+          maxWidth: 1040,
+          bottomBar: StickyActionBar(
+            child: Row(
+              children: [
+                if (wide) Expanded(child: Text('Ctrl S to save', style: context.tt.bodySmall)) else const Spacer(),
+                GradientButton(
+                  label: _saving ? 'Saving' : 'Save changes',
+                  icon: Icons.check_rounded,
+                  onPressed: _saving ? null : _save,
                 ),
-                const SizedBox(height: 20),
-                Text('Set up your business',
-                    style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 4),
-                Text(
-                    'These details appear on your invoices. You can change them any time in Settings.',
-                    style: TextStyle(color: cs.onSurfaceVariant)),
-                const SizedBox(height: 20),
               ],
-              TextFormField(
-                controller: _c['name'],
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(labelText: 'Business name *'),
-                validator: (v) =>
-                    (v == null || v.trim().isEmpty) ? 'Enter your business name' : null,
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _c['gstin'],
-                textCapitalization: TextCapitalization.characters,
-                maxLength: 15,
-                decoration: const InputDecoration(
-                    labelText: 'GSTIN (optional)',
-                    helperText: 'State and PAN fill in from a valid GSTIN',
-                    counterText: ''),
-                onChanged: _onGstinChanged,
-                validator: (v) => Gstin.validate(v),
-              ),
-              const SizedBox(height: 12),
-              PickerField(
-                label: 'State *',
-                valueText: stateByCode(_stateCode)?.label,
-                errorText: _stateMissing ? 'Select your state' : null,
-                onTap: () async {
-                  final s = await pickState(context, current: _stateCode);
-                  if (s != null) setState(() => _stateCode = s.code);
-                },
-              ),
-              const SizedBox(height: 12),
+            ),
+          ),
+          children: [
+            if (wide)
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Expanded(flex: 6, child: business),
+                  const SizedBox(width: Space.lg),
                   Expanded(
-                    child: TextFormField(
-                      controller: _c['phone'],
-                      keyboardType: TextInputType.phone,
-                      decoration: const InputDecoration(labelText: 'Phone'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _c['pan'],
-                      textCapitalization: TextCapitalization.characters,
-                      decoration: const InputDecoration(labelText: 'PAN'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _c['email'],
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(labelText: 'Email'),
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _c['address'],
-                maxLines: 3,
-                minLines: 2,
-                decoration: const InputDecoration(labelText: 'Business address'),
-              ),
-              const SizedBox(height: 16),
-              Text('Business type', style: Theme.of(context).textTheme.labelLarge),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  for (final t in businessTypes)
-                    ChoiceChip(
-                      label: Text(t),
-                      selected: _businessType == t,
-                      onSelected: (_) => setState(() => _businessType = t),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Card(
-                child: ExpansionTile(
-                  shape: const Border(),
-                  initiallyExpanded: !widget.onboarding,
-                  title: const Text('Bank and UPI details'),
-                  subtitle: const Text('Shown on invoices so customers can pay you'),
-                  childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  children: [
-                    TextFormField(
-                      controller: _c['upiId'],
-                      decoration: const InputDecoration(
-                          labelText: 'UPI ID', hintText: 'yourname@bank'),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Print UPI QR code on invoices'),
-                      value: _showUpi,
-                      onChanged: (v) => setState(() => _showUpi = v),
-                    ),
-                    TextFormField(
-                      controller: _c['bankName'],
-                      decoration: const InputDecoration(labelText: 'Bank name'),
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _c['accountNo'],
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Account number'),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
+                    flex: 5,
+                    child: Column(
                       children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: _c['ifsc'],
-                            textCapitalization: TextCapitalization.characters,
-                            decoration: const InputDecoration(labelText: 'IFSC'),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextFormField(
-                            controller: _c['accountHolder'],
-                            decoration:
-                                const InputDecoration(labelText: 'Account holder'),
-                          ),
-                        ),
+                        paid,
+                        const SizedBox(height: Space.lg),
+                        invoice,
                       ],
                     ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Print bank details on invoices'),
-                      value: _showBank,
-                      onChanged: (v) => setState(() => _showBank = v),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              Card(
-                child: ExpansionTile(
-                  shape: const Border(),
-                  initiallyExpanded: false,
-                  title: const Text('Invoice terms and signature'),
-                  childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  children: [
-                    TextFormField(
-                      controller: _c['terms'],
-                      maxLines: 4,
-                      minLines: 2,
-                      decoration:
-                          const InputDecoration(labelText: 'Default terms and conditions'),
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _c['signatory'],
-                      decoration: const InputDecoration(
-                          labelText: 'Authorised signatory name'),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: _saving ? null : _save,
-                child: Text(widget.onboarding ? 'Start using ApexBooks' : 'Save'),
-              ),
-              const SizedBox(height: 24),
+                  ),
+                ],
+              )
+            else ...[
+              business,
+              const SizedBox(height: Space.lg),
+              paid,
+              const SizedBox(height: Space.lg),
+              invoice,
             ],
-          ),
+          ],
         ),
       ),
     );
   }
+}
+
+class _Section extends StatelessWidget {
+  const _Section({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.children,
+  });
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+    padding: const EdgeInsets.all(Space.xl),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            IconBadge(icon, color: color, size: 38),
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: context.tt.titleMedium),
+                  Text(subtitle, style: context.tt.bodySmall),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: Space.lg),
+        for (final (i, c) in children.indexed) ...[if (i > 0) const SizedBox(height: Space.md), c],
+      ],
+    ),
+  );
 }

@@ -84,3 +84,39 @@ Future<void> restoreBackup(AppDatabase db, String json) async {
     });
   });
 }
+
+/// Setting key holding when the last backup was made (ISO 8601).
+const lastBackupKey = 'backup.lastAt';
+
+DateTime? lastBackupAt(Map<String, String> settings) => DateTime.tryParse(settings[lastBackupKey] ?? '');
+
+/// File name for a backup made at [at], e.g. ApexBooks_backup_20261210_1430.json.
+String backupFileName(DateTime at) {
+  String two(int v) => v.toString().padLeft(2, '0');
+  return 'ApexBooks_backup_${at.year}${two(at.month)}${two(at.day)}_${two(at.hour)}${two(at.minute)}.json';
+}
+
+enum BackupHealth { never, fresh, due, overdue }
+
+/// How safe the books are: fresh within 7 days, due within 30, then overdue.
+BackupHealth backupHealth(DateTime? last, DateTime now) {
+  if (last == null) return BackupHealth.never;
+  final days = now.difference(last).inDays;
+  if (days < 7) return BackupHealth.fresh;
+  if (days < 30) return BackupHealth.due;
+  return BackupHealth.overdue;
+}
+
+/// "today", "yesterday", "5 days ago", "3 months ago".
+String relativeDay(DateTime then, DateTime now) {
+  final a = DateTime(then.year, then.month, then.day);
+  final b = DateTime(now.year, now.month, now.day);
+  final days = b.difference(a).inDays;
+  if (days <= 0) return 'today';
+  if (days == 1) return 'yesterday';
+  if (days < 30) return '$days days ago';
+  final months = days ~/ 30;
+  if (months < 12) return months == 1 ? 'a month ago' : '$months months ago';
+  final years = days ~/ 365;
+  return years <= 1 ? 'a year ago' : '$years years ago';
+}
