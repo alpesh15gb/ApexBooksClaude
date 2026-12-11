@@ -23,6 +23,7 @@ class BusinessProfile {
     this.signatory = '',
     this.showUpiQr = true,
     this.showBankDetails = true,
+    this.signatureImage = '',
   });
 
   final String name;
@@ -42,6 +43,10 @@ class BusinessProfile {
   final String signatory;
   final bool showUpiQr;
   final bool showBankDetails;
+
+  /// Signature picture as base64, set in Settings > Invoice. Stored under
+  /// `invoice.signature`, so it is not part of [toMap].
+  final String signatureImage;
 
   bool get isSetUp => name.trim().isNotEmpty && stateCode.isNotEmpty;
   bool get isGstRegistered => gstin.trim().isNotEmpty;
@@ -90,6 +95,7 @@ class BusinessProfile {
       signatory: g('signatory'),
       showUpiQr: g('showUpiQr', '1') == '1',
       showBankDetails: g('showBankDetails', '1') == '1',
+      signatureImage: m['invoice.signature'] ?? '',
     );
   }
 
@@ -111,6 +117,7 @@ class BusinessProfile {
     String? signatory,
     bool? showUpiQr,
     bool? showBankDetails,
+    String? signatureImage,
   }) =>
       BusinessProfile(
         name: name ?? this.name,
@@ -130,6 +137,7 @@ class BusinessProfile {
         signatory: signatory ?? this.signatory,
         showUpiQr: showUpiQr ?? this.showUpiQr,
         showBankDetails: showBankDetails ?? this.showBankDetails,
+        signatureImage: signatureImage ?? this.signatureImage,
       );
 }
 

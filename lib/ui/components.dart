@@ -324,7 +324,6 @@ class StatCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: context.tt.labelMedium?.copyWith(color: context.cs.onSurfaceVariant)),
               ),
-              if (delta != null) DeltaChip(delta, goodWhenUp: goodWhenUp),
             ]),
             const SizedBox(height: Space.md),
             Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -336,9 +335,16 @@ class StatCard extends StatelessWidget {
               ),
               if (trend != null && trend!.length > 1) Sparkline(values: trend!, color: c, width: 72, height: 30),
             ]),
-            if (caption != null) ...[
+            // The change sits with the caption so the label keeps its full width.
+            if (caption != null || delta != null) ...[
               const SizedBox(height: 4),
-              Text(caption!, style: context.tt.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+              Row(children: [
+                Expanded(
+                  child: Text(caption ?? '',
+                      style: context.tt.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+                if (delta != null) ...[const SizedBox(width: 6), DeltaChip(delta, goodWhenUp: goodWhenUp)],
+              ]),
             ],
           ],
         ),

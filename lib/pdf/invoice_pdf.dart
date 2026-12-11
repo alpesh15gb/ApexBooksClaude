@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:pdf/pdf.dart';
@@ -78,6 +79,26 @@ String upiLink({required String upiId, required String payee, required double am
 
 /// Everything the templates show, read from the stored document. No GST maths
 /// happens here beyond adding up the stored per-line values by rate.
+/// The saved signature picture, or blank space to sign by hand.
+pw.Widget _signature(BusinessProfile b, double height) {
+  if (b.signatureImage.isNotEmpty) {
+    try {
+      final bytes = base64Decode(b.signatureImage);
+      final png = bytes.length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50;
+      final jpg = bytes.length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+      if (!png && !jpg) return pw.SizedBox(height: height);
+      final img = pw.MemoryImage(bytes);
+      return pw.Padding(
+        padding: const pw.EdgeInsets.symmetric(vertical: 4),
+        child: pw.SizedBox(height: height + 8, width: 140, child: pw.Image(img, fit: pw.BoxFit.contain)),
+      );
+    } catch (_) {
+      // A damaged picture falls back to the blank line.
+    }
+  }
+  return pw.SizedBox(height: height);
+}
+
 class _DocData {
   _DocData(this.b, this.doc) {
     for (final l in doc.lines) {
@@ -442,7 +463,7 @@ pw.Page _classicPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
             crossAxisAlignment: pw.CrossAxisAlignment.end,
             children: [
               pw.Text('For ${b.name}', style: bold),
-              pw.SizedBox(height: 36),
+              _signature(b, 36),
               if (b.signatory.isNotEmpty) pw.Text(b.signatory, style: body),
               pw.Text('Authorised signatory', style: small),
             ],
@@ -961,7 +982,7 @@ pw.Page _modernPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
               crossAxisAlignment: pw.CrossAxisAlignment.end,
               children: [
                 pw.Text('For ${b.name}', style: bold, textAlign: pw.TextAlign.right),
-                pw.SizedBox(height: 30),
+                _signature(b, 30),
                 pw.Container(width: 140, height: 0.8, color: _muted),
                 pw.SizedBox(height: 4),
                 if (b.signatory.isNotEmpty) pw.Text(b.signatory, style: body),
@@ -1158,7 +1179,7 @@ pw.Page _compactPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
         crossAxisAlignment: pw.CrossAxisAlignment.end,
         children: [
           pw.Text('For ${b.name}', style: bold, textAlign: pw.TextAlign.right),
-          pw.SizedBox(height: 24),
+          _signature(b, 24),
           if (b.signatory.isNotEmpty) pw.Text(b.signatory, style: body),
           pw.Text('Authorised signatory', style: small),
         ],

@@ -101,6 +101,19 @@ void main() {
     expect(bytes.length, greaterThan(5000));
   });
 
+  test('signature picture prints on every template, and a damaged one is skipped', () async {
+    // 1x1 transparent PNG.
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    for (final sig in [png, 'bm90IGFuIGltYWdl']) {
+      for (final template in InvoiceTemplate.values) {
+        final bytes = await buildDocumentPdf(
+            business.copyWith(signatureImage: sig), TxnWithLines(txn(), [line]), fonts,
+            template: template);
+        expect(String.fromCharCodes(bytes.sublist(0, 5)), '%PDF-');
+      }
+    }
+  });
+
   test('long invoices flow onto more pages', () async {
     final bytes = await buildDocumentPdf(business, TxnWithLines(txn(), List.filled(80, line)), fonts);
     expect(String.fromCharCodes(bytes.sublist(0, 5)), '%PDF-');

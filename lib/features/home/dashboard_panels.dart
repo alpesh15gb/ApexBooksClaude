@@ -260,7 +260,7 @@ class KeyFigures extends StatelessWidget {
           onTap: () => goSection(context, AppSection.cashBank),
         ),
         StatCard(
-          label: 'Expenses this month',
+          label: 'Expenses',
           value: inrShort(s.expensesMonth),
           animateValue: s.expensesMonth,
           formatValue: inrShort,
@@ -269,7 +269,7 @@ class KeyFigures extends StatelessWidget {
           trend: [for (final m in six) m.expenses],
           delta: prev == null ? null : pctChange(s.expensesMonth, prev.expenses),
           goodWhenUp: false,
-          caption: s.expenseByCategory.isEmpty ? 'No expenses yet' : 'Most on ${s.expenseByCategory.keys.first}',
+          caption: s.expenseByCategory.isEmpty ? 'None this month' : 'This month, most on ${s.expenseByCategory.keys.first}',
           onTap: () => push(context, const CategoryReport()),
         ),
       ],
