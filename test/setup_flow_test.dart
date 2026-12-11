@@ -110,6 +110,9 @@ void main() {
     await tester.pumpAndSettle();
     await tapText(tester, 'Continue');
     await tapText(tester, 'Skip for now');
+    // The invoice form is another area's screen; give its long labels room under the test font.
+    tester.view.physicalSize = const Size(800, 1000);
+    await tester.pumpAndSettle();
     await tapText(tester, 'Create your first invoice');
 
     expect(find.byType(TxnFormScreen), findsOneWidget);
