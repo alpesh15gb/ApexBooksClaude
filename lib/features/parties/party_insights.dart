@@ -85,25 +85,6 @@ double amountToClearThrough(List<double> dues, int index) {
   return round2(s);
 }
 
-/// WhatsApp payment reminder.
-String paymentReminderMessage({
-  required String business,
-  required String party,
-  required double amount,
-  int overdueCount = 0,
-  String upi = '',
-}) {
-  final b = StringBuffer('Hello $party, ');
-  b.write('this is a friendly reminder from ${business.isEmpty ? 'us' : business}. ');
-  b.write('${inr(amount)} is pending on your account');
-  if (overdueCount == 1) b.write(', including 1 overdue invoice');
-  if (overdueCount > 1) b.write(', including $overdueCount overdue invoices');
-  b.write('.');
-  if (upi.isNotEmpty) b.write('\n\nPay by UPI: $upi');
-  b.write('\n\nThank you!');
-  return b.toString();
-}
-
 /// WhatsApp receipt after a payment is recorded.
 String paymentReceiptMessage({
   required String business,

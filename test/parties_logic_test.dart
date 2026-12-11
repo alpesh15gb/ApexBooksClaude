@@ -70,17 +70,6 @@ void main() {
   });
 
   group('messages', () {
-    test('reminder mentions amount, overdue count and UPI', () {
-      final m = paymentReminderMessage(
-          business: 'Sharma Traders', party: 'Ravi', amount: 4200, overdueCount: 2, upi: 'upi://pay?pa=x@y');
-      expect(m, contains('Hello Ravi'));
-      expect(m, contains('Sharma Traders'));
-      expect(m, contains('₹4,200.00 is pending'));
-      expect(m, contains('2 overdue invoices'));
-      expect(m, contains('upi://pay?pa=x@y'));
-      expect(paymentReminderMessage(business: '', party: 'A', amount: 1), isNot(contains('UPI')));
-    });
-
     test('receipt states the balance after', () {
       final m = paymentReceiptMessage(
         business: 'Sharma Traders',

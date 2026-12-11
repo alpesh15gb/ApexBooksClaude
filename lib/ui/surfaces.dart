@@ -350,9 +350,13 @@ class GradientButton extends StatelessWidget {
         if (icon != null) Icon(icon, color: Colors.white, size: label.isEmpty ? 24 : 20),
         if (icon != null && label.isNotEmpty) const SizedBox(width: 8),
         if (label.isNotEmpty)
-          Text(label,
-              style: const TextStyle(
-                  color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15, fontFamily: 'Inter')),
+          Flexible(
+            child: Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15, fontFamily: 'Inter')),
+          ),
       ],
     );
     return AnimatedOpacity(

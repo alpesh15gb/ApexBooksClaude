@@ -6,12 +6,10 @@ import '../../data/books.dart';
 import '../../data/db.dart';
 import '../../data/providers.dart';
 import '../../data/txn_type.dart';
-import '../../pdf/invoice_pdf.dart' show upiLink;
 import '../../pdf/pdf_actions.dart';
 import '../../widgets/common.dart';
 import '../nav.dart';
 import '../sharing/share_actions.dart';
-import 'party_insights.dart';
 
 // Actions on a party used by the list (swipe) and the detail screen.
 
@@ -72,21 +70,21 @@ Future<void> sendPaymentReminder(BuildContext context, WidgetRef ref, Party p, B
     showSnack(context, '${p.name} has nothing to pay');
     return;
   }
-  final overdue = overdueCounts(s)[p.id] ?? 0;
-  final upi = business.upiId.isEmpty
-      ? ''
-      : upiLink(upiId: business.upiId, payee: business.name, amount: round2(bal), note: 'Payment from ${p.name}');
-  await shareOnWhatsApp(
-    context,
-    phone: p.phone,
-    message: paymentReminderMessage(
-      business: business.name,
-      party: p.name,
-      amount: bal,
-      overdueCount: overdue,
-      upi: upi,
-    ),
-  );
+  final settings = await ref.read(settingsMapProvider.future);
+  if (!context.mounted) return;
+  final now = DateTime.now();
+  final overdue = s.txns
+      .where((t) =>
+          t.partyId == p.id &&
+          t.type == TxnType.saleInvoice.name &&
+          t.status == 'active' &&
+          t.dueDate != null &&
+          t.dueDate!.isBefore(now) &&
+          s.dueOf(t) > 0.009)
+      .toList()
+    ..sort((a, b) => a.date.compareTo(b.date));
+  // Wording lives with the other shared messages, so every reminder reads the same.
+  await shareReminderOnWhatsApp(context, business, p, amount: round2(bal), overdue: overdue, settings: settings);
 }
 
 /// Shares the party statement PDF.
