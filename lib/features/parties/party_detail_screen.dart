@@ -3,17 +3,23 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../core/indian_states.dart';
-import '../../core/theme.dart';
 import '../../data/books.dart';
 import '../../data/db.dart';
 import '../../data/providers.dart';
 import '../../data/txn_type.dart';
-import '../../pdf/pdf_actions.dart';
+import '../../pdf/pdf_actions.dart' show shareVerb;
+import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../nav.dart';
-import '../transactions/txn_tile.dart';
+import '../sharing/share_actions.dart';
+import '../transactions/payment_form_screen.dart';
+import 'money_kit.dart';
+import 'party_actions.dart';
 import 'party_form_screen.dart';
+import 'party_insights.dart';
 
+/// One party: balance hero, quick actions, open dues, ledger and details.
+/// Two columns when the pane is 840 px or wider.
 class PartyDetailScreen extends ConsumerWidget {
   const PartyDetailScreen({super.key, required this.partyId});
   final int partyId;
@@ -23,10 +29,18 @@ class PartyDetailScreen extends ConsumerWidget {
     final snap = ref.watch(snapshotProvider);
     return AsyncBody(
       value: snap,
+      loading: const Scaffold(body: SkeletonList()),
       builder: (s) {
         final p = s.partyById[partyId];
-        if (p == null) {
-          return const Scaffold(body: Center(child: Text('Party not found')));
+        if (p == null || !p.isActive) {
+          return Scaffold(
+            appBar: AppBar(),
+            body: const EmptyIllustration(
+              icon: Icons.person_off_outlined,
+              title: 'Party not found',
+              message: 'It may have been deleted.',
+            ),
+          );
         }
         return _PartyDetail(party: p, snapshot: s);
       },
@@ -34,210 +48,547 @@ class PartyDetailScreen extends ConsumerWidget {
   }
 }
 
-class _PartyDetail extends ConsumerWidget {
+enum _LedgerView { activity, statement }
+
+class _PartyDetail extends ConsumerStatefulWidget {
   const _PartyDetail({required this.party, required this.snapshot});
   final Party party;
   final BooksSnapshot snapshot;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final s = snapshot;
-    final p = party;
+  ConsumerState<_PartyDetail> createState() => _PartyDetailState();
+}
+
+class _PartyDetailState extends ConsumerState<_PartyDetail> {
+  _LedgerView _view = _LedgerView.activity;
+  bool _all = false;
+
+  Future<void> _delete(Party p, bool hasTxns) async {
+    final ok = await confirmDialog(context,
+        title: 'Delete ${p.name}?',
+        message: hasTxns
+            ? '${p.name} has transactions, so it will be hidden from lists instead of deleted. '
+                'Its documents stay in your books.'
+            : 'This removes ${p.name}.');
+    if (!ok) return;
+    await ref.read(partyRepoProvider).delete(p.id);
+    if (mounted) Navigator.of(context).maybePop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.snapshot;
+    final p = widget.party;
     final bal = s.partyBalance[p.id] ?? 0;
-    final txns = s.txns.where((t) => t.partyId == p.id).toList();
+    final today = dateOnly(DateTime.now());
     final ledger = partyLedger(p, s.txns);
+    final hasTxns = s.txns.any((t) => t.partyId == p.id);
+    final invoices = openDocsFor(s, p.id, TxnType.saleInvoice);
+    final bills = openDocsFor(s, p.id, TxnType.purchaseBill);
+    final overdue = invoices.where((t) => payStatus(t, s.dueOf(t), today: today) == PayStatus.overdue).toList();
     final isSupplier = p.partyType == 'supplier';
-    final cs = Theme.of(context).colorScheme;
-    return DefaultTabController(
-      length: 2,
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(p.name),
-          actions: [
-            IconButton(
-              tooltip: '$shareVerb statement',
-              icon: const Icon(Icons.picture_as_pdf_outlined),
-              onPressed: () async {
-                final business = await ref.read(businessProvider.future);
-                await sharePartyStatement(business, p, ledger);
-              },
-            ),
-            PopupMenuButton<String>(
-              onSelected: (v) async {
-                if (v == 'edit') {
-                  push(context, PartyFormScreen(party: p));
-                } else if (v == 'delete') {
-                  final ok = await confirmDialog(context,
-                      title: 'Delete party?',
-                      message: txns.isEmpty
-                          ? 'This removes ${p.name}.'
-                          : '${p.name} has transactions, so it will be hidden from lists instead of deleted.');
-                  if (!ok) return;
-                  await ref.read(partyRepoProvider).delete(p.id);
-                  if (context.mounted) Navigator.pop(context);
-                }
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'edit', child: Text('Edit')),
-                PopupMenuItem(value: 'delete', child: Text('Delete')),
-              ],
-            ),
-          ],
-          bottom: const TabBar(tabs: [Tab(text: 'Transactions'), Tab(text: 'Ledger')]),
+
+    final hero = FadeSlideIn(
+      child: _BalanceHero(
+        party: p,
+        balance: bal,
+        openCount: bal >= 0 ? invoices.length : bills.length,
+        overdue: overdue,
+        today: today,
+      ),
+    );
+
+    final actions = FadeSlideIn(
+      index: 1,
+      child: AutoGrid(minItemWidth: 92, spacing: Space.sm, maxColumns: 5, children: [
+        if (p.phone.isNotEmpty)
+          ActionTile(
+            icon: Icons.call_rounded,
+            label: 'Call',
+            color: AppColors.sky,
+            onTap: () => callPhone(p.phone),
+          ),
+        ActionTile(
+          icon: Icons.chat_rounded,
+          label: bal > 0.009 ? 'Remind' : 'WhatsApp',
+          color: AppColors.positive,
+          onTap: () => bal > 0.009
+              ? sendPaymentReminder(context, ref, p, s)
+              : shareOnWhatsApp(context, phone: p.phone, message: 'Hello ${p.name}, '),
         ),
-        body: Column(
-          children: [
-            Container(
-              width: double.infinity,
-              color: cs.surface,
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      InitialsAvatar(p.name, radius: 24),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (p.phone.isNotEmpty) Text(p.phone),
-                            if (p.gstin.isNotEmpty)
-                              Text('GSTIN ${p.gstin}', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
-                            if (p.stateCode.isNotEmpty)
-                              Text(stateName(p.stateCode), style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
-                          ],
-                        ),
-                      ),
-                      BalanceText(bal, showLabel: true, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                    ],
-                  ),
-                  if (p.creditLimit > 0 && bal > p.creditLimit) ...[
-                    const SizedBox(height: 8),
-                    Text('Over credit limit of ${inr(p.creditLimit)}',
-                        style: const TextStyle(color: AppColors.negative, fontSize: 12)),
-                  ],
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          icon: Icon(isSupplier ? Icons.shopping_cart_outlined : Icons.receipt_long),
-                          label: Text(isSupplier ? 'New Purchase' : 'New Sale'),
-                          onPressed: () => openNewTxn(
-                              context, isSupplier ? TxnType.purchaseBill : TxnType.saleInvoice,
-                              partyId: p.id),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: FilledButton.icon(
-                          icon: Icon(bal < 0 ? Icons.north_east : Icons.south_west),
-                          label: Text(bal < 0 || isSupplier ? 'Payment Out' : 'Payment In'),
-                          onPressed: () => openNewTxn(
-                              context, bal < 0 || isSupplier ? TxnType.paymentOut : TxnType.paymentIn,
-                              partyId: p.id),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+        ActionTile(
+          icon: paymentTypeFor(p, bal) == TxnType.paymentIn ? Icons.south_west_rounded : Icons.north_east_rounded,
+          label: paymentTypeFor(p, bal) == TxnType.paymentIn ? 'Payment in' : 'Payment out',
+          color: AppColors.brand,
+          onTap: () => recordPaymentFor(context, p, bal),
+        ),
+        ActionTile(
+          icon: isSupplier ? Icons.shopping_bag_outlined : Icons.receipt_long_rounded,
+          label: isSupplier ? 'New bill' : 'New sale',
+          color: AppColors.violet,
+          onTap: () => openNewTxn(context, isSupplier ? TxnType.purchaseBill : TxnType.saleInvoice, partyId: p.id),
+        ),
+        ActionTile(
+          icon: Icons.picture_as_pdf_outlined,
+          label: 'Statement',
+          color: AppColors.warning,
+          onTap: () => shareStatement(ref, p, s),
+        ),
+      ]),
+    );
+
+    Widget dues(String title, List<Txn> docs, TxnType payType) {
+      final total = docs.fold<double>(0, (a, t) => a + s.dueOf(t));
+      return Panel(
+        padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.sm, Space.sm),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Text(title, style: context.tt.titleMedium)),
+            Text(inr(total), style: context.tt.titleSmall?.copyWith(fontFeatures: tabular)),
+            const SizedBox(width: Space.sm),
+          ]),
+          const SizedBox(height: Space.xs),
+          for (final t in docs) _DueRow(txn: t, due: s.dueOf(t), today: today, payType: payType),
+        ]),
+      );
+    }
+
+    final duePanels = <Widget>[
+      if (invoices.isNotEmpty) ...[
+        const SizedBox(height: Space.lg),
+        FadeSlideIn(index: 2, child: dues('Unpaid invoices', invoices, TxnType.paymentIn)),
+      ],
+      if (bills.isNotEmpty) ...[
+        const SizedBox(height: Space.lg),
+        FadeSlideIn(index: 2, child: dues('Unpaid bills', bills, TxnType.paymentOut)),
+      ],
+    ];
+
+    final shown = _all ? ledger : ledger.reversed.take(12).toList().reversed.toList();
+    final ledgerPanel = FadeSlideIn(
+      index: 3,
+      child: Panel(
+        padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.md),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Text('Ledger', style: context.tt.titleMedium)),
+            PillToggle<_LedgerView>(
+              options: const [(_LedgerView.activity, 'Activity'), (_LedgerView.statement, 'Statement')],
+              selected: _view,
+              onChanged: (v) => setState(() => _view = v),
+            ),
+          ]),
+          const SizedBox(height: Space.sm),
+          if (ledger.length <= 1)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: Space.xl),
+              child: Center(
+                child: Text('No transactions with ${p.name} yet', style: context.tt.bodyMedium),
+              ),
+            )
+          else if (_view == _LedgerView.activity)
+            LedgerTimeline(entries: shown)
+          else
+            LedgerTable(entries: shown),
+          if (ledger.length > 12)
+            Center(
+              child: TextButton(
+                onPressed: () => setState(() => _all = !_all),
+                child: Text(_all ? 'Show recent only' : 'Show all ${ledger.length} entries'),
               ),
             ),
-            const Divider(height: 1),
+        ]),
+      ),
+    );
+
+    final stats = FadeSlideIn(index: 2, child: _StatsPanel(party: p, snapshot: s));
+    final details = FadeSlideIn(index: 3, child: _DetailsPanel(party: p));
+
+    return AppPage(
+      title: p.name,
+      subtitle: [
+        switch (p.partyType) {
+          'supplier' => 'Supplier',
+          'both' => 'Customer and supplier',
+          _ => 'Customer',
+        },
+        if (p.stateCode.isNotEmpty) stateName(p.stateCode),
+      ].join(' · '),
+      actions: [
+        IconButton(
+          tooltip: 'Edit party',
+          icon: const Icon(Icons.edit_outlined),
+          onPressed: () => push(context, PartyFormScreen(party: p)),
+        ),
+        PopupMenuButton<String>(
+          onSelected: (v) {
+            if (v == 'statement') shareStatement(ref, p, s);
+            if (v == 'delete') _delete(p, hasTxns);
+          },
+          itemBuilder: (_) => [
+            PopupMenuItem(value: 'statement', child: Text('$shareVerb statement PDF')),
+            const PopupMenuItem(value: 'delete', child: Text('Delete party')),
+          ],
+        ),
+      ],
+      children: [
+        LayoutBuilder(builder: (context, c) {
+          if (c.maxWidth < 840) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              hero,
+              const SizedBox(height: Space.lg),
+              actions,
+              ...duePanels,
+              const SizedBox(height: Space.lg),
+              ledgerPanel,
+              const SizedBox(height: Space.lg),
+              stats,
+              const SizedBox(height: Space.lg),
+              details,
+            ]);
+          }
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(
-              child: TabBarView(
-                children: [
-                  txns.isEmpty
-                      ? const EmptyState(icon: Icons.receipt_long, title: 'No transactions with this party yet')
-                      : ListView.separated(
-                          itemCount: txns.length,
-                          separatorBuilder: (_, _) => const Divider(height: 1, indent: 72),
-                          itemBuilder: (_, i) => TxnTile(txn: txns[i], snapshot: s),
-                        ),
-                  LedgerTable(entries: ledger),
-                ],
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                hero,
+                const SizedBox(height: Space.lg),
+                actions,
+                ...duePanels,
+                const SizedBox(height: Space.lg),
+                ledgerPanel,
+              ]),
+            ),
+            const SizedBox(width: Space.lg),
+            SizedBox(
+              width: 320,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                stats,
+                const SizedBox(height: Space.lg),
+                details,
+              ]),
+            ),
+          ]);
+        }),
+      ],
+    );
+  }
+}
+
+class _BalanceHero extends StatelessWidget {
+  const _BalanceHero({
+    required this.party,
+    required this.balance,
+    required this.openCount,
+    required this.overdue,
+    required this.today,
+  });
+
+  final Party party;
+  final double balance;
+  final int openCount;
+  final List<Txn> overdue;
+  final DateTime today;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = party;
+    final bal = balance;
+    final label = bal > 0.009
+        ? 'Owes you'
+        : bal < -0.009
+            ? 'You owe'
+            : 'All settled';
+    final oldest = overdue.isEmpty ? null : overdue.first.dueDate;
+    final open = openCount == 0
+        ? (bal.abs() > 0.009 ? 'Balance carried from opening or advance' : 'No open invoices or bills')
+        : '$openCount open ${bal >= 0 ? (openCount == 1 ? 'invoice' : 'invoices') : (openCount == 1 ? 'bill' : 'bills')}';
+    final use = creditUse(bal, p.creditLimit);
+    return HeroCard(
+      gradient: balanceGradient(bal),
+      padding: const EdgeInsets.all(Space.xl),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            width: 44,
+            height: 44,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), shape: BoxShape.circle),
+            child: Text(_initials(p.name),
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          ),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label, style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 13)),
+              const SizedBox(height: 2),
+              AnimatedNumber(
+                value: bal.abs(),
+                format: inr,
+                builder: (_, s) => MoneyText(s, size: 32, color: Colors.white),
+              ),
+            ]),
+          ),
+          if (overdue.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.2),
+                borderRadius: BorderRadius.circular(Radii.pill),
+              ),
+              child: Text('${overdue.length} overdue',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+            ),
+        ]),
+        const SizedBox(height: Space.md),
+        Text(
+          oldest == null ? open : '$open · oldest ${dueText(oldest, today).toLowerCase()}',
+          style: TextStyle(color: Colors.white.withValues(alpha: 0.85)),
+        ),
+        if (use != null) ...[
+          const SizedBox(height: Space.lg),
+          Row(children: [
+            Expanded(
+              child: Text(
+                bal > p.creditLimit
+                    ? 'Over credit limit of ${inr(p.creditLimit)}'
+                    : '${inr(bal > 0 ? bal : 0)} of ${inr(p.creditLimit)} credit limit used',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 12.5),
               ),
             ),
-          ],
+            Text('${(use * 100).round()}%', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+          ]),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(Radii.pill),
+            child: Row(children: [
+              Expanded(
+                flex: (use * 1000).round().clamp(1, 1000),
+                child: Container(height: 6, color: use >= 1 ? const Color(0xFFFDE68A) : Colors.white),
+              ),
+              if (use < 1)
+                Expanded(
+                  flex: ((1 - use) * 1000).round().clamp(1, 1000),
+                  child: Container(height: 6, color: Colors.white.withValues(alpha: 0.2)),
+                ),
+            ]),
+          ),
+        ],
+      ]),
+    );
+  }
+
+  static String _initials(String name) {
+    final parts = name.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
+    if (parts.isEmpty) return '?';
+    return (parts.first[0] + (parts.length > 1 ? parts[1][0] : '')).toUpperCase();
+  }
+}
+
+class _DueRow extends StatelessWidget {
+  const _DueRow({required this.txn, required this.due, required this.today, required this.payType});
+  final Txn txn;
+  final double due;
+  final DateTime today;
+  final TxnType payType;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = txn;
+    final overdue = t.dueDate != null && daysPastDue(t.dueDate!, today) > 0;
+    final soon = t.dueDate != null && !overdue && daysPastDue(t.dueDate!, today) >= -3;
+    return InkWell(
+      borderRadius: BorderRadius.circular(Radii.md),
+      onTap: () => openTxn(context, t),
+      child: Container(
+        margin: const EdgeInsets.only(top: Space.xs),
+        padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, 0, Space.sm),
+        decoration: BoxDecoration(
+          border: Border(left: BorderSide(color: overdue ? AppColors.negative : Colors.transparent, width: 3)),
         ),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(docNumber(t), style: context.tt.titleSmall),
+              const SizedBox(height: 2),
+              Row(children: [
+                Text(dateFmt(t.date), style: context.tt.bodySmall),
+                if (t.dueDate != null) ...[
+                  const SizedBox(width: Space.sm),
+                  Badge2(
+                    dueText(t.dueDate, today),
+                    color: overdue
+                        ? AppColors.negative
+                        : soon
+                            ? AppColors.warning
+                            : context.cs.onSurfaceVariant,
+                  ),
+                ],
+              ]),
+            ]),
+          ),
+          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Text(inr(due), style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700, fontFeatures: tabular)),
+            if (due < t.total - 0.009)
+              Text('of ${inr(t.total)}', style: context.tt.bodySmall),
+          ]),
+          const SizedBox(width: Space.xs),
+          TextButton(
+            onPressed: () => push(
+              context,
+              PaymentFormScreen(type: payType, partyId: t.partyId, amount: due, note: 'Against ${docNumber(t)}'),
+            ),
+            child: Text(payType == TxnType.paymentIn ? 'Collect' : 'Pay'),
+          ),
+        ]),
       ),
     );
   }
 }
 
+class _StatsPanel extends StatelessWidget {
+  const _StatsPanel({required this.party, required this.snapshot});
+  final Party party;
+  final BooksSnapshot snapshot;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = snapshot;
+    final mine = s.txns.where((t) => t.partyId == party.id && isActive(t)).toList();
+    double sum(Set<TxnType> types) =>
+        mine.where((t) => types.contains(typeOf(t))).fold(0.0, (a, t) => a + t.total);
+    double paidAt(TxnType type) =>
+        mine.where((t) => typeOf(t) == type).fold(0.0, (a, t) => a + t.paid);
+    final sales = sum({TxnType.saleInvoice});
+    final received = sum({TxnType.paymentIn}) + paidAt(TxnType.saleInvoice);
+    final purchases = sum({TxnType.purchaseBill});
+    final paid = sum({TxnType.paymentOut}) + paidAt(TxnType.purchaseBill);
+    final payments = mine.where((t) => typeOf(t).isPayment).toList();
+    final lastPay = payments.isEmpty ? null : payments.first.date;
+    final lastDoc = mine.isEmpty ? null : mine.first.date;
+    return Panel(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('At a glance', style: context.tt.titleMedium),
+        const SizedBox(height: Space.sm),
+        if (sales > 0 || party.partyType != 'supplier') ...[
+          InfoRow('Total sales', inr(sales)),
+          InfoRow('Received', inr(received), color: AppColors.positive),
+        ],
+        if (purchases > 0 || party.partyType != 'customer') ...[
+          InfoRow('Total purchases', inr(purchases)),
+          InfoRow('Paid', inr(paid), color: AppColors.negative),
+        ],
+        InfoRow('Last payment', lastPay == null ? 'None yet' : dateFmt(lastPay)),
+        InfoRow('Last activity', lastDoc == null ? 'None yet' : dateFmt(lastDoc)),
+      ]),
+    );
+  }
+}
+
+class _DetailsPanel extends StatelessWidget {
+  const _DetailsPanel({required this.party});
+  final Party party;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = party;
+    Widget line(IconData icon, String label, String value) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(icon, size: 18, color: context.cs.onSurfaceVariant),
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(label, style: context.tt.bodySmall),
+                const SizedBox(height: 1),
+                SelectableText(value, style: context.tt.bodyMedium),
+              ]),
+            ),
+          ]),
+        );
+    final rows = [
+      if (p.phone.isNotEmpty) line(Icons.phone_outlined, 'Phone', p.phone),
+      if (p.email.isNotEmpty) line(Icons.mail_outline_rounded, 'Email', p.email),
+      line(Icons.verified_outlined, 'GSTIN', p.gstin.isEmpty ? 'Unregistered' : p.gstin),
+      if (p.stateCode.isNotEmpty) line(Icons.place_outlined, 'State', stateName(p.stateCode)),
+      if (p.billingAddress.isNotEmpty) line(Icons.home_work_outlined, 'Billing address', p.billingAddress),
+      if (p.shippingAddress.isNotEmpty) line(Icons.local_shipping_outlined, 'Shipping address', p.shippingAddress),
+      line(Icons.event_available_outlined, 'Credit period',
+          p.creditDays == 0 ? 'Due on receipt' : '${p.creditDays} days'),
+      if (p.creditLimit > 0) line(Icons.speed_rounded, 'Credit limit', inr(p.creditLimit)),
+      if (p.openingBalance.abs() > 0.009)
+        line(Icons.history_rounded, 'Opening balance',
+            '${inr(p.openingBalance.abs())} ${p.openingBalance > 0 ? 'to collect' : 'to pay'} as of ${dateFmt(p.openingDate)}'),
+    ];
+    return Panel(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Details', style: context.tt.titleMedium),
+        const SizedBox(height: Space.xs),
+        ...rows,
+      ]),
+    );
+  }
+}
+
 /// Debit / credit / balance table used for party and account statements.
+/// It does not scroll by itself; place it inside a scrolling page.
 class LedgerTable extends StatelessWidget {
-  const LedgerTable({super.key, required this.entries, this.debitLabel = 'Debit', this.creditLabel = 'Credit'});
+  const LedgerTable({super.key, required this.entries, this.debitLabel = 'Debit', this.creditLabel = 'Credit', this.drCr = true});
   final List<LedgerEntry> entries;
   final String debitLabel;
   final String creditLabel;
 
+  /// Show "Dr" / "Cr" after the balance (party statements).
+  final bool drCr;
+
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    const head = TextStyle(fontWeight: FontWeight.w700, fontSize: 12);
-    return Column(
-      children: [
-        Container(
-          color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(
-            children: [
-              const Expanded(flex: 4, child: Text('Particulars', style: head)),
-              Expanded(flex: 2, child: Text(debitLabel, textAlign: TextAlign.right, style: head)),
-              Expanded(flex: 2, child: Text(creditLabel, textAlign: TextAlign.right, style: head)),
-              const Expanded(flex: 3, child: Text('Balance', textAlign: TextAlign.right, style: head)),
-            ],
-          ),
+    final head = context.tt.labelMedium?.copyWith(color: context.cs.onSurfaceVariant, fontWeight: FontWeight.w700);
+    final nums = context.tt.bodyMedium?.copyWith(fontFeatures: tabular);
+    return Column(children: [
+      Container(
+        decoration: BoxDecoration(
+          color: context.isDark ? AppColors.surfaceDark2 : AppColors.canvasLight,
+          borderRadius: BorderRadius.circular(Radii.sm),
         ),
-        Expanded(
-          child: ListView.separated(
-            itemCount: entries.length,
-            separatorBuilder: (_, _) => const Divider(height: 1),
-            itemBuilder: (_, i) {
-              final e = entries[i];
-              return InkWell(
-                onTap: e.txn == null ? null : () => openTxn(context, e.txn!),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        flex: 4,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(e.label, style: const TextStyle(fontSize: 13)),
-                            Text(dateShort(e.date), style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
-                          ],
-                        ),
-                      ),
-                      Expanded(
-                          flex: 2,
-                          child: Text(e.debit == 0 ? '' : inrPlain(e.debit),
-                              textAlign: TextAlign.right, style: const TextStyle(fontSize: 13))),
-                      Expanded(
-                          flex: 2,
-                          child: Text(e.credit == 0 ? '' : inrPlain(e.credit),
-                              textAlign: TextAlign.right, style: const TextStyle(fontSize: 13))),
-                      Expanded(
-                        flex: 3,
-                        child: Text(
-                          '${inrPlain(e.balance.abs())} ${e.balance >= 0 ? 'Dr' : 'Cr'}',
-                          textAlign: TextAlign.right,
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ],
-                  ),
+        padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
+        child: Row(children: [
+          Expanded(flex: 4, child: Text('Particulars', style: head)),
+          Expanded(flex: 2, child: Text(debitLabel, textAlign: TextAlign.right, style: head)),
+          Expanded(flex: 2, child: Text(creditLabel, textAlign: TextAlign.right, style: head)),
+          Expanded(flex: 3, child: Text('Balance', textAlign: TextAlign.right, style: head)),
+        ]),
+      ),
+      for (final e in entries)
+        InkWell(
+          onTap: e.txn == null ? null : () => openTxn(context, e.txn!),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 10),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: context.line))),
+            child: Row(children: [
+              Expanded(
+                flex: 4,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(e.label, style: context.tt.bodyMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  Text(dateShort(e.date), style: context.tt.bodySmall),
+                ]),
+              ),
+              Expanded(
+                  flex: 2,
+                  child: Text(e.debit == 0 ? '' : inrPlain(e.debit), textAlign: TextAlign.right, style: nums)),
+              Expanded(
+                  flex: 2,
+                  child: Text(e.credit == 0 ? '' : inrPlain(e.credit), textAlign: TextAlign.right, style: nums)),
+              Expanded(
+                flex: 3,
+                child: Text(
+                  drCr ? '${inrPlain(e.balance.abs())} ${e.balance >= 0 ? 'Dr' : 'Cr'}' : inrPlain(e.balance),
+                  textAlign: TextAlign.right,
+                  style: nums?.copyWith(fontWeight: FontWeight.w700),
                 ),
-              );
-            },
+              ),
+            ]),
           ),
         ),
-      ],
-    );
+    ]);
   }
 }

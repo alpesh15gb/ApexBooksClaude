@@ -97,14 +97,14 @@ class _CollapsingTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final settings = context.dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>();
-    final top = MediaQuery.paddingOf(context).top;
     final min = (settings?.minExtent ?? kToolbarHeight);
     final max = (settings?.maxExtent ?? 104);
     final cur = settings?.currentExtent ?? max;
     final t = ((cur - min) / (max - min)).clamp(0.0, 1.0);
     final size = 17 + 11 * t;
     final left = Space.lg + (indent ? 40 * (1 - t) : 0);
-    return Stack(children: [
+    return SizedBox.expand(
+        child: Stack(children: [
       Positioned(
         left: left,
         right: 120 * (1 - t) + Space.lg,
@@ -128,8 +128,7 @@ class _CollapsingTitle extends StatelessWidget {
           ],
         ),
       ),
-      SizedBox(height: top),
-    ]);
+    ]));
   }
 }
 
