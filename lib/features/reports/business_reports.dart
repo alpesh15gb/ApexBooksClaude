@@ -1,22 +1,66 @@
 import 'package:collection/collection.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
-import '../../core/theme.dart';
 import '../../data/books.dart';
 import '../../data/db.dart';
 import '../../data/gst_reports.dart';
+import '../../data/insights.dart';
 import '../../data/txn_type.dart';
-import '../../widgets/common.dart';
+import '../../ui/ui.dart';
 import '../../widgets/period.dart';
-import '../items/item_detail_screen.dart';
 import '../nav.dart';
-import '../parties/party_detail_screen.dart';
 import 'report_kit.dart';
+
+// Business reports: registers, day book, expenses, parties, stock, items,
+// profit and loss, cash flow and receivable ageing. Each page shows a chart
+// header where it helps, headline figures, then a table with a pinned header.
 
 List<Txn> _docs(ReportData d, Period p, Set<TxnType> types) => d.books.txns
     .where((t) => isActive(t) && types.contains(typeOf(t)) && inRange(t.date, p.from, p.to))
     .sorted((a, b) => b.date.compareTo(a.date));
+
+bool _narrow(BuildContext context) => MediaQuery.sizeOf(context).width < 640;
+
+final _day = DateFormat('d MMM');
+final _mon = DateFormat('MMM yy');
+
+/// Groups values by day (periods up to 45 days) or month, oldest first.
+List<ChartPoint> trendPoints(Iterable<Txn> docs, Period p, double Function(Txn) value) {
+  final from = dateOnly(p.from), to = dateOnly(p.to);
+  final days = to.difference(from).inDays + 1;
+  if (days <= 45) {
+    final v = List<double>.filled(days, 0);
+    for (final t in docs) {
+      final i = dateOnly(t.date).difference(from).inDays;
+      if (i >= 0 && i < days) v[i] += value(t);
+    }
+    return [for (var i = 0; i < days; i++) ChartPoint(_day.format(from.add(Duration(days: i))), round2(v[i]))];
+  }
+  final months = <DateTime>[];
+  for (var m = DateTime(from.year, from.month); !m.isAfter(to); m = DateTime(m.year, m.month + 1)) {
+    months.add(m);
+  }
+  final v = List<double>.filled(months.length, 0);
+  for (final t in docs) {
+    final i = (t.date.year - from.year) * 12 + t.date.month - from.month;
+    if (i >= 0 && i < v.length) v[i] += value(t);
+  }
+  return [for (var i = 0; i < months.length; i++) ChartPoint(_mon.format(months[i]), round2(v[i]))];
+}
+
+String _partyOr(Txn t, [String fallback = 'Cash']) => t.partyName.isEmpty ? fallback : t.partyName;
+
+String _status(PayStatus s) => switch (s) {
+      PayStatus.paid => 'Paid',
+      PayStatus.partial => 'Partial',
+      PayStatus.unpaid => 'Unpaid',
+      PayStatus.overdue => 'Overdue',
+    };
+
+// ---------------------------------------------------------------------------
+// Sales and purchase registers
 
 /// Sales or purchase register with payment status.
 class RegisterReport extends StatelessWidget {
@@ -50,54 +94,153 @@ class RegisterReport extends StatelessWidget {
             n2(d.books.dueOf(t)),
           ],
       ],
-      builder: (context, d, p) {
-        final docs = _docs(d, p, _types);
-        final main = isSale ? TxnType.saleInvoice : TxnType.purchaseBill;
-        final gross = docs.where((t) => typeOf(t) == main).fold<double>(0, (a, t) => a + t.total);
-        final returns = docs.where((t) => typeOf(t) != main).fold<double>(0, (a, t) => a + t.total);
-        final due = docs.where((t) => typeOf(t) == main).fold<double>(0, (a, t) => a + d.books.dueOf(t));
-        if (docs.isEmpty) {
-          return EmptyState(icon: Icons.receipt_long_outlined, title: 'No ${isSale ? 'sales' : 'purchases'} in this period');
-        }
-        return ListView(
-          children: [
-            StatStrip([
-              (isSale ? 'Sales' : 'Purchases', gross, null),
-              ('Returns', returns, AppColors.warning),
-              ('Unpaid', due, AppColors.negative),
-            ]),
-            const SizedBox(height: 8),
-            for (final t in docs)
-              ListTile(
-                dense: true,
-                onTap: () => openTxn(context, t),
-                title: Text(t.partyName.isEmpty ? 'Cash' : t.partyName),
-                subtitle: Text('${typeOf(t).shortLabel} ${docNumber(t)} · ${dateShort(t.date)}'),
-                trailing: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(inr(t.total), style: const TextStyle(fontWeight: FontWeight.w600)),
-                    if (typeOf(t) == main) StatusPill.pay(payStatus(t, d.books.dueOf(t))),
-                  ],
-                ),
-              ),
-          ],
-        );
-      },
+      builder: (context, d, p) => _RegisterBody(d: d, p: p, side: side, types: _types),
     );
   }
 }
+
+enum _StatusFilter { all, unpaid, overdue, paid }
+
+class _RegisterBody extends StatefulWidget {
+  const _RegisterBody({required this.d, required this.p, required this.side, required this.types});
+  final ReportData d;
+  final Period p;
+  final TxnSide side;
+  final Set<TxnType> types;
+
+  @override
+  State<_RegisterBody> createState() => _RegisterBodyState();
+}
+
+class _RegisterBodyState extends State<_RegisterBody> {
+  _StatusFilter _filter = _StatusFilter.all;
+
+  @override
+  Widget build(BuildContext context) {
+    final d = widget.d;
+    final isSale = widget.side == TxnSide.sale;
+    final main = isSale ? TxnType.saleInvoice : TxnType.purchaseBill;
+    final all = _docs(d, widget.p, widget.types);
+    if (all.isEmpty) {
+      return EmptyIllustration(
+        icon: Icons.receipt_long_outlined,
+        title: 'No ${isSale ? 'sales' : 'purchases'} in this period',
+        message: 'Pick another period above, or create a ${isSale ? 'sale invoice' : 'purchase bill'}.',
+        action: FilledButton.icon(
+          onPressed: () => openNewTxn(context, main),
+          icon: const Icon(Icons.add_rounded),
+          label: Text(isSale ? 'New sale' : 'New purchase'),
+        ),
+      );
+    }
+    PayStatus? st(Txn t) => typeOf(t) == main ? payStatus(t, d.books.dueOf(t)) : null;
+    final docs = all.where((t) {
+      final s = st(t);
+      return switch (_filter) {
+        _StatusFilter.all => true,
+        _StatusFilter.paid => s == PayStatus.paid,
+        _StatusFilter.overdue => s == PayStatus.overdue,
+        _StatusFilter.unpaid => s != null && s != PayStatus.paid,
+      };
+    }).toList();
+    final gross = all.where((t) => typeOf(t) == main).map((t) => t.total).sum;
+    final returns = all.where((t) => typeOf(t) != main).map((t) => t.total).sum;
+    final due = all.where((t) => typeOf(t) == main).map(d.books.dueOf).sum;
+    final narrow = _narrow(context);
+    final color = isSale ? AppColors.positive : AppColors.brand;
+    int count(_StatusFilter f) => all.where((t) {
+          final s = st(t);
+          return switch (f) {
+            _StatusFilter.all => true,
+            _StatusFilter.paid => s == PayStatus.paid,
+            _StatusFilter.overdue => s == PayStatus.overdue,
+            _StatusFilter.unpaid => s != null && s != PayStatus.paid,
+          };
+        }).length;
+
+    return ReportList(
+      top: [
+        StatStrip([
+          (isSale ? 'Sales' : 'Purchases', gross, color),
+          (isSale ? 'Credit notes' : 'Debit notes', returns, AppColors.warning),
+          ('Net', gross - returns, null),
+          (isSale ? 'Still to collect' : 'Still to pay', due, AppColors.negative),
+        ]),
+        ReportSection(
+          title: isSale ? 'Sales trend' : 'Purchase trend',
+          subtitle: 'Net of ${isSale ? 'credit' : 'debit'} notes, with tax',
+          child: AreaChart(
+            points: trendPoints(all, widget.p, (t) => typeOf(t) == main ? t.total : -t.total),
+            color: color,
+            height: 180,
+          ),
+        ),
+        FilterChipBar<_StatusFilter>(
+          options: [
+            for (final f in _StatusFilter.values)
+              FilterOption(f, switch (f) {
+                _StatusFilter.all => 'All',
+                _StatusFilter.unpaid => 'Unpaid',
+                _StatusFilter.overdue => 'Overdue',
+                _StatusFilter.paid => 'Paid',
+              }, count: count(f)),
+          ],
+          selected: _filter,
+          onSelected: (f) => setState(() => _filter = f),
+        ),
+      ],
+      table: ReportTable(
+        columns: narrow
+            ? const [ReportCol('Party / number', flex: 5), ReportCol('Amount', flex: 3, numeric: true), ReportCol('Status', flex: 2, numeric: true)]
+            : const [
+                ReportCol('Date', flex: 2),
+                ReportCol('Party / number', flex: 5),
+                ReportCol('Taxable', flex: 3, numeric: true),
+                ReportCol('Total', flex: 3, numeric: true),
+                ReportCol('Due', flex: 3, numeric: true),
+                ReportCol('Status', flex: 2, numeric: true),
+              ],
+        rows: [
+          for (final t in docs)
+            narrow
+                ? [
+                    '${_partyOr(t)}\n${typeOf(t).shortLabel} ${docNumber(t)} · ${dateShort(t.date)}',
+                    inrPlain(t.total),
+                    st(t) == null ? 'Note' : _status(st(t)!),
+                  ]
+                : [
+                    dateShort(t.date),
+                    '${_partyOr(t)}\n${typeOf(t).shortLabel} ${docNumber(t)}',
+                    inrPlain(t.taxable),
+                    inrPlain(t.total),
+                    st(t) == null ? '' : inrPlain(d.books.dueOf(t)),
+                    st(t) == null ? 'Note' : _status(st(t)!),
+                  ],
+        ],
+        footer: narrow
+            ? ['${docs.length} documents', inrPlain(docs.map((t) => typeOf(t) == main ? t.total : -t.total).sum), '']
+            : [
+                'Total',
+                '${docs.length} documents',
+                inrPlain(docs.map((t) => typeOf(t) == main ? t.taxable : -t.taxable).sum),
+                inrPlain(docs.map((t) => typeOf(t) == main ? t.total : -t.total).sum),
+                inrPlain(docs.where((t) => typeOf(t) == main).map(d.books.dueOf).sum),
+                '',
+              ],
+        onTap: (i) => openTxn(context, docs[i]),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Day book
 
 /// Every transaction in the period with money in and out.
 class DayBookReport extends StatelessWidget {
   const DayBookReport({super.key});
 
-  static double _cash(Txn t) {
-    final type = typeOf(t);
-    if (type == TxnType.transfer || type.isDraftLike) return 0;
-    return round2(type.cashSign * (type.hasItems ? t.paid : t.total));
-  }
+  static double _cash(Txn t) => cashEffect(t);
 
   @override
   Widget build(BuildContext context) => ReportPage(
@@ -118,40 +261,63 @@ class DayBookReport extends StatelessWidget {
         ],
         builder: (context, d, p) {
           final docs = _docs(d, p, TxnType.values.toSet());
-          if (docs.isEmpty) return const EmptyState(icon: Icons.menu_book_outlined, title: 'No transactions in this period');
+          if (docs.isEmpty) {
+            return const EmptyIllustration(
+              icon: Icons.menu_book_outlined,
+              title: 'No entries in this period',
+              message: 'Pick another period to see every sale, payment and expense.',
+            );
+          }
           final moneyIn = docs.map(_cash).where((v) => v > 0).sum;
           final moneyOut = -docs.map(_cash).where((v) => v < 0).sum;
-          return ListView(
-            children: [
+          final narrow = _narrow(context);
+          String who(Txn t) => t.partyName.isNotEmpty ? t.partyName : (t.category.isNotEmpty ? t.category : typeOf(t).label);
+          return ReportList(
+            top: [
               StatStrip([
                 ('Money in', moneyIn, AppColors.positive),
                 ('Money out', moneyOut, AppColors.negative),
                 ('Net', moneyIn - moneyOut, null),
               ]),
-              for (final t in docs)
-                ListTile(
-                  dense: true,
-                  onTap: () => openTxn(context, t),
-                  title: Text('${typeOf(t).label} ${docNumber(t)}'),
-                  subtitle: Text([dateShort(t.date), if (t.partyName.isNotEmpty) t.partyName, if (t.category.isNotEmpty) t.category]
-                      .join(' · ')),
-                  trailing: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(inr(t.total), style: const TextStyle(fontWeight: FontWeight.w600)),
-                      if (_cash(t) != 0)
-                        Text('${_cash(t) > 0 ? 'In' : 'Out'} ${inr(_cash(t).abs())}',
-                            style: TextStyle(
-                                fontSize: 11, color: _cash(t) > 0 ? AppColors.positive : AppColors.negative)),
-                    ],
-                  ),
-                ),
             ],
+            table: ReportTable(
+              columns: narrow
+                  ? const [ReportCol('Entry', flex: 5), ReportCol('In', flex: 3, numeric: true), ReportCol('Out', flex: 3, numeric: true)]
+                  : const [
+                      ReportCol('Date', flex: 2),
+                      ReportCol('Entry', flex: 5),
+                      ReportCol('Total', flex: 3, numeric: true),
+                      ReportCol('Money in', flex: 3, numeric: true),
+                      ReportCol('Money out', flex: 3, numeric: true),
+                    ],
+              rows: [
+                for (final t in docs)
+                  narrow
+                      ? [
+                          '${who(t)}\n${typeOf(t).shortLabel} ${docNumber(t)} · ${dateShort(t.date)}',
+                          _cash(t) > 0 ? inrPlain(_cash(t)) : '',
+                          _cash(t) < 0 ? inrPlain(-_cash(t)) : '',
+                        ]
+                      : [
+                          dateShort(t.date),
+                          '${who(t)}\n${typeOf(t).shortLabel} ${docNumber(t)}',
+                          inrPlain(t.total),
+                          _cash(t) > 0 ? inrPlain(_cash(t)) : '',
+                          _cash(t) < 0 ? inrPlain(-_cash(t)) : '',
+                        ],
+              ],
+              footer: narrow
+                  ? ['Total', inrPlain(moneyIn), inrPlain(moneyOut)]
+                  : ['Total', '${docs.length} entries', '', inrPlain(moneyIn), inrPlain(moneyOut)],
+              onTap: (i) => openTxn(context, docs[i]),
+            ),
           );
         },
       );
 }
+
+// ---------------------------------------------------------------------------
+// Expenses and other income
 
 /// Expenses (or other income) grouped by category.
 class CategoryReport extends StatelessWidget {
@@ -169,7 +335,8 @@ class CategoryReport extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final title = type == TxnType.expense ? 'Expense report' : 'Other income report';
+    final isExpense = type == TxnType.expense;
+    final title = isExpense ? 'Expense report' : 'Other income report';
     return ReportPage(
       title: title,
       csv: (d, p) => [
@@ -179,40 +346,90 @@ class CategoryReport extends StatelessWidget {
       ],
       builder: (context, d, p) {
         final docs = _docs(d, p, {type});
-        if (docs.isEmpty) return EmptyState(icon: Icons.account_balance_wallet_outlined, title: 'Nothing recorded in this period');
+        if (docs.isEmpty) {
+          return EmptyIllustration(
+            icon: Icons.account_balance_wallet_outlined,
+            title: 'Nothing recorded in this period',
+            message: isExpense ? 'Record rent, salary, bills and other spending to see where money goes.' : null,
+            action: FilledButton.icon(
+              onPressed: () => openNewTxn(context, type),
+              icon: const Icon(Icons.add_rounded),
+              label: Text(isExpense ? 'Add expense' : 'Add income'),
+            ),
+          );
+        }
         final groups = _group(docs);
         final total = groups.values.sum;
-        return ListView(
-          children: [
-            StatStrip([('Total for ${docs.length} entries', total, null)]),
-            const SectionTitle('By category'),
-            for (final e in groups.entries)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(children: [Expanded(child: Text(e.key)), Text(inr(e.value), style: const TextStyle(fontWeight: FontWeight.w600))]),
-                    const SizedBox(height: 4),
-                    LinearProgressIndicator(value: total == 0 ? 0 : e.value / total, minHeight: 6, borderRadius: BorderRadius.circular(3)),
-                  ],
-                ),
+        final entries = groups.entries.toList();
+        final slices = [
+          for (var i = 0; i < entries.length && i < 6; i++)
+            ChartSlice(entries[i].key, entries[i].value, AppColors.series[i % AppColors.series.length]),
+          if (entries.length > 6) ChartSlice('Others', entries.skip(6).map((e) => e.value).sum, AppColors.muted),
+        ];
+        final narrow = _narrow(context);
+        final donut = DonutChart(
+          slices: slices,
+          size: 170,
+          thickness: 20,
+          center: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('Total', style: context.tt.labelSmall),
+            Text(inrShort(total), style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+          ]),
+        );
+        final legend = Column(children: [
+          for (final s in slices)
+            ChartLegend(color: s.color, label: '${s.label}  ·  ${(s.value / total * 100).round()}%', value: inr(s.value)),
+        ]);
+        return ReportList(
+          top: [
+            StatStrip([
+              ('Total', total, isExpense ? AppColors.negative : AppColors.positive),
+              ('Entries', docs.length.toDouble(), null),
+              ('Largest category', entries.first.value, null),
+            ]),
+            ReportSection(
+              title: 'By category',
+              subtitle: 'Largest is ${entries.first.key}',
+              child: narrow
+                  ? Column(children: [donut, const SizedBox(height: Space.lg), legend])
+                  : Row(children: [donut, const SizedBox(width: Space.xxl), Expanded(child: legend)]),
+            ),
+            ReportSection(
+              title: 'Trend',
+              child: BarChart(
+                points: trendPoints(docs, p, (t) => t.total),
+                color: isExpense ? AppColors.negative : AppColors.positive,
+                height: 160,
               ),
-            const SectionTitle('Entries'),
-            for (final t in docs)
-              ListTile(
-                dense: true,
-                onTap: () => openTxn(context, t),
-                title: Text(t.category.isEmpty ? type.label : t.category),
-                subtitle: Text([dateShort(t.date), if (t.partyName.isNotEmpty) t.partyName, if (t.notes.isNotEmpty) t.notes].join(' · ')),
-                trailing: Text(inr(t.total), style: const TextStyle(fontWeight: FontWeight.w600)),
-              ),
+            ),
           ],
+          table: ReportTable(
+            columns: const [
+              ReportCol('Category / date', flex: 5),
+              ReportCol('Paid via', flex: 3),
+              ReportCol('Amount', flex: 3, numeric: true),
+            ],
+            rows: [
+              for (final t in docs)
+                [
+                  '${t.category.isEmpty ? type.label : t.category}\n${[dateShort(t.date), if (t.partyName.isNotEmpty) t.partyName, if (t.notes.isNotEmpty) t.notes].join(' · ')}',
+                  t.paymentMode,
+                  inrPlain(t.total),
+                ],
+            ],
+            footer: ['Total', '', inrPlain(total)],
+            onTap: (i) => openTxn(context, docs[i]),
+          ),
         );
       },
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Parties
+
+enum _BalanceFilter { all, collect, pay }
 
 /// Receivable and payable for every party.
 class PartyBalancesReport extends StatelessWidget {
@@ -234,41 +451,191 @@ class PartyBalancesReport extends StatelessWidget {
               (d.books.partyBalance[party.id] ?? 0) < 0 ? n2(-d.books.partyBalance[party.id]!) : '',
             ],
         ],
-        builder: (context, d, p) {
-          final parties = d.books.parties.sorted((a, b) =>
-              (d.books.partyBalance[b.id] ?? 0).abs().compareTo((d.books.partyBalance[a.id] ?? 0).abs()));
-          if (parties.isEmpty) return const EmptyState(icon: Icons.people_outline, title: 'No parties yet');
-          final receivable = parties.map((x) => d.books.partyBalance[x.id] ?? 0).where((v) => v > 0).sum;
-          final payable = -parties.map((x) => d.books.partyBalance[x.id] ?? 0).where((v) => v < 0).sum;
-          return ListView(
-            children: [
-              StatStrip([
-                ('To collect', receivable, AppColors.positive),
-                ('To pay', payable, AppColors.negative),
-              ]),
-              for (final party in parties)
-                ListTile(
-                  dense: true,
-                  leading: InitialsAvatar(party.name, radius: 16),
-                  title: Text(party.name),
-                  subtitle: Text(party.phone.isEmpty ? party.partyType : '${party.partyType} · ${party.phone}'),
-                  trailing: BalanceText(d.books.partyBalance[party.id] ?? 0, showLabel: true),
-                  onTap: () => push(context, PartyDetailScreen(partyId: party.id)),
+        builder: (context, d, p) => _PartyBalancesBody(d: d),
+      );
+}
+
+class _PartyBalancesBody extends StatefulWidget {
+  const _PartyBalancesBody({required this.d});
+  final ReportData d;
+
+  @override
+  State<_PartyBalancesBody> createState() => _PartyBalancesBodyState();
+}
+
+class _PartyBalancesBodyState extends State<_PartyBalancesBody> {
+  _BalanceFilter _f = _BalanceFilter.all;
+
+  @override
+  Widget build(BuildContext context) {
+    final d = widget.d;
+    double bal(Party x) => d.books.partyBalance[x.id] ?? 0;
+    final all = d.books.parties.sorted((a, b) => bal(b).abs().compareTo(bal(a).abs()));
+    if (all.isEmpty) {
+      return EmptyIllustration(
+        icon: Icons.people_outline,
+        title: 'No parties yet',
+        message: 'Add customers and suppliers to track who owes what.',
+        action: FilledButton.icon(
+          onPressed: () => openNewParty(context),
+          icon: const Icon(Icons.person_add_alt_1_rounded),
+          label: const Text('Add party'),
+        ),
+      );
+    }
+    final receivable = all.map(bal).where((v) => v > 0).sum;
+    final payable = -all.map(bal).where((v) => v < 0).sum;
+    final parties = switch (_f) {
+      _BalanceFilter.all => all,
+      _BalanceFilter.collect => all.where((x) => bal(x) > 0.009).toList(),
+      _BalanceFilter.pay => all.where((x) => bal(x) < -0.009).toList(),
+    };
+    final sum = receivable + payable;
+    return ReportList(
+      top: [
+        StatStrip([
+          ('To collect', receivable, AppColors.positive),
+          ('To pay', payable, AppColors.negative),
+          ('Net position', receivable - payable, null),
+        ]),
+        if (sum > 0)
+          Panel(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Collect vs pay', style: context.tt.titleSmall),
+              const SizedBox(height: Space.md),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(Radii.pill),
+                child: SizedBox(
+                  height: 12,
+                  child: Row(children: [
+                    if (receivable > 0)
+                      Expanded(flex: (receivable / sum * 1000).round().clamp(1, 1000), child: Container(color: AppColors.positive)),
+                    if (payable > 0)
+                      Expanded(flex: (payable / sum * 1000).round().clamp(1, 1000), child: Container(color: AppColors.negative)),
+                  ]),
                 ),
+              ),
+              const SizedBox(height: Space.sm),
+              Row(children: [
+                Expanded(child: ChartLegend(color: AppColors.positive, label: 'Customers owe you', value: inrShort(receivable))),
+                const SizedBox(width: Space.lg),
+                Expanded(child: ChartLegend(color: AppColors.negative, label: 'You owe suppliers', value: inrShort(payable))),
+              ]),
+            ]),
+          ),
+        FilterChipBar<_BalanceFilter>(
+          options: [
+            FilterOption(_BalanceFilter.all, 'All', count: all.length),
+            FilterOption(_BalanceFilter.collect, 'To collect', count: all.where((x) => bal(x) > 0.009).length),
+            FilterOption(_BalanceFilter.pay, 'To pay', count: all.where((x) => bal(x) < -0.009).length),
+          ],
+          selected: _f,
+          onSelected: (f) => setState(() => _f = f),
+        ),
+      ],
+      table: ReportTable(
+        columns: const [ReportCol('Party', flex: 5), ReportCol('Balance', flex: 3, numeric: true), ReportCol('', flex: 2, numeric: true)],
+        rows: [
+          for (final x in parties)
+            [
+              '${x.name}\n${[x.partyType, if (x.phone.isNotEmpty) x.phone].join(' · ')}',
+              inrPlain(bal(x).abs()),
+              bal(x) > 0.009 ? 'Collect' : bal(x) < -0.009 ? 'Pay' : 'Settled',
             ],
+        ],
+        onTap: (i) => openParty(context, parties[i].id),
+      ),
+    );
+  }
+}
+
+/// Unpaid sale invoices grouped by how long they have been open.
+class ReceivableAgeingReport extends StatelessWidget {
+  const ReceivableAgeingReport({super.key});
+
+  static List<Txn> _open(ReportData d) => d.books.txns
+      .where((t) => isActive(t) && typeOf(t) == TxnType.saleInvoice && d.books.dueOf(t) > 0.009)
+      .sorted((a, b) => a.date.compareTo(b.date));
+
+  static int _age(Txn t) => dateOnly(DateTime.now()).difference(dateOnly(t.date)).inDays;
+
+  @override
+  Widget build(BuildContext context) => ReportPage(
+        title: 'Receivable ageing',
+        usePeriod: false,
+        csv: (d, p) => [
+          ['Party', 'Number', 'Date', 'Due date', 'Age (days)', 'Balance due'],
+          for (final t in _open(d))
+            [t.partyName, docNumber(t), dateShort(t.date), t.dueDate == null ? '' : dateShort(t.dueDate!), _age(t), n2(d.books.dueOf(t))],
+        ],
+        builder: (context, d, p) {
+          final open = _open(d);
+          if (open.isEmpty) {
+            return const EmptyIllustration(
+              icon: Icons.verified_rounded,
+              color: AppColors.positive,
+              title: 'Every invoice is paid',
+              message: 'Nothing is waiting to be collected.',
+            );
+          }
+          final buckets = receivableAgeing(d.books.txns, d.books.dues);
+          final total = buckets.map((b) => b.amount).sum;
+          const colors = [AppColors.positive, AppColors.sky, AppColors.warning, AppColors.negative];
+          return ReportList(
+            top: [
+              StatStrip([
+                ('Outstanding', total, AppColors.positive),
+                ('Over 60 days', buckets[2].amount + buckets[3].amount, AppColors.negative),
+              ]),
+              ReportSection(
+                title: 'How old are your dues?',
+                subtitle: 'Days since the invoice date',
+                child: Column(children: [
+                  for (var i = 0; i < buckets.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(children: [
+                        SizedBox(width: 96, child: Text(buckets[i].label, style: context.tt.bodySmall)),
+                        Expanded(
+                            child: ProgressBar(value: total == 0 ? 0 : buckets[i].amount / total, color: colors[i], height: 10)),
+                        SizedBox(
+                          width: 120,
+                          child: Text('${inrRound(buckets[i].amount)} · ${buckets[i].count}',
+                              textAlign: TextAlign.right,
+                              style: context.tt.labelMedium?.copyWith(fontFeatures: tabular)),
+                        ),
+                      ]),
+                    ),
+                ]),
+              ),
+            ],
+            table: ReportTable(
+              columns: const [ReportCol('Party / invoice', flex: 5), ReportCol('Age', flex: 2, numeric: true), ReportCol('Due', flex: 3, numeric: true)],
+              rows: [
+                for (final t in open)
+                  ['${_partyOr(t)}\n${docNumber(t)} · ${dateShort(t.date)}', '${_age(t)}d', inrPlain(d.books.dueOf(t))],
+              ],
+              footer: ['${open.length} invoices', '', inrPlain(total)],
+              onTap: (i) => openTxn(context, open[i]),
+            ),
           );
         },
       );
 }
+
+// ---------------------------------------------------------------------------
+// Stock and items
 
 /// Stock quantity and value per item.
 class StockSummaryReport extends StatelessWidget {
   const StockSummaryReport({super.key, this.lowOnly = false});
   final bool lowOnly;
 
+  static bool _isLow(ReportData d, Item i) => i.lowStockAlert > 0 && (d.books.stock[i.id] ?? 0) <= i.lowStockAlert;
+
   List<Item> _items(ReportData d) => d.books.items
       .where((i) => i.itemType == 'product')
-      .where((i) => !lowOnly || (i.lowStockAlert > 0 && (d.books.stock[i.id] ?? 0) <= i.lowStockAlert))
+      .where((i) => !lowOnly || _isLow(d, i))
       .sorted((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
   @override
@@ -292,29 +659,89 @@ class StockSummaryReport extends StatelessWidget {
         builder: (context, d, p) {
           final items = _items(d);
           if (items.isEmpty) {
-            return EmptyState(icon: Icons.inventory_2_outlined, title: lowOnly ? 'No items are low on stock' : 'No products yet');
+            return EmptyIllustration(
+              icon: lowOnly ? Icons.verified_rounded : Icons.inventory_2_outlined,
+              color: lowOnly ? AppColors.positive : null,
+              title: lowOnly ? 'No items are low on stock' : 'No products yet',
+              message: lowOnly ? 'Set a low stock level on an item to get alerts here.' : 'Add products to track stock and value.',
+            );
           }
-          final value = items.map((i) => (d.books.stock[i.id] ?? 0) * purchaseCostExTax(i)).sum;
-          return ListView(
-            children: [
-              StatStrip([('Stock value (at purchase price)', value, null)]),
-              for (final i in items)
-                ListTile(
-                  dense: true,
-                  onTap: () => push(context, ItemDetailScreen(itemId: i.id)),
-                  title: Text(i.name),
-                  subtitle: Text('Value ${inr((d.books.stock[i.id] ?? 0) * purchaseCostExTax(i))}'),
-                  trailing: Text(
-                    '${qtyFmt(d.books.stock[i.id] ?? 0)} ${i.unit}',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: i.lowStockAlert > 0 && (d.books.stock[i.id] ?? 0) <= i.lowStockAlert ? AppColors.negative : null,
-                    ),
-                  ),
+          double qty(Item i) => d.books.stock[i.id] ?? 0;
+          double value(Item i) => qty(i) * purchaseCostExTax(i);
+          final total = items.map(value).sum;
+          final saleValue = items.map((i) => qty(i) * i.salePrice).sum;
+          final low = items.where((i) => _isLow(d, i)).length;
+          final out = items.where((i) => qty(i) <= 0).length;
+          final top = items.sorted((a, b) => value(b).compareTo(value(a))).take(5).toList();
+          return ReportList(
+            top: [
+              StatStrip([
+                ('Stock value (cost)', total, AppColors.brand),
+                ('At sale price', saleValue, AppColors.positive),
+              ]),
+              Row(children: [
+                Expanded(child: _CountTile(label: 'Products', value: items.length, color: AppColors.brand)),
+                const SizedBox(width: Space.md),
+                Expanded(child: _CountTile(label: 'Low on stock', value: low, color: AppColors.warning)),
+                const SizedBox(width: Space.md),
+                Expanded(child: _CountTile(label: 'Out of stock', value: out, color: AppColors.negative)),
+              ]),
+              if (!lowOnly && total > 0)
+                ReportSection(
+                  title: 'Where your stock value sits',
+                  child: Column(children: [
+                    for (var k = 0; k < top.length; k++)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        child: Row(children: [
+                          Expanded(flex: 3, child: Text(top[k].name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall)),
+                          Expanded(flex: 5, child: ProgressBar(value: value(top[k]) / total, color: AppColors.series[k], height: 8)),
+                          SizedBox(
+                            width: 90,
+                            child: Text(inrShort(value(top[k])),
+                                textAlign: TextAlign.right, style: context.tt.labelMedium?.copyWith(fontFeatures: tabular)),
+                          ),
+                        ]),
+                      ),
+                  ]),
                 ),
             ],
+            table: ReportTable(
+              columns: const [
+                ReportCol('Item', flex: 5),
+                ReportCol('Stock', flex: 3, numeric: true),
+                ReportCol('Value', flex: 3, numeric: true),
+              ],
+              rows: [
+                for (final i in items)
+                  [
+                    '${i.name}\n${[if (_isLow(d, i)) qty(i) <= 0 ? 'Out of stock' : 'Low stock', if (i.hsn.isNotEmpty) 'HSN ${i.hsn}', if (i.code.isNotEmpty) i.code].join(' · ')}',
+                    '${qtyFmt(qty(i))} ${i.unit}',
+                    inrPlain(value(i)),
+                  ],
+              ],
+              footer: ['${items.length} items', '', inrPlain(total)],
+              onTap: (k) => openItem(context, items[k].id),
+            ),
           );
         },
+      );
+}
+
+class _CountTile extends StatelessWidget {
+  const _CountTile({required this.label, required this.value, required this.color});
+  final String label;
+  final int value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+        padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.labelMedium?.copyWith(color: context.cs.onSurfaceVariant)),
+          const SizedBox(height: 4),
+          Text('$value', style: context.tt.headlineSmall?.copyWith(fontWeight: FontWeight.w800, color: value == 0 ? null : color)),
+        ]),
       );
 }
 
@@ -342,23 +769,73 @@ class ItemWiseReport extends StatelessWidget {
       ],
       builder: (context, d, p) {
         final rows = _rows(d, p);
-        if (rows.isEmpty) return const EmptyState(icon: Icons.bar_chart, title: 'No item movement in this period');
+        if (rows.isEmpty) {
+          return const EmptyIllustration(
+            icon: Icons.bar_chart_rounded,
+            title: 'No item movement in this period',
+            message: 'Pick another period above.',
+          );
+        }
         final total = rows.map((r) => r.$2.amount).sum;
-        return ListView(
-          children: [
-            StatStrip([('Taxable value', total, null)]),
-            ReportTable(
-              columns: const [ReportCol('Item', flex: 5), ReportCol('Qty', flex: 2, numeric: true), ReportCol('Value', flex: 3, numeric: true)],
-              rows: [for (final r in rows) [r.$1.name, '${qtyFmt(r.$2.qty)} ${r.$1.unit}', inrPlain(r.$2.amount)]],
-              footer: ['Total', '', inrPlain(total)],
-              onTap: (i) => push(context, ItemDetailScreen(itemId: rows[i].$1.id)),
+        final qty = rows.map((r) => r.$2.qty).sum;
+        final top = rows.take(8).toList();
+        final color = isSale ? AppColors.positive : AppColors.brand;
+        return ReportList(
+          top: [
+            StatStrip([
+              ('Taxable value', total, color),
+              ('Average per item', total / rows.length, null),
+            ]),
+            ReportSection(
+              title: isSale ? 'Best sellers' : 'Most bought',
+              subtitle: '${rows.length} items, ${qtyFmt(qty)} units in all',
+              child: Column(children: [
+                for (var k = 0; k < top.length; k++)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Row(children: [
+                      SizedBox(
+                        width: 22,
+                        child: Text('${k + 1}', style: context.tt.labelMedium?.copyWith(color: context.cs.onSurfaceVariant)),
+                      ),
+                      Expanded(
+                        flex: 3,
+                        child: Text(top[k].$1.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
+                      ),
+                      Expanded(
+                        flex: 5,
+                        child: ProgressBar(
+                            value: top.first.$2.amount <= 0 ? 0 : top[k].$2.amount / top.first.$2.amount,
+                            color: AppColors.series[k % AppColors.series.length],
+                            height: 8),
+                      ),
+                      SizedBox(
+                        width: 84,
+                        child: Text(inrShort(top[k].$2.amount),
+                            textAlign: TextAlign.right, style: context.tt.labelMedium?.copyWith(fontFeatures: tabular)),
+                      ),
+                    ]),
+                  ),
+              ]),
             ),
           ],
+          table: ReportTable(
+            columns: const [ReportCol('Item', flex: 5), ReportCol('Qty', flex: 3, numeric: true), ReportCol('Value', flex: 3, numeric: true)],
+            rows: [
+              for (final r in rows)
+                ['${r.$1.name}${r.$1.hsn.isEmpty ? '' : '\nHSN ${r.$1.hsn}'}', '${qtyFmt(r.$2.qty)} ${r.$1.unit}', inrPlain(r.$2.amount)]
+            ],
+            footer: ['Total', '', inrPlain(total)],
+            onTap: (i) => openItem(context, rows[i].$1.id),
+          ),
         );
       },
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Profit and loss
 
 /// Profit and loss statement.
 class ProfitLossReport extends StatelessWidget {
@@ -388,53 +865,290 @@ class ProfitLossReport extends StatelessWidget {
         },
         builder: (context, d, p) {
           final pl = buildProfitLoss(d.books.txns, d.lines, d.books.allItems, from: p.from, to: p.to);
-          Widget row(String label, double v, {bool strong = false, bool minus = false, Color? color}) => Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-                child: Row(
-                  children: [
-                    Expanded(child: Text(label, style: TextStyle(fontWeight: strong ? FontWeight.w700 : null))),
-                    Text('${minus ? '- ' : ''}${inr(v)}',
-                        style: TextStyle(fontWeight: strong ? FontWeight.w700 : FontWeight.w500, color: color)),
-                  ],
-                ),
-              );
           final profit = pl.netProfit;
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 32),
-            children: [
-              StatStrip([
-                ('Net sales', pl.netSales, null),
-                ('Gross profit', pl.grossProfit, null),
-                (profit >= 0 ? 'Net profit' : 'Net loss', profit.abs(), profit >= 0 ? AppColors.positive : AppColors.negative),
-              ]),
-              const SectionTitle('Income'),
-              row('Sales (taxable value)', pl.sales),
-              if (pl.saleReturns != 0) row('Sale returns', pl.saleReturns, minus: true),
-              if (pl.otherCharges != 0) row('Other charges on invoices', pl.otherCharges),
-              row('Net sales', pl.netSales, strong: true),
-              const SectionTitle('Cost of goods sold'),
-              row('Items sold at purchase price', pl.costOfGoodsSold, minus: true),
-              row('Gross profit', pl.grossProfit, strong: true),
-              if (pl.expenses.isNotEmpty) ...[
-                const SectionTitle('Expenses'),
-                for (final e in pl.expenses.entries) row(e.key, e.value, minus: true),
-                row('Total expenses', pl.totalExpenses, strong: true),
-              ],
-              if (pl.otherIncome.isNotEmpty) ...[
-                const SectionTitle('Other income'),
-                for (final e in pl.otherIncome.entries) row(e.key, e.value),
-              ],
-              const Divider(height: 24),
-              row(profit >= 0 ? 'Net profit' : 'Net loss', profit.abs(),
-                  strong: true, color: profit >= 0 ? AppColors.positive : AppColors.negative),
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  'Amounts exclude GST. Cost of goods sold uses each item\'s current purchase price. '
-                  'Purchases in this period: ${inr(pl.purchases)}.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+          final margin = pl.netSales == 0 ? null : profit / pl.netSales * 100;
+          final good = profit >= 0;
+
+          // Month by month when the period covers more than one month.
+          final months = <DateTime>[];
+          for (var m = DateTime(p.from.year, p.from.month); !m.isAfter(p.to); m = DateTime(m.year, m.month + 1)) {
+            months.add(m);
+          }
+          final monthly = months.length < 2
+              ? const <(DateTime, ProfitLoss)>[]
+              : [
+                  for (final m in months)
+                    (
+                      m,
+                      buildProfitLoss(d.books.txns, d.lines, d.books.allItems,
+                          from: m.isBefore(p.from) ? p.from : m,
+                          to: DateTime(m.year, m.month + 1, 0).isAfter(p.to) ? p.to : DateTime(m.year, m.month + 1, 0)),
+                    ),
+                ];
+
+          final waterfall = [
+            ('Net sales', pl.netSales, AppColors.brand),
+            ('Cost of goods', pl.costOfGoodsSold, AppColors.warning),
+            ('Expenses', pl.totalExpenses, AppColors.negative),
+            if (pl.totalOtherIncome != 0) ('Other income', pl.totalOtherIncome, AppColors.accent),
+            (good ? 'Net profit' : 'Net loss', profit.abs(), good ? AppColors.positive : AppColors.negative),
+          ];
+          final top = waterfall.map((w) => w.$2.abs()).fold<double>(0, (a, b) => a > b ? a : b);
+
+          return ReportList(
+            top: [
+              HeroCard(
+                gradient: good ? AppGradients.brand : AppGradients.tint(AppColors.negative),
+                child: Row(children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(good ? 'Net profit' : 'Net loss',
+                          style: const TextStyle(color: Color(0xCCFFFFFF), fontWeight: FontWeight.w600)),
+                      const SizedBox(height: Space.sm),
+                      AnimatedNumber(
+                        value: profit.abs(),
+                        format: inr,
+                        builder: (_, v) => MoneyText(v, size: 32, color: Colors.white),
+                      ),
+                      const SizedBox(height: Space.sm),
+                      Text(
+                        margin == null ? 'No sales in this period' : '${margin.toStringAsFixed(1)}% of net sales · before GST',
+                        style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 12),
+                      ),
+                    ]),
+                  ),
+                  if (margin != null)
+                    SizedBox.square(
+                      dimension: 84,
+                      child: Stack(alignment: Alignment.center, children: [
+                        CircularProgressIndicator(
+                          value: (margin.abs() / 100).clamp(0.0, 1.0),
+                          strokeWidth: 8,
+                          color: Colors.white,
+                          backgroundColor: Colors.white.withValues(alpha: 0.18),
+                          constraints: const BoxConstraints.tightFor(width: 84, height: 84),
+                        ),
+                        Text('${margin.round()}%', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                      ]),
+                    ),
+                ]),
               ),
+              StatStrip([
+                ('Net sales', pl.netSales, AppColors.brand),
+                ('Gross profit', pl.grossProfit, AppColors.accent),
+                ('Expenses', pl.totalExpenses, AppColors.negative),
+              ]),
+              ReportSection(
+                title: 'From sales to profit',
+                child: Column(children: [
+                  for (final w in waterfall)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Row(children: [
+                        SizedBox(width: 110, child: Text(w.$1, style: context.tt.bodySmall)),
+                        Expanded(child: ProgressBar(value: top == 0 ? 0 : w.$2.abs() / top, color: w.$3, height: 10)),
+                        SizedBox(
+                          width: 100,
+                          child: Text(inrShort(w.$2),
+                              textAlign: TextAlign.right, style: context.tt.labelMedium?.copyWith(fontFeatures: tabular)),
+                        ),
+                      ]),
+                    ),
+                ]),
+              ),
+              if (monthly.isNotEmpty)
+                ReportSection(
+                  title: 'Month by month',
+                  subtitle: 'Net sales against net profit',
+                  child: Column(children: [
+                    BarChart(
+                      points: [for (final m in monthly) ChartPoint(_mon.format(m.$1), m.$2.netSales)],
+                      second: [for (final m in monthly) ChartPoint(_mon.format(m.$1), m.$2.netProfit < 0 ? 0 : m.$2.netProfit)],
+                      color: AppColors.brand,
+                      secondColor: AppColors.positive,
+                      height: 180,
+                      highlightLast: false,
+                    ),
+                    const SizedBox(height: Space.sm),
+                    const Row(children: [
+                      Expanded(child: ChartLegend(color: AppColors.brand, label: 'Net sales')),
+                      Expanded(child: ChartLegend(color: AppColors.positive, label: 'Net profit')),
+                    ]),
+                  ]),
+                ),
+              Panel(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Statement', style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: Space.sm),
+                  _StatementHead('Income'),
+                  StatementRow('Sales (taxable value)', pl.sales, indent: true),
+                  if (pl.saleReturns != 0) StatementRow('Sale returns', pl.saleReturns, minus: true, indent: true),
+                  if (pl.otherCharges != 0) StatementRow('Other charges on invoices', pl.otherCharges, indent: true),
+                  StatementRow('Net sales', pl.netSales, strong: true),
+                  _StatementHead('Cost of goods sold'),
+                  StatementRow('Items sold at purchase price', pl.costOfGoodsSold, minus: true, indent: true),
+                  StatementRow('Gross profit', pl.grossProfit, strong: true),
+                  if (pl.expenses.isNotEmpty) ...[
+                    _StatementHead('Expenses'),
+                    for (final e in pl.expenses.entries) StatementRow(e.key, e.value, minus: true, indent: true),
+                    StatementRow('Total expenses', pl.totalExpenses, strong: true),
+                  ],
+                  if (pl.otherIncome.isNotEmpty) ...[
+                    _StatementHead('Other income'),
+                    for (final e in pl.otherIncome.entries) StatementRow(e.key, e.value, indent: true),
+                  ],
+                  Divider(height: Space.xl, color: context.line),
+                  StatementRow(good ? 'Net profit' : 'Net loss', profit.abs(),
+                      strong: true, color: good ? AppColors.positive : AppColors.negative),
+                ]),
+              ),
+              ReportNote('Amounts exclude GST. Cost of goods sold uses each item\'s current purchase price. '
+                  'Purchases in this period: ${inr(pl.purchases)}.'),
+            ],
+          );
+        },
+      );
+}
+
+class _StatementHead extends StatelessWidget {
+  const _StatementHead(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: Space.md, bottom: 2),
+        child: Text(text.toUpperCase(),
+            style: context.tt.labelSmall?.copyWith(letterSpacing: 0.6, color: context.cs.primary, fontWeight: FontWeight.w700)),
+      );
+}
+
+// ---------------------------------------------------------------------------
+// Cash flow
+
+/// Money in and out of cash and bank, by month and by payment mode.
+class CashFlowReport extends StatelessWidget {
+  const CashFlowReport({super.key});
+
+  static List<Txn> _moving(ReportData d, Period p) => d.books.txns
+      .where((t) => cashEffect(t) != 0 && inRange(t.date, p.from, p.to))
+      .sorted((a, b) => b.date.compareTo(a.date));
+
+  @override
+  Widget build(BuildContext context) => ReportPage(
+        title: 'Cash flow',
+        initialPeriod: PeriodPreset.thisFy,
+        csv: (d, p) => [
+          ['Date', 'Type', 'Number', 'Party / category', 'Mode', 'Money in', 'Money out'],
+          for (final t in _moving(d, p))
+            [
+              dateShort(t.date),
+              typeOf(t).label,
+              docNumber(t),
+              t.partyName.isNotEmpty ? t.partyName : t.category,
+              t.paymentMode,
+              cashEffect(t) > 0 ? n2(cashEffect(t)) : '',
+              cashEffect(t) < 0 ? n2(-cashEffect(t)) : '',
+            ],
+        ],
+        builder: (context, d, p) {
+          final docs = _moving(d, p);
+          if (docs.isEmpty) {
+            return const EmptyIllustration(
+              icon: Icons.swap_vert_rounded,
+              title: 'No money moved in this period',
+              message: 'Payments, paid invoices and expenses show up here.',
+            );
+          }
+          final moneyIn = docs.map(cashEffect).where((v) => v > 0).sum;
+          final moneyOut = -docs.map(cashEffect).where((v) => v < 0).sum;
+          final inPts = trendPoints(docs, p, (t) => cashEffect(t) > 0 ? cashEffect(t) : 0);
+          final outPts = trendPoints(docs, p, (t) => cashEffect(t) < 0 ? -cashEffect(t) : 0);
+
+          // By kind of entry.
+          final byKind = <String, (double, double)>{};
+          for (final t in docs) {
+            final k = typeOf(t).shortLabel;
+            final c = cashEffect(t);
+            final cur = byKind[k] ?? (0, 0);
+            byKind[k] = c > 0 ? (cur.$1 + c, cur.$2) : (cur.$1, cur.$2 - c);
+          }
+          final kinds = byKind.entries.sorted((a, b) => (b.value.$1 + b.value.$2).compareTo(a.value.$1 + a.value.$2));
+
+          // By payment mode.
+          final byMode = <String, double>{};
+          for (final t in docs) {
+            final k = t.paymentMode.isEmpty ? 'Other' : t.paymentMode;
+            byMode[k] = (byMode[k] ?? 0) + cashEffect(t).abs();
+          }
+          final modes = byMode.entries.sorted((a, b) => b.value.compareTo(a.value)).toList();
+          final modeTotal = modes.map((e) => e.value).sum;
+
+          return ReportList(
+            top: [
+              StatStrip([
+                ('Money in', moneyIn, AppColors.positive),
+                ('Money out', moneyOut, AppColors.negative),
+                ('Net cash flow', moneyIn - moneyOut, null),
+              ]),
+              ReportSection(
+                title: 'In and out',
+                child: Column(children: [
+                  BarChart(
+                    points: inPts,
+                    second: outPts,
+                    color: AppColors.positive,
+                    secondColor: AppColors.negative.withValues(alpha: 0.75),
+                    height: 190,
+                    highlightLast: false,
+                  ),
+                  const SizedBox(height: Space.sm),
+                  const Row(children: [
+                    Expanded(child: ChartLegend(color: AppColors.positive, label: 'Money in')),
+                    Expanded(child: ChartLegend(color: AppColors.negative, label: 'Money out')),
+                  ]),
+                ]),
+              ),
+              if (modes.isNotEmpty)
+                ReportSection(
+                  title: 'By payment mode',
+                  child: Row(children: [
+                    DonutChart(
+                      size: 130,
+                      thickness: 16,
+                      slices: [
+                        for (var i = 0; i < modes.length; i++)
+                          ChartSlice(modes[i].key, modes[i].value, AppColors.series[i % AppColors.series.length]),
+                      ],
+                    ),
+                    const SizedBox(width: Space.xl),
+                    Expanded(
+                      child: Column(children: [
+                        for (var i = 0; i < modes.length; i++)
+                          ChartLegend(
+                            color: AppColors.series[i % AppColors.series.length],
+                            label: '${modes[i].key}  ·  ${(modes[i].value / modeTotal * 100).round()}%',
+                            value: inrShort(modes[i].value),
+                          ),
+                      ]),
+                    ),
+                  ]),
+                ),
+            ],
+            table: ReportTable(
+              columns: const [
+                ReportCol('Kind of entry', flex: 4),
+                ReportCol('In', flex: 3, numeric: true),
+                ReportCol('Out', flex: 3, numeric: true),
+              ],
+              rows: [
+                for (final k in kinds)
+                  [k.key, k.value.$1 == 0 ? '' : inrPlain(k.value.$1), k.value.$2 == 0 ? '' : inrPlain(k.value.$2)],
+              ],
+              footer: ['Total', inrPlain(moneyIn), inrPlain(moneyOut)],
+            ),
+            after: const [
+              ReportNote('Counts money received or paid into cash and bank accounts, including amounts paid on invoices and bills. '
+                  'Transfers between your own accounts are left out.'),
             ],
           );
         },
