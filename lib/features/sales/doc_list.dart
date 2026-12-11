@@ -198,7 +198,7 @@ class _DocBrowserState extends ConsumerState<DocBrowser> {
           : null,
       slivers: [
         snap.when(
-          loading: () => const SliverToBoxAdapter(child: SkeletonList()),
+          loading: () => const SliverFillRemaining(child: SkeletonList()),
           error: (e, _) => SliverFillRemaining(
               child: EmptyIllustration(icon: Icons.error_outline, title: 'Could not load', message: '$e')),
           data: (s) => _body(context, s, type, statuses, split),
