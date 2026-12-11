@@ -1,0 +1,183 @@
+import 'package:collection/collection.dart';
+
+import '../../core/format.dart';
+import '../../core/gst.dart';
+import '../../data/db.dart';
+
+/// Pure helpers behind the items screens (no Flutter, no database).
+
+enum StockState { service, inStock, low, out }
+
+StockState stockState(Item i, double stock) {
+  if (i.itemType == 'service') return StockState.service;
+  if (stock <= 0) return StockState.out;
+  if (i.lowStockAlert > 0 && stock <= i.lowStockAlert) return StockState.low;
+  return StockState.inStock;
+}
+
+/// Price without GST, whichever way the item stores it.
+double exTax(double price, bool inclTax, double rate) =>
+    inclTax && rate > 0 ? round2(price * 100 / (100 + rate)) : price;
+
+/// Margin per unit (sale minus purchase, both without GST) and as a percent
+/// of the sale price. Null percent when there is no sale price.
+({double amount, double? percent}) margin(Item i) => marginOf(
+      salePrice: i.salePrice,
+      saleInclTax: i.salePriceInclTax,
+      purchasePrice: i.purchasePrice,
+      purchaseInclTax: i.purchasePriceInclTax,
+      rate: i.taxRate,
+    );
+
+({double amount, double? percent}) marginOf({
+  required double salePrice,
+  required bool saleInclTax,
+  required double purchasePrice,
+  required bool purchaseInclTax,
+  required double rate,
+}) {
+  final s = exTax(salePrice, saleInclTax, rate);
+  final p = exTax(purchasePrice, purchaseInclTax, rate);
+  final amount = round2(s - p);
+  return (amount: amount, percent: s <= 0 ? null : amount / s * 100);
+}
+
+/// Stock value of [items] at purchase price without GST.
+double stockValue(Iterable<Item> items, Map<int, double> stock) => round2(items
+    .where((i) => i.itemType == 'product')
+    .fold(0.0, (a, i) {
+      final q = stock[i.id] ?? 0;
+      return q <= 0 ? a : a + q * exTax(i.purchasePrice, i.purchasePriceInclTax, i.taxRate);
+    }));
+
+/// One change to an item's stock, for the movement chart and history.
+class StockMove {
+  const StockMove(this.date, this.qty);
+  final DateTime date;
+  final double qty;
+}
+
+/// Running stock level after each day that had movements, oldest first,
+/// starting from [opening] on [openingDate]. Ends at the current level.
+List<MapEntry<DateTime, double>> stockSeries(
+    double opening, DateTime openingDate, List<StockMove> moves) {
+  final byDay = <DateTime, double>{};
+  for (final m in moves) {
+    final d = dateOnly(m.date);
+    byDay[d] = (byDay[d] ?? 0) + m.qty;
+  }
+  final days = byDay.keys.sorted((a, b) => a.compareTo(b));
+  var level = opening;
+  final start = dateOnly(openingDate);
+  final out = <MapEntry<DateTime, double>>[
+    if (days.isEmpty || start.isBefore(days.first)) MapEntry(start, opening),
+  ];
+  for (final d in days) {
+    level += byDay[d]!;
+    out.add(MapEntry(d, round2(level)));
+  }
+  return out;
+}
+
+/// Samples a stock series at [count] evenly spaced dates from its first
+/// date to [end], so a chart's x axis reads as real time.
+List<MapEntry<DateTime, double>> sampleSeries(List<MapEntry<DateTime, double>> series,
+    {DateTime? end, int count = 12}) {
+  if (series.isEmpty) return const [];
+  final first = series.first.key;
+  final last = dateOnly(end ?? DateTime.now());
+  final span = last.difference(first).inDays;
+  if (span <= 0 || count < 2) return [MapEntry(first, series.last.value)];
+  final out = <MapEntry<DateTime, double>>[];
+  var i = 0;
+  var level = series.first.value;
+  for (var k = 0; k < count; k++) {
+    final d = first.add(Duration(days: (span * k / (count - 1)).round()));
+    while (i < series.length && !series[i].key.isAfter(d)) {
+      level = series[i].value;
+      i++;
+    }
+    out.add(MapEntry(d, level));
+  }
+  return out;
+}
+
+/// First letter header for a list grouped alphabetically.
+String letterOf(String name) {
+  final t = name.trim();
+  if (t.isEmpty) return '#';
+  final c = t[0].toUpperCase();
+  return RegExp('[A-Z]').hasMatch(c) ? c : '#';
+}
+
+String gstLabel(double rate) => rateLabel(rate);
+
+/// Common HSN and SAC codes small Indian businesses use, to help fill the
+/// item form. Not exhaustive; users can type any code.
+const List<(String, String, double)> hsnHints = [
+  ('0401', 'Milk and cream', 0),
+  ('0402', 'Milk powder, condensed milk', 5),
+  ('0713', 'Pulses (dal), dried', 0),
+  ('0902', 'Tea', 5),
+  ('0901', 'Coffee', 5),
+  ('1001', 'Wheat', 0),
+  ('1006', 'Rice', 0),
+  ('1101', 'Wheat flour (atta, maida)', 0),
+  ('1507', 'Soya bean oil', 5),
+  ('1701', 'Sugar', 5),
+  ('1704', 'Sugar confectionery, sweets', 18),
+  ('1905', 'Biscuits, bread, cakes', 18),
+  ('2106', 'Namkeen, food preparations', 12),
+  ('2201', 'Packaged drinking water', 18),
+  ('2202', 'Soft drinks, juices', 28),
+  ('3004', 'Medicines', 12),
+  ('3304', 'Cosmetics, skin care', 18),
+  ('3305', 'Hair oil, shampoo', 18),
+  ('3401', 'Soap', 18),
+  ('3402', 'Detergents', 18),
+  ('3923', 'Plastic boxes, bags, bottles', 18),
+  ('4011', 'Tyres', 28),
+  ('4802', 'Paper', 12),
+  ('4820', 'Notebooks, registers', 12),
+  ('4901', 'Printed books', 0),
+  ('5208', 'Cotton fabric', 5),
+  ('6109', 'T-shirts, vests', 5),
+  ('6203', 'Men\'s suits, trousers', 12),
+  ('6403', 'Footwear (leather)', 18),
+  ('6910', 'Sanitary ware', 18),
+  ('7113', 'Jewellery', 3),
+  ('7308', 'Steel structures', 18),
+  ('7323', 'Steel utensils', 12),
+  ('8414', 'Fans, pumps, compressors', 18),
+  ('8415', 'Air conditioners', 28),
+  ('8418', 'Refrigerators', 18),
+  ('8471', 'Computers, laptops', 18),
+  ('8504', 'Transformers, chargers, UPS', 18),
+  ('8517', 'Mobile phones', 18),
+  ('8528', 'Televisions, monitors', 18),
+  ('8536', 'Switches, plugs, sockets', 18),
+  ('8544', 'Wires and cables', 18),
+  ('9403', 'Furniture', 18),
+  ('9405', 'Lamps, LED lights', 12),
+  ('9608', 'Pens', 18),
+  ('9983', 'Professional services (SAC)', 18),
+  ('9954', 'Construction services (SAC)', 18),
+  ('9963', 'Restaurant, accommodation (SAC)', 5),
+  ('9965', 'Goods transport (SAC)', 5),
+  ('9971', 'Financial services (SAC)', 18),
+  ('9973', 'Rental and leasing (SAC)', 18),
+  ('9985', 'Support services (SAC)', 18),
+  ('9987', 'Repair and maintenance (SAC)', 18),
+  ('9992', 'Education services (SAC)', 18),
+  ('9997', 'Other services (SAC)', 18),
+];
+
+/// HSN hints matching [query] by code prefix or description words.
+List<(String, String, double)> searchHsn(String query, {int limit = 8}) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return const [];
+  return hsnHints
+      .where((h) => h.$1.startsWith(q) || h.$2.toLowerCase().contains(q))
+      .take(limit)
+      .toList();
+}

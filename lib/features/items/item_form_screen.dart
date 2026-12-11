@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,10 +8,17 @@ import '../../core/gst.dart';
 import '../../data/db.dart';
 import '../../data/providers.dart';
 import '../../data/txn_type.dart';
+import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/pickers.dart';
+import 'item_logic.dart';
 
-/// Add or edit an item. Pops with the saved item id.
+/// Add or edit an item (area 2). Pops with the saved item id.
+///
+/// Essentials first (name, sale price, unit, GST), HSN help that suggests
+/// codes from the name, purchase price and opening stock under "Stock", and
+/// MRP, code, category and description under "More details". The bottom
+/// bar shows the margin as you type. Ctrl S saves on desktop.
 class ItemFormScreen extends ConsumerStatefulWidget {
   const ItemFormScreen({super.key, this.item, this.initialName});
   final Item? item;
@@ -27,6 +35,10 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
   late String _type, _unit;
   late double _tax;
   late bool _saleIncl, _purchaseIncl;
+  late bool _more;
+  bool _saving = false;
+
+  bool get _isEdit => widget.item != null;
 
   @override
   void initState() {
@@ -36,18 +48,26 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
     _code = TextEditingController(text: i?.code ?? '');
     _hsn = TextEditingController(text: i?.hsn ?? '');
     _category = TextEditingController(text: i?.category ?? '');
-    _sale = TextEditingController(text: numInput(i?.salePrice ?? 0));
-    _purchase = TextEditingController(text: numInput(i?.purchasePrice ?? 0));
-    _mrp = TextEditingController(text: numInput(i?.mrp ?? 0));
-    _opening = TextEditingController(text: numInput(i?.openingStock ?? 0));
-    _low = TextEditingController(text: numInput(i?.lowStockAlert ?? 0));
+    String n(double? v) => v == null || v == 0 ? '' : numInput(v);
+    _sale = TextEditingController(text: n(i?.salePrice));
+    _purchase = TextEditingController(text: n(i?.purchasePrice));
+    _mrp = TextEditingController(text: n(i?.mrp));
+    _opening = TextEditingController(text: n(i?.openingStock));
+    _low = TextEditingController(text: n(i?.lowStockAlert));
     _desc = TextEditingController(text: i?.description ?? '');
     _type = i?.itemType ?? 'product';
     _unit = i?.unit ?? 'PCS';
     _tax = i?.taxRate ?? 18;
     _saleIncl = i?.salePriceInclTax ?? false;
     _purchaseIncl = i?.purchasePriceInclTax ?? false;
+    _more = (i?.mrp ?? 0) > 0 || (i?.code ?? '').isNotEmpty || (i?.category ?? '').isNotEmpty ||
+        (i?.description ?? '').isNotEmpty;
+    for (final c in [_name, _hsn, _sale, _purchase]) {
+      c.addListener(_refresh);
+    }
   }
+
+  void _refresh() => setState(() {});
 
   @override
   void dispose() {
@@ -58,7 +78,8 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
   }
 
   Future<void> _save() async {
-    if (!_form.currentState!.validate()) return;
+    if (_saving || !_form.currentState!.validate()) return;
+    setState(() => _saving = true);
     final isService = _type == 'service';
     final c = ItemsCompanion(
       id: widget.item == null ? const Value.absent() : Value(widget.item!.id),
@@ -79,15 +100,35 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
       description: Value(_desc.text.trim()),
     );
     final id = await ref.read(itemRepoProvider).save(c);
-    if (mounted) Navigator.pop(context, id);
+    if (!mounted) return;
+    HapticFeedback.lightImpact();
+    Navigator.pop(context, id);
+    showSnack(context, _isEdit ? 'Item updated' : '${_name.text.trim()} added');
+  }
+
+  /// HSN suggestions: by the code typed so far, else by words in the name.
+  List<(String, String, double)> _hsnSuggestions() {
+    final code = _hsn.text.trim();
+    if (code.isNotEmpty) {
+      final byCode = searchHsn(code, limit: 4);
+      return byCode.length == 1 && byCode.first.$1 == code ? const [] : byCode;
+    }
+    final words = _name.text.toLowerCase().split(RegExp(r'[^a-z]+')).where((w) => w.length >= 3);
+    final out = <(String, String, double)>[];
+    for (final w in words) {
+      for (final h in searchHsn(w.length > 4 ? w.substring(0, w.length - 1) : w, limit: 3)) {
+        if (!out.contains(h)) out.add(h);
+      }
+    }
+    return out.take(4).toList();
   }
 
   Widget _inclToggle(bool value, ValueChanged<bool> onChanged) => SegmentedButton<bool>(
         showSelectedIcon: false,
         style: const ButtonStyle(visualDensity: VisualDensity.compact),
         segments: const [
-          ButtonSegment(value: false, label: Text('Without tax')),
-          ButtonSegment(value: true, label: Text('With tax')),
+          ButtonSegment(value: false, label: Text('Without GST')),
+          ButtonSegment(value: true, label: Text('With GST')),
         ],
         selected: {value},
         onSelectionChanged: (s) => onChanged(s.first),
@@ -96,142 +137,272 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
   @override
   Widget build(BuildContext context) {
     final isService = _type == 'service';
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.item == null ? 'Add item' : 'Edit item')),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: FilledButton(onPressed: _save, child: const Text('Save item')),
-        ),
-      ),
-      body: Form(
-        key: _form,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'product', label: Text('Product'), icon: Icon(Icons.inventory_2_outlined)),
-                ButtonSegment(value: 'service', label: Text('Service'), icon: Icon(Icons.handyman_outlined)),
-              ],
-              selected: {_type},
-              onSelectionChanged: (s) => setState(() {
-                _type = s.first;
-                if (_type == 'service' && _unit == 'PCS') _unit = 'NOS';
-              }),
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _name,
-              autofocus: widget.item == null,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(labelText: 'Item name *'),
-              validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter a name' : null,
-            ),
-            const SizedBox(height: 12),
-            Row(
+    final categories = ref.watch(snapshotProvider).value?.items
+            .map((i) => i.category)
+            .where((c) => c.isNotEmpty)
+            .toSet()
+            .toList() ??
+        const <String>[];
+    categories.sort();
+    final m = marginOf(
+      salePrice: parseAmount(_sale.text),
+      saleInclTax: _saleIncl,
+      purchasePrice: parseAmount(_purchase.text),
+      purchaseInclTax: _purchaseIncl,
+      rate: _tax,
+    );
+    final hasPurchase = parseAmount(_purchase.text) > 0;
+    final suggestions = _hsnSuggestions();
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _save,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          appBar: AppBar(title: Text(_isEdit ? 'Edit item' : 'New item')),
+          bottomNavigationBar: StickyActionBar(
+            child: Row(children: [
+              Expanded(
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Margin per ${_unit.toLowerCase()}', style: context.tt.labelMedium),
+                  Row(children: [
+                    Flexible(
+                      child: MoneyText(hasPurchase ? inr(m.amount) : '—',
+                          size: 19,
+                          color: !hasPurchase
+                              ? context.cs.onSurfaceVariant
+                              : m.amount < 0
+                                  ? AppColors.negative
+                                  : AppColors.positive),
+                    ),
+                    if (hasPurchase && m.percent != null) ...[
+                      const SizedBox(width: 6),
+                      Badge2('${m.percent!.toStringAsFixed(1)}%',
+                          color: m.amount < 0 ? AppColors.negative : AppColors.positive),
+                    ],
+                  ]),
+                ]),
+              ),
+              GradientButton(
+                label: _isEdit ? 'Save changes' : 'Save item',
+                icon: Icons.check_rounded,
+                height: 48,
+                onPressed: _saving ? null : _save,
+              ),
+            ]),
+          ),
+          body: Form(
+            key: _form,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.xxxl),
               children: [
-                Expanded(
-                  child: TextFormField(
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'product', label: Text('Product'), icon: Icon(Icons.inventory_2_outlined)),
+                    ButtonSegment(value: 'service', label: Text('Service'), icon: Icon(Icons.handyman_outlined)),
+                  ],
+                  selected: {_type},
+                  onSelectionChanged: (s) => setState(() {
+                    _type = s.first;
+                    if (_type == 'service' && _unit == 'PCS') _unit = 'NOS';
+                  }),
+                ),
+                const SizedBox(height: Space.lg),
+                _panel(context, 'Essentials', Icons.edit_note_rounded, [
+                  TextFormField(
+                    controller: _name,
+                    autofocus: !_isEdit && (widget.initialName ?? '').isEmpty,
+                    textCapitalization: TextCapitalization.sentences,
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                        labelText: 'Item name *', hintText: isService ? 'e.g. Installation charges' : 'e.g. Basmati rice 5 kg'),
+                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter a name' : null,
+                  ),
+                  const SizedBox(height: Space.md),
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(
+                      flex: 3,
+                      child: AmountField(controller: _sale, label: 'Sale price'),
+                    ),
+                    const SizedBox(width: Space.md),
+                    Expanded(
+                      flex: 2,
+                      child: PickerField(
+                        label: 'Unit',
+                        valueText: _unit,
+                        onTap: () async {
+                          final u = await showSearchPicker<String>(context,
+                              title: 'Select unit', options: units, labelOf: (u) => u, selected: _unit);
+                          if (u != null) setState(() => _unit = u);
+                        },
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: Space.sm),
+                  _inclToggle(_saleIncl, (v) => setState(() => _saleIncl = v)),
+                  const SizedBox(height: Space.lg),
+                  Text('GST rate', style: context.tt.labelLarge),
+                  const SizedBox(height: Space.sm),
+                  Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
+                    for (final r in gstRates)
+                      ChoiceChip(
+                        label: Text(rateLabel(r)),
+                        selected: _tax == r,
+                        onSelected: (_) => setState(() => _tax = r),
+                      ),
+                  ]),
+                ]),
+                const SizedBox(height: Space.lg),
+                _panel(context, isService ? 'SAC code' : 'HSN code', Icons.qr_code_2_rounded, [
+                  TextFormField(
                     controller: _hsn,
                     keyboardType: TextInputType.number,
-                    decoration: InputDecoration(labelText: isService ? 'SAC code' : 'HSN code'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: PickerField(
-                    label: 'Unit',
-                    valueText: _unit,
-                    onTap: () async {
-                      final u = await showSearchPicker<String>(context,
-                          title: 'Select unit', options: units, labelOf: (u) => u, selected: _unit);
-                      if (u != null) setState(() => _unit = u);
-                    },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _code,
-                    decoration: const InputDecoration(labelText: 'Item code / barcode'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextFormField(
-                    controller: _category,
-                    textCapitalization: TextCapitalization.words,
-                    decoration: const InputDecoration(labelText: 'Category'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text('GST rate', style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final r in gstRates)
-                  ChoiceChip(
-                    label: Text(rateLabel(r)),
-                    selected: _tax == r,
-                    onSelected: (_) => setState(() => _tax = r),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text('Sale price', style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 8),
-            AmountField(controller: _sale, label: 'Sale price'),
-            const SizedBox(height: 8),
-            _inclToggle(_saleIncl, (v) => setState(() => _saleIncl = v)),
-            const SizedBox(height: 16),
-            Text('Purchase price', style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 8),
-            AmountField(controller: _purchase, label: 'Purchase price'),
-            const SizedBox(height: 8),
-            _inclToggle(_purchaseIncl, (v) => setState(() => _purchaseIncl = v)),
-            const SizedBox(height: 12),
-            AmountField(controller: _mrp, label: 'MRP (optional)'),
-            if (!isService) ...[
-              const SizedBox(height: 16),
-              Text('Stock', style: Theme.of(context).textTheme.titleSmall),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: AmountField(
-                      controller: _opening,
-                      label: 'Opening stock',
-                      prefix: null,
-                      helper: widget.item == null ? null : 'Use Adjust stock for later changes',
+                    decoration: InputDecoration(
+                      labelText: isService ? 'SAC code' : 'HSN code',
+                      helperText: 'Needed on GST invoices and GSTR-1. Type a code or pick a suggestion.',
+                      helperMaxLines: 2,
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: AmountField(controller: _low, label: 'Low stock alert at', prefix: null),
-                  ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _desc,
-              minLines: 1,
-              maxLines: 3,
-              decoration: const InputDecoration(labelText: 'Description (optional)'),
+                  if (suggestions.isNotEmpty) ...[
+                    const SizedBox(height: Space.md),
+                    Text('Suggestions', style: context.tt.labelMedium?.copyWith(color: context.cs.onSurfaceVariant)),
+                    const SizedBox(height: Space.xs),
+                    for (final h in suggestions)
+                      ListRow(
+                        dense: true,
+                        leading: IconBadge(Icons.auto_awesome_rounded, color: AppColors.violet, size: 30),
+                        title: '${h.$1} · ${h.$2}',
+                        subtitle: 'Usual GST ${rateLabel(h.$3)}',
+                        trailing: Icon(Icons.add_circle_outline_rounded, color: context.cs.primary),
+                        onTap: () => setState(() {
+                          _hsn.text = h.$1;
+                          _tax = h.$3;
+                        }),
+                      ),
+                    Text('Check the rate with your accountant; rates depend on the exact product.',
+                        style: context.tt.bodySmall),
+                  ],
+                ]),
+                const SizedBox(height: Space.lg),
+                _panel(context, isService ? 'Cost' : 'Stock', isService ? Icons.payments_rounded : Icons.inventory_rounded, [
+                  AmountField(controller: _purchase, label: 'Purchase price'),
+                  const SizedBox(height: Space.sm),
+                  _inclToggle(_purchaseIncl, (v) => setState(() => _purchaseIncl = v)),
+                  if (!isService) ...[
+                    const SizedBox(height: Space.md),
+                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Expanded(
+                        child: AmountField(
+                          controller: _opening,
+                          label: 'Opening stock ($_unit)',
+                          prefix: null,
+                          helper: _isEdit ? 'Use Adjust stock for later changes' : null,
+                        ),
+                      ),
+                      const SizedBox(width: Space.md),
+                      Expanded(
+                        child: AmountField(controller: _low, label: 'Alert when stock is at', prefix: null),
+                      ),
+                    ]),
+                  ],
+                ]),
+                const SizedBox(height: Space.lg),
+                Panel(
+                  padding: EdgeInsets.zero,
+                  child: Column(children: [
+                    InkWell(
+                      onTap: () => setState(() => _more = !_more),
+                      child: Padding(
+                        padding: const EdgeInsets.all(Space.lg),
+                        child: Row(children: [
+                          IconBadge(Icons.tune_rounded, color: context.cs.onSurfaceVariant, size: 32),
+                          const SizedBox(width: Space.md),
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text('More details', style: context.tt.titleSmall),
+                              Text('MRP, item code, category, description', style: context.tt.bodySmall),
+                            ]),
+                          ),
+                          AnimatedRotation(
+                            turns: _more ? 0.5 : 0,
+                            duration: Motion.fast,
+                            child: const Icon(Icons.expand_more_rounded),
+                          ),
+                        ]),
+                      ),
+                    ),
+                    AnimatedSize(
+                      duration: Motion.medium,
+                      curve: Motion.curve,
+                      alignment: Alignment.topCenter,
+                      child: !_more
+                          ? const SizedBox(width: double.infinity)
+                          : Padding(
+                              padding: const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.lg),
+                              child: Column(children: [
+                                Row(children: [
+                                  Expanded(child: AmountField(controller: _mrp, label: 'MRP')),
+                                  const SizedBox(width: Space.md),
+                                  Expanded(
+                                    child: TextFormField(
+                                      controller: _code,
+                                      decoration: const InputDecoration(labelText: 'Item code or barcode'),
+                                    ),
+                                  ),
+                                ]),
+                                const SizedBox(height: Space.md),
+                                TextFormField(
+                                  controller: _category,
+                                  textCapitalization: TextCapitalization.words,
+                                  decoration: const InputDecoration(labelText: 'Category'),
+                                ),
+                                if (categories.isNotEmpty) ...[
+                                  const SizedBox(height: Space.sm),
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
+                                      for (final c in categories.take(10))
+                                        ChoiceChip(
+                                          label: Text(c),
+                                          selected: _category.text == c,
+                                          onSelected: (_) => setState(() => _category.text = c),
+                                        ),
+                                    ]),
+                                  ),
+                                ],
+                                const SizedBox(height: Space.md),
+                                TextFormField(
+                                  controller: _desc,
+                                  minLines: 1,
+                                  maxLines: 3,
+                                  decoration: const InputDecoration(labelText: 'Description'),
+                                ),
+                              ]),
+                            ),
+                    ),
+                  ]),
+                ),
+              ],
             ),
-            const SizedBox(height: 24),
-          ],
+          ),
         ),
       ),
     );
   }
+
+  Widget _panel(BuildContext context, String title, IconData icon, List<Widget> children) => Panel(
+        padding: const EdgeInsets.all(Space.lg),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Icon(icon, size: 18, color: context.cs.onSurfaceVariant),
+            const SizedBox(width: Space.sm),
+            Text(title, style: context.tt.titleSmall),
+          ]),
+          const SizedBox(height: Space.md),
+          ...children,
+        ]),
+      );
 }

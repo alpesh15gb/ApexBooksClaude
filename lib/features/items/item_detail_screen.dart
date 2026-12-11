@@ -1,15 +1,19 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
-import '../../core/gst.dart';
-import '../../core/theme.dart';
 import '../../data/books.dart';
 import '../../data/db.dart';
 import '../../data/providers.dart';
+import '../../data/txn_type.dart';
+import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../nav.dart';
 import 'item_form_screen.dart';
+import 'item_list_screen.dart' show ItemAvatar, stockBadge;
+import 'item_logic.dart';
 
 final _itemHistoryProvider = FutureProvider.family<
     ({List<(Txn, TxnLine)> lines, List<StockAdjustment> adjustments}), int>((ref, itemId) async {
@@ -25,185 +29,534 @@ final _itemHistoryProvider = FutureProvider.family<
   return (lines: pairs, adjustments: await ref.watch(itemRepoProvider).adjustments(itemId));
 });
 
-class ItemDetailScreen extends ConsumerWidget {
+enum _HistFilter { all, stockIn, stockOut }
+
+/// One entry in the item's history (document line, adjustment or opening).
+class _Entry {
+  _Entry({required this.date, required this.title, required this.subtitle, required this.qty,
+      this.txn, this.adjustment, this.icon = Icons.tune_rounded, this.color});
+  final DateTime date;
+  final String title;
+  final String subtitle;
+
+  /// Signed stock effect; null for documents that do not move stock.
+  final double? qty;
+  final Txn? txn;
+  final StockAdjustment? adjustment;
+  final IconData icon;
+  final Color? color;
+}
+
+/// Item detail (area 2): stock card with value, prices and margin, a chart
+/// of stock movement, the item's documents and adjustments, and a quick
+/// stock adjustment sheet.
+class ItemDetailScreen extends ConsumerStatefulWidget {
   const ItemDetailScreen({super.key, required this.itemId});
   final int itemId;
 
-  Future<void> _adjust(BuildContext context, WidgetRef ref, Item item) async {
-    final qty = TextEditingController();
-    final note = TextEditingController();
-    var add = true;
-    var date = DateTime.now();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, set) => AlertDialog(
-          title: const Text('Adjust stock'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: true, label: Text('Add')),
-                  ButtonSegment(value: false, label: Text('Reduce')),
-                ],
-                selected: {add},
-                onSelectionChanged: (s) => set(() => add = s.first),
-              ),
-              const SizedBox(height: 12),
-              AmountField(controller: qty, label: 'Quantity (${item.unit})', prefix: null, autofocus: true),
-              const SizedBox(height: 12),
-              DateField(label: 'Date', value: date, onChanged: (d) => set(() => date = d ?? date)),
-              const SizedBox(height: 12),
-              TextField(controller: note, decoration: const InputDecoration(labelText: 'Reason (optional)')),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
-          ],
-        ),
-      ),
-    );
-    final q = parseAmount(qty.text);
-    if (ok == true && q > 0) {
-      await ref.read(itemRepoProvider).adjustStock(item.id, add ? q : -q, date, note.text.trim());
+  @override
+  ConsumerState<ItemDetailScreen> createState() => _ItemDetailScreenState();
+}
+
+class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
+  _HistFilter _filter = _HistFilter.all;
+
+  @override
+  Widget build(BuildContext context) {
+    final snap = ref.watch(snapshotProvider);
+    final history = ref.watch(_itemHistoryProvider(widget.itemId)).value;
+    final s = snap.value;
+    final item = s?.itemById[widget.itemId];
+    if (s == null) {
+      return Scaffold(appBar: AppBar(), body: const SkeletonList(count: 6));
     }
+    if (item == null) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: const EmptyIllustration(icon: Icons.inventory_2_outlined, title: 'Item not found'),
+      );
+    }
+    final stock = s.stock[item.id] ?? 0;
+    final isService = item.itemType == 'service';
+    final entries = _entries(item, history);
+
+    return AppPage(
+      title: item.name,
+      subtitle: [
+        if (item.category.isNotEmpty) item.category,
+        if (item.hsn.isNotEmpty) '${isService ? 'SAC' : 'HSN'} ${item.hsn}',
+        if (!item.isActive) 'Hidden',
+      ].join(' · ').ifEmpty(isService ? 'Service' : 'Product'),
+      actions: [
+        IconButton(
+          tooltip: 'Edit item',
+          icon: const Icon(Icons.edit_outlined),
+          onPressed: () => push(context, ItemFormScreen(item: item)),
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'More',
+          onSelected: (v) async {
+            if (v != 'delete') return;
+            final ok = await confirmDialog(context,
+                title: 'Delete item?',
+                message: 'Items used on documents are hidden instead of deleted, so old invoices stay intact.');
+            if (!ok) return;
+            await ref.read(itemRepoProvider).delete(item.id);
+            if (context.mounted) Navigator.pop(context);
+          },
+          itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('Delete item'))],
+        ),
+      ],
+      floatingActionButton: isService
+          ? null
+          : FloatingActionButton.extended(
+              heroTag: 'adjust',
+              onPressed: () => showAdjustStockSheet(context, ref, item, stock),
+              icon: const Icon(Icons.tune_rounded),
+              label: const Text('Adjust stock'),
+            ),
+      children: [
+        const SizedBox(height: Space.sm),
+        LayoutBuilder(builder: (context, c) {
+          final left = <Widget>[
+            FadeSlideIn(child: _hero(context, item, stock)),
+            const SizedBox(height: Space.lg),
+            FadeSlideIn(index: 1, child: _prices(context, item)),
+            if (!isService) ...[
+              const SizedBox(height: Space.lg),
+              FadeSlideIn(index: 2, child: _chart(context, item, history)),
+            ],
+          ];
+          final right = <Widget>[
+            FadeSlideIn(index: 2, child: _details(context, item)),
+            _historyHeader(context, isService),
+            FadeSlideIn(index: 3, child: _history(context, entries)),
+          ];
+          if (c.maxWidth < 820) return Column(children: [...left, const SizedBox(height: Space.lg), ...right]);
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(flex: 6, child: Column(children: left)),
+            const SizedBox(width: Space.xl),
+            Expanded(flex: 5, child: Column(children: right)),
+          ]);
+        }),
+      ],
+    );
+  }
+
+  Widget _hero(BuildContext context, Item item, double stock) {
+    final st = stockState(item, stock);
+    final isService = st == StockState.service;
+    final value = stockValue([item], {item.id: stock});
+    return HeroCard(
+      gradient: switch (st) {
+        StockState.out => AppGradients.tint(AppColors.negative),
+        StockState.low => AppGradients.tint(AppColors.warning),
+        _ => AppGradients.brand,
+      },
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+            child: ItemAvatar(item, size: 40),
+          ),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Text(isService ? 'Service' : 'Stock in hand',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontWeight: FontWeight.w600)),
+          ),
+          Container(
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(Radii.pill)),
+            child: stockBadge(item, stock),
+          ),
+        ]),
+        const SizedBox(height: Space.lg),
+        if (isService)
+          MoneyText(inr(item.salePrice), size: 36, color: Colors.white)
+        else
+          Text.rich(TextSpan(children: [
+            TextSpan(
+              text: qtyFmt(stock),
+              style: const TextStyle(
+                  fontSize: 40, fontWeight: FontWeight.w800, color: Colors.white, fontFeatures: tabular, height: 1.1),
+            ),
+            TextSpan(
+              text: '  ${item.unit}',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white.withValues(alpha: 0.8)),
+            ),
+          ])),
+        const SizedBox(height: Space.sm),
+        Text(
+          isService
+              ? 'Sale price ${item.salePriceInclTax ? 'with' : 'before'} GST'
+              : [
+                  'Worth ${inr(value)} at cost',
+                  if (item.lowStockAlert > 0) 'alert at ${qtyFmt(item.lowStockAlert)}',
+                ].join(' · '),
+          style: TextStyle(color: Colors.white.withValues(alpha: 0.85)),
+        ),
+        if (!isService && item.lowStockAlert > 0) ...[
+          const SizedBox(height: Space.md),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(Radii.pill),
+            child: LinearProgressIndicator(
+              value: (stock / (item.lowStockAlert * 3)).clamp(0.0, 1.0),
+              minHeight: 6,
+              color: Colors.white,
+              backgroundColor: Colors.white.withValues(alpha: 0.25),
+            ),
+          ),
+        ],
+      ]),
+    );
+  }
+
+  Widget _prices(BuildContext context, Item item) {
+    final m = margin(item);
+    return AutoGrid(minItemWidth: 150, maxColumns: 3, children: [
+      StatCard(
+        label: 'Sale price',
+        value: inr(item.salePrice),
+        icon: Icons.sell_rounded,
+        color: AppColors.positive,
+        caption: item.salePriceInclTax ? 'With GST ${gstLabel(item.taxRate)}' : '+ GST ${gstLabel(item.taxRate)}',
+      ),
+      StatCard(
+        label: 'Cost',
+        value: inr(item.purchasePrice),
+        icon: Icons.shopping_bag_rounded,
+        color: AppColors.sky,
+        caption: item.purchasePrice <= 0 ? 'Not set' : (item.purchasePriceInclTax ? 'With GST' : 'Before GST'),
+      ),
+      StatCard(
+        label: 'Margin',
+        value: item.purchasePrice <= 0 ? '—' : inr(m.amount),
+        icon: Icons.trending_up_rounded,
+        color: m.amount < 0 ? AppColors.negative : AppColors.violet,
+        caption: item.purchasePrice <= 0 || m.percent == null
+            ? 'Needs a cost price'
+            : '${m.percent!.toStringAsFixed(1)}% of sale',
+      ),
+    ]);
+  }
+
+  Widget _chart(BuildContext context, Item item, ({List<(Txn, TxnLine)> lines, List<StockAdjustment> adjustments})? h) {
+    final moves = <StockMove>[
+      if (h != null) ...[
+        for (final (t, l) in h.lines)
+          if (isActive(t) && typeOf(t).stockSign != 0) StockMove(t.date, typeOf(t).stockSign * l.qty),
+        for (final a in h.adjustments) StockMove(a.date, a.qty),
+      ],
+    ];
+    final series = sampleSeries(stockSeries(item.openingStock, item.createdAt, moves));
+    final fmt = DateFormat('dd MMM');
+    final points = [for (final e in series) ChartPoint(fmt.format(e.key), e.value)];
+    if (points.length == 1) points.add(ChartPoint('Now', points.first.value));
+    return Panel(
+      padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.lg, Space.md),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text('Stock movement', style: context.tt.titleSmall)),
+          Text('${moves.length} change${moves.length == 1 ? '' : 's'}', style: context.tt.bodySmall),
+        ]),
+        const SizedBox(height: Space.md),
+        AreaChart(
+          points: points,
+          height: 170,
+          color: AppColors.brand,
+          format: (v) => '${qtyFmt(v)} ${item.unit}',
+        ),
+      ]),
+    );
+  }
+
+  Widget _details(BuildContext context, Item item) => Panel(
+        padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
+        child: Column(children: [
+          InfoRow('GST rate', gstLabel(item.taxRate)),
+          InfoRow(item.itemType == 'service' ? 'SAC code' : 'HSN code', item.hsn.ifEmpty('Not set')),
+          InfoRow('Unit', item.unit),
+          if (item.mrp > 0) InfoRow('MRP', inr(item.mrp)),
+          if (item.code.isNotEmpty) InfoRow('Item code', item.code),
+          if (item.category.isNotEmpty) InfoRow('Category', item.category),
+          if (item.itemType == 'product')
+            InfoRow('Opening stock', '${qtyFmt(item.openingStock)} ${item.unit}'),
+          if (item.description.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: Space.sm),
+              child: Align(alignment: Alignment.centerLeft, child: Text(item.description, style: context.tt.bodyMedium)),
+            ),
+        ]),
+      );
+
+  Widget _historyHeader(BuildContext context, bool isService) => Padding(
+        padding: const EdgeInsets.fromLTRB(Space.xs, Space.xl, Space.xs, Space.md),
+        child: Row(children: [
+          Expanded(child: Text('Transactions', style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
+          if (!isService)
+            SizedBox(
+              width: 220,
+              child: FilterChipBar<_HistFilter>(
+                options: const [
+                  FilterOption(_HistFilter.all, 'All'),
+                  FilterOption(_HistFilter.stockIn, 'In'),
+                  FilterOption(_HistFilter.stockOut, 'Out'),
+                ],
+                selected: _filter,
+                onSelected: (v) => setState(() => _filter = v),
+              ),
+            ),
+        ]),
+      );
+
+  List<_Entry> _entries(Item item, ({List<(Txn, TxnLine)> lines, List<StockAdjustment> adjustments})? h) {
+    if (h == null) return const [];
+    final out = <_Entry>[];
+    for (final (t, l) in h.lines) {
+      final type = typeOf(t);
+      final sign = isActive(t) ? type.stockSign : 0;
+      out.add(_Entry(
+        date: t.date,
+        txn: t,
+        title: t.partyName.isEmpty ? (type.side == TxnSide.sale ? 'Cash sale' : type.label) : t.partyName,
+        subtitle: [
+          type.shortLabel,
+          docNumber(t),
+          '${qtyFmt(l.qty)} × ${inr(l.rate)}',
+          if (t.status != 'active') t.status,
+        ].where((x) => x.isNotEmpty).join(' · '),
+        qty: sign == 0 ? null : sign * l.qty,
+        icon: iconFor(type),
+        color: colorFor(type),
+      ));
+    }
+    for (final a in h.adjustments) {
+      out.add(_Entry(
+        date: a.date,
+        adjustment: a,
+        title: a.note.isEmpty ? 'Stock adjustment' : a.note,
+        subtitle: 'Adjustment · ${dateFmt(a.date)}',
+        qty: a.qty,
+        icon: Icons.tune_rounded,
+        color: AppColors.violet,
+      ));
+    }
+    out.sort((a, b) => b.date.compareTo(a.date));
+    if (item.itemType == 'product' && item.openingStock != 0) {
+      out.add(_Entry(
+        date: item.createdAt,
+        title: 'Opening stock',
+        subtitle: dateFmt(item.createdAt),
+        qty: item.openingStock,
+        icon: Icons.flag_rounded,
+        color: AppColors.accent,
+      ));
+    }
+    return out;
+  }
+
+  Widget _history(BuildContext context, List<_Entry> all) {
+    final list = all.where((e) => switch (_filter) {
+          _HistFilter.all => true,
+          _HistFilter.stockIn => (e.qty ?? 0) > 0,
+          _HistFilter.stockOut => (e.qty ?? 0) < 0,
+        }).toList();
+    if (list.isEmpty) {
+      return Panel(
+        padding: const EdgeInsets.all(Space.xl),
+        child: Column(children: [
+          Icon(Icons.history_rounded, color: context.cs.onSurfaceVariant),
+          const SizedBox(height: Space.sm),
+          Text(all.isEmpty ? 'No sales or purchases of this item yet.' : 'Nothing in this filter.',
+              style: context.tt.bodyMedium, textAlign: TextAlign.center),
+        ]),
+      );
+    }
+    return Panel(
+      padding: const EdgeInsets.all(Space.xs),
+      child: Column(children: [
+        for (var i = 0; i < list.length && i < 60; i++) ...[
+          if (i > 0) Divider(height: 1, indent: 60, color: context.line),
+          _entryRow(context, list[i]),
+        ],
+      ]),
+    );
+  }
+
+  Widget _entryRow(BuildContext context, _Entry e) {
+    final q = e.qty;
+    final qtyText = q == null ? '—' : '${q > 0 ? '+' : '−'}${qtyFmt(q.abs())}';
+    return ListRow(
+      dense: true,
+      onTap: e.txn != null ? () => openTxn(context, e.txn!) : null,
+      onLongPress: e.adjustment == null
+          ? null
+          : () async {
+              final ok = await confirmDialog(context,
+                  title: 'Delete this adjustment?',
+                  message: 'Stock goes back to what it was before this change.');
+              if (ok) await ref.read(itemRepoProvider).deleteAdjustment(e.adjustment!.id);
+            },
+      leading: IconBadge(e.icon, color: e.color, size: 34),
+      title: e.title,
+      subtitle: e.txn != null ? '${dateFmt(e.date)} · ${e.subtitle}' : e.subtitle,
+      trailing: Text(qtyText,
+          style: context.tt.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+            fontFeatures: tabular,
+            color: q == null ? context.cs.onSurfaceVariant : (q > 0 ? AppColors.positive : AppColors.negative),
+          )),
+    );
+  }
+}
+
+/// Bottom sheet to add or remove stock with a reason; shows the new level
+/// as you type.
+Future<void> showAdjustStockSheet(BuildContext context, WidgetRef ref, Item item, double stock) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useRootNavigator: true,
+      builder: (_) => _AdjustSheet(item: item, stock: stock),
+    );
+
+class _AdjustSheet extends ConsumerStatefulWidget {
+  const _AdjustSheet({required this.item, required this.stock});
+  final Item item;
+  final double stock;
+
+  @override
+  ConsumerState<_AdjustSheet> createState() => _AdjustSheetState();
+}
+
+class _AdjustSheetState extends ConsumerState<_AdjustSheet> {
+  final _qty = TextEditingController();
+  final _note = TextEditingController();
+  bool _add = true;
+  DateTime _date = dateOnly(DateTime.now());
+
+  static const _reasonsIn = ['Stock count', 'Returned by customer', 'Found', 'Production'];
+  static const _reasonsOut = ['Stock count', 'Damaged', 'Expired', 'Lost', 'Free sample', 'Own use'];
+
+  @override
+  void initState() {
+    super.initState();
+    _qty.addListener(() => setState(() {}));
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final snap = ref.watch(snapshotProvider);
-    final history = ref.watch(_itemHistoryProvider(itemId));
-    return AsyncBody(
-      value: snap,
-      builder: (s) {
-        final item = s.itemById[itemId];
-        if (item == null) return const Scaffold(body: Center(child: Text('Item not found')));
-        final stock = s.stock[item.id] ?? 0;
-        final isService = item.itemType == 'service';
-        return Scaffold(
-          appBar: AppBar(
-            title: Text(item.name),
-            actions: [
-              IconButton(
-                  icon: const Icon(Icons.edit_outlined),
-                  onPressed: () => push(context, ItemFormScreen(item: item))),
-              PopupMenuButton<String>(
-                onSelected: (v) async {
-                  if (v != 'delete') return;
-                  final ok = await confirmDialog(context,
-                      title: 'Delete item?',
-                      message: 'Items used on documents are hidden instead of deleted, so old invoices stay intact.');
-                  if (!ok) return;
-                  await ref.read(itemRepoProvider).delete(item.id);
-                  if (context.mounted) Navigator.pop(context);
-                },
-                itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('Delete'))],
-              ),
-            ],
+  void dispose() {
+    _qty.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final q = parseAmount(_qty.text);
+    if (q <= 0) return;
+    await ref.read(itemRepoProvider).adjustStock(widget.item.id, _add ? q : -q, _date, _note.text.trim());
+    if (!mounted) return;
+    HapticFeedback.lightImpact();
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = parseAmount(_qty.text);
+    final after = widget.stock + (_add ? q : -q);
+    final unit = widget.item.unit;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, MediaQuery.viewInsetsOf(context).bottom + Space.lg),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Adjust stock', style: context.tt.titleLarge),
+        Text('${widget.item.name} · now ${qtyFmt(widget.stock)} $unit', style: context.tt.bodySmall),
+        const SizedBox(height: Space.lg),
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: true, label: Text('Add stock'), icon: Icon(Icons.add_rounded)),
+            ButtonSegment(value: false, label: Text('Remove stock'), icon: Icon(Icons.remove_rounded)),
+          ],
+          selected: {_add},
+          onSelectionChanged: (s) => setState(() {
+            _add = s.first;
+            _note.clear();
+          }),
+        ),
+        const SizedBox(height: Space.lg),
+        Row(children: [
+          Expanded(
+            child: TextField(
+              key: const Key('adjust-qty'),
+              controller: _qty,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, fontFeatures: tabular),
+              decoration: InputDecoration(labelText: 'Quantity', suffixText: unit),
+              onSubmitted: (_) => _save(),
+            ),
           ),
-          floatingActionButton: isService
-              ? null
-              : FloatingActionButton.extended(
-                  heroTag: 'adjust',
-                  onPressed: () => _adjust(context, ref, item),
-                  icon: const Icon(Icons.tune),
-                  label: const Text('Adjust stock'),
-                ),
-          body: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: [
-                      if (!isService)
-                        Row(
-                          children: [
-                            const Expanded(child: Text('Stock in hand')),
-                            Text('${qtyFmt(stock)} ${item.unit}',
-                                style: TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w800,
-                                    color: stock < 0 ? AppColors.negative : null)),
-                          ],
-                        ),
-                      if (!isService) KeyValueRow('Stock value (at purchase price)', inr(stock * item.purchasePrice)),
-                      KeyValueRow('Sale price', '${inr(item.salePrice)} ${item.salePriceInclTax ? '(incl. tax)' : '(excl. tax)'}'),
-                      KeyValueRow('Purchase price', '${inr(item.purchasePrice)} ${item.purchasePriceInclTax ? '(incl. tax)' : '(excl. tax)'}'),
-                      if (item.mrp > 0) KeyValueRow('MRP', inr(item.mrp)),
-                      KeyValueRow('GST rate', rateLabel(item.taxRate)),
-                      if (item.hsn.isNotEmpty) KeyValueRow(isService ? 'SAC' : 'HSN', item.hsn),
-                      if (item.code.isNotEmpty) KeyValueRow('Item code', item.code),
-                      if (item.category.isNotEmpty) KeyValueRow('Category', item.category),
-                      if (!isService && item.lowStockAlert > 0)
-                        KeyValueRow('Low stock alert', '${qtyFmt(item.lowStockAlert)} ${item.unit}'),
-                    ],
-                  ),
-                ),
-              ),
-              const SectionTitle('History'),
-              AsyncBody(
-                value: history,
-                builder: (h) {
-                  final rows = <Widget>[];
-                  if (!isService && item.openingStock != 0) {
-                    rows.add(ListTile(
-                      dense: true,
-                      title: const Text('Opening stock'),
-                      subtitle: Text(dateFmt(item.createdAt)),
-                      trailing: Text('+${qtyFmt(item.openingStock)}'),
-                    ));
-                  }
-                  for (final a in h.adjustments) {
-                    rows.add(ListTile(
-                      dense: true,
-                      title: Text('Stock adjustment${a.note.isEmpty ? '' : ' · ${a.note}'}'),
-                      subtitle: Text(dateFmt(a.date)),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text('${a.qty > 0 ? '+' : ''}${qtyFmt(a.qty)}'),
-                          IconButton(
-                            icon: const Icon(Icons.delete_outline, size: 18),
-                            onPressed: () => ref.read(itemRepoProvider).deleteAdjustment(a.id),
-                          ),
-                        ],
-                      ),
-                    ));
-                  }
-                  for (final (t, l) in h.lines) {
-                    final type = typeOf(t);
-                    final sign = type.stockSign;
-                    rows.add(ListTile(
-                      dense: true,
-                      onTap: () => openTxn(context, t),
-                      title: Text('${type.shortLabel} ${docNumber(t)} · ${t.partyName.isEmpty ? 'Cash' : t.partyName}'),
-                      subtitle: Text('${dateFmt(t.date)} · ${inr(l.rate)} each${t.status != 'active' ? ' · ${t.status}' : ''}'),
-                      trailing: Text(
-                        sign == 0 ? qtyFmt(l.qty) : '${sign > 0 ? '+' : '-'}${qtyFmt(l.qty)}',
-                        style: TextStyle(
-                            color: sign > 0 ? AppColors.positive : sign < 0 ? AppColors.negative : null,
-                            fontWeight: FontWeight.w600),
-                      ),
-                    ));
-                  }
-                  if (rows.isEmpty) {
-                    return const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Text('No movements yet.'),
-                    );
-                  }
-                  return Card(child: Column(children: rows));
+          const SizedBox(width: Space.md),
+          for (final n in const [1, 5, 10])
+            Padding(
+              padding: const EdgeInsets.only(left: Space.xs),
+              child: ActionChip(
+                label: Text('+$n'),
+                onPressed: () {
+                  _qty.text = numInput(q + n);
+                  _qty.selection = TextSelection.collapsed(offset: _qty.text.length);
                 },
               ),
-              const SizedBox(height: 80),
-            ],
+            ),
+        ]),
+        const SizedBox(height: Space.md),
+        Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
+          for (final r in _add ? _reasonsIn : _reasonsOut)
+            ChoiceChip(
+              label: Text(r),
+              selected: _note.text == r,
+              onSelected: (_) => setState(() => _note.text = _note.text == r ? '' : r),
+            ),
+        ]),
+        const SizedBox(height: Space.md),
+        Row(children: [
+          Expanded(
+            child: TextField(
+              controller: _note,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(labelText: 'Reason (optional)'),
+            ),
           ),
-        );
-      },
+          const SizedBox(width: Space.md),
+          Expanded(child: DateField(label: 'Date', value: _date, onChanged: (d) => setState(() => _date = d ?? _date))),
+        ]),
+        const SizedBox(height: Space.lg),
+        Panel(
+          elevated: false,
+          padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
+          child: Row(children: [
+            Expanded(child: Text('New stock', style: context.tt.bodyMedium)),
+            Text('${qtyFmt(after)} $unit',
+                style: context.tt.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: tabular,
+                    color: after < 0 ? AppColors.negative : null)),
+          ]),
+        ),
+        const SizedBox(height: Space.lg),
+        GradientButton(
+          label: q <= 0 ? 'Enter a quantity' : (_add ? 'Add ${qtyFmt(q)} $unit' : 'Remove ${qtyFmt(q)} $unit'),
+          icon: Icons.check_rounded,
+          expand: true,
+          onPressed: q <= 0 ? null : _save,
+        ),
+      ]),
     );
   }
+}
+
+extension on String {
+  String ifEmpty(String other) => isEmpty ? other : this;
 }
