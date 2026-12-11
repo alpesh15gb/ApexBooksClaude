@@ -75,7 +75,7 @@ Future<void> shareDocumentOnWhatsApp(
 }
 
 /// Opens WhatsApp with a payment reminder for [party].
-Future<void> sendPaymentReminder(
+Future<void> shareReminderOnWhatsApp(
   BuildContext context,
   BusinessProfile b,
   Party party, {
@@ -89,7 +89,7 @@ Future<void> sendPaymentReminder(
             partyName: party.name, amount: amount, overdue: overdue, footer: shareFooter(settings)));
 
 /// Opens WhatsApp with a receipt for a payment in or out.
-Future<void> sendPaymentReceipt(
+Future<void> shareReceiptOnWhatsApp(
   BuildContext context,
   BusinessProfile b,
   Txn payment, {
