@@ -2,11 +2,91 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/theme.dart';
+import '../../core/format.dart';
 import '../../data/backup.dart';
 import '../../data/providers.dart';
 import '../../pdf/pdf_actions.dart';
+import '../../ui/ui.dart';
 import '../../widgets/common.dart';
+import '../../widgets/responsive.dart';
+
+/// Makes a backup file and hands it to the user. Records the time when the
+/// user saved or shared it. Returns true on success.
+Future<bool> runBackup(BuildContext context, WidgetRef ref) async {
+  try {
+    final now = DateTime.now();
+    final json = await exportBackup(ref.read(databaseProvider));
+    final ok = await shareTextFile(backupFileName(now), json, mime: 'application/json');
+    if (ok) await ref.read(settingsRepoProvider).set(lastBackupKey, now.toIso8601String());
+    if (context.mounted) showSnack(context, ok ? 'Backup saved' : 'Backup cancelled');
+    return ok;
+  } catch (e) {
+    if (context.mounted) showSnack(context, 'Backup failed: $e');
+    return false;
+  }
+}
+
+/// Picks a backup file, shows what is in it, asks before replacing
+/// everything, then restores. Returns true when data was replaced.
+Future<bool> runRestore(BuildContext context, WidgetRef ref, {bool firstRun = false}) async {
+  final files = await FilePicker.pickFiles(
+    dialogTitle: 'Choose an ApexBooks backup',
+    type: FileType.custom,
+    allowedExtensions: ['json'],
+  );
+  if (files.isEmpty || !context.mounted) return false;
+  try {
+    final json = String.fromCharCodes(await files.first.readAsBytes());
+    final s = inspectBackup(json);
+    if (!context.mounted) return false;
+    final ok = await confirmDialog(
+      context,
+      title: firstRun ? 'Restore this backup?' : 'Replace all data?',
+      message: 'The backup has ${s.parties} parties, ${s.items} items and ${s.txns} transactions.'
+          '${firstRun ? '' : ' Everything currently in ApexBooks on this device will be replaced. This cannot be undone.'}',
+      confirm: firstRun ? 'Restore' : 'Replace',
+      destructive: !firstRun,
+    );
+    if (!ok) return false;
+    await restoreBackup(ref.read(databaseProvider), json);
+    if (context.mounted) showSnack(context, 'Backup restored');
+    return true;
+  } on FormatException catch (e) {
+    if (context.mounted) showSnack(context, e.message);
+  } catch (e) {
+    if (context.mounted) showSnack(context, 'Restore failed: $e');
+  }
+  return false;
+}
+
+/// Colour, icon and words for a backup state.
+({Color color, IconData icon, String title, String message}) backupStatus(DateTime? last, DateTime now) =>
+    switch (backupHealth(last, now)) {
+      BackupHealth.never => (
+          color: AppColors.warning,
+          icon: Icons.shield_outlined,
+          title: 'No backup yet',
+          message: 'Your books live only on this device. Make your first backup and keep it somewhere safe.',
+        ),
+      BackupHealth.fresh => (
+          color: AppColors.positive,
+          icon: Icons.verified_user_rounded,
+          title: 'Backed up ${relativeDay(last!, now)}',
+          message: 'You are protected. A weekly backup keeps it that way.',
+        ),
+      BackupHealth.due => (
+          color: AppColors.warning,
+          icon: Icons.history_rounded,
+          title: 'Last backup ${relativeDay(last!, now)}',
+          message: 'Anything you added since then is not in a backup yet.',
+        ),
+      BackupHealth.overdue => (
+          color: AppColors.negative,
+          icon: Icons.gpp_maybe_rounded,
+          title: 'Last backup ${relativeDay(last!, now)}',
+          message: 'A lot has changed since. Back up now so nothing is lost if this device is.',
+        ),
+    };
 
 class BackupScreen extends ConsumerStatefulWidget {
   const BackupScreen({super.key});
@@ -18,81 +98,179 @@ class BackupScreen extends ConsumerStatefulWidget {
 class _BackupScreenState extends ConsumerState<BackupScreen> {
   bool _busy = false;
 
-  Future<void> _export() async {
+  Future<void> _guard(Future<void> Function() job) async {
     setState(() => _busy = true);
     try {
-      final json = await exportBackup(ref.read(databaseProvider));
-      final now = DateTime.now();
-      final stamp = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
-      await shareTextFile('ApexBooks_backup_$stamp.json', json, mime: 'application/json');
-    } catch (e) {
-      if (mounted) showSnack(context, 'Backup failed: $e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _restore() async {
-    final files = await FilePicker.pickFiles(
-      dialogTitle: 'Choose an ApexBooks backup',
-      type: FileType.custom,
-      allowedExtensions: ['json'],
-    );
-    if (files.isEmpty || !mounted) return;
-    setState(() => _busy = true);
-    try {
-      final json = String.fromCharCodes(await files.first.readAsBytes());
-      final s = inspectBackup(json);
-      if (!mounted) return;
-      final ok = await confirmDialog(
-        context,
-        title: 'Replace all data?',
-        message: 'The backup has ${s.parties} parties, ${s.items} items and ${s.txns} transactions. '
-            'Everything currently in ApexBooks on this device will be replaced. This cannot be undone.',
-        confirm: 'Replace',
-      );
-      if (!ok) return;
-      await restoreBackup(ref.read(databaseProvider), json);
-      if (mounted) showSnack(context, 'Backup restored');
-    } on FormatException catch (e) {
-      if (mounted) showSnack(context, e.message);
-    } catch (e) {
-      if (mounted) showSnack(context, 'Restore failed: $e');
+      await job();
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Backup & restore')),
-        body: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (_busy) const LinearProgressIndicator(),
-            Text(
-              'Your books are stored only on this device. Make a backup regularly and keep the file somewhere safe, '
-              'like your email or cloud drive.',
-              style: Theme.of(context).textTheme.bodyMedium,
+  Widget build(BuildContext context) {
+    final settings = ref.watch(settingsMapProvider).value ?? const {};
+    final snap = ref.watch(snapshotProvider).value;
+    final now = DateTime.now();
+    final last = lastBackupAt(settings);
+    final st = backupStatus(last, now);
+    final wide = isWide(context);
+
+    final status = FadeSlideIn(
+      child: Panel(
+        padding: const EdgeInsets.all(Space.xl),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            IconBadge(st.icon, color: st.color, size: 52, filled: true),
+            const SizedBox(width: Space.lg),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(st.title, style: context.tt.titleLarge),
+                const SizedBox(height: 4),
+                Text(st.message, style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant)),
+              ]),
             ),
-            const SizedBox(height: 16),
-            Card(
-              child: ListTile(
-                leading: const TileIcon(Icons.cloud_upload_outlined, color: AppColors.brand),
-                title: const Text('Create backup'),
-                subtitle: const Text('Saves all parties, items, transactions and settings as one file'),
-                onTap: _busy ? null : _export,
-              ),
-            ),
-            Card(
-              child: ListTile(
-                leading: const TileIcon(Icons.restore, color: AppColors.warning),
-                title: const Text('Restore from backup'),
-                subtitle: const Text('Replaces the data on this device with a backup file'),
-                onTap: _busy ? null : _restore,
-              ),
-            ),
+          ]),
+          if (last != null) ...[
+            const SizedBox(height: Space.md),
+            Badge2('Last backup ${dateFmt(last)}', color: st.color, icon: Icons.schedule_rounded),
           ],
+          const SizedBox(height: Space.xl),
+          if (_busy) const Padding(padding: EdgeInsets.only(bottom: Space.md), child: LinearProgressIndicator()),
+          GradientButton(
+            label: 'Back up now',
+            icon: Icons.cloud_upload_rounded,
+            expand: true,
+            onPressed: _busy ? null : () => _guard(() async => runBackup(context, ref)),
+          ),
+        ]),
+      ),
+    );
+
+    final included = FadeSlideIn(
+      index: 1,
+      child: Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('What a backup holds', style: context.tt.titleMedium),
+          const SizedBox(height: Space.md),
+          AutoGrid(minItemWidth: 120, children: [
+            _Count(Icons.people_alt_rounded, 'Parties', snap?.allParties.length, AppColors.brand),
+            _Count(Icons.inventory_2_rounded, 'Items', snap?.allItems.length, AppColors.accent),
+            _Count(Icons.receipt_long_rounded, 'Documents', snap?.txns.length, AppColors.violet),
+            _Count(Icons.account_balance_wallet_rounded, 'Accounts', snap?.accounts.length, AppColors.sky),
+          ]),
+          const SizedBox(height: Space.md),
+          Text('Plus your business profile, numbering and settings, in one file.', style: context.tt.bodySmall),
+        ]),
+      ),
+    );
+
+    final restore = FadeSlideIn(
+      index: 2,
+      child: Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const IconBadge(Icons.settings_backup_restore_rounded, color: AppColors.warning),
+            const SizedBox(width: Space.md),
+            Expanded(child: Text('Restore from a backup', style: context.tt.titleMedium)),
+          ]),
+          const SizedBox(height: Space.md),
+          Container(
+            padding: const EdgeInsets.all(Space.md),
+            decoration: BoxDecoration(
+              color: AppColors.negative.withValues(alpha: context.isDark ? 0.14 : 0.07),
+              borderRadius: BorderRadius.circular(Radii.md),
+            ),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.warning_amber_rounded, color: AppColors.negative, size: 20),
+              const SizedBox(width: Space.sm),
+              Expanded(
+                child: Text(
+                  'Restoring replaces everything on this device with the backup. '
+                  'Back up first if you might need today\'s data.',
+                  style: context.tt.bodySmall?.copyWith(color: context.cs.onSurface),
+                ),
+              ),
+            ]),
+          ),
+          const SizedBox(height: Space.lg),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => _guard(() async => runRestore(context, ref)),
+            icon: const Icon(Icons.folder_open_rounded),
+            label: const Text('Choose backup file'),
+          ),
+        ]),
+      ),
+    );
+
+    final tips = FadeSlideIn(
+      index: 3,
+      child: Panel(
+        elevated: false,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Good habits', style: context.tt.titleMedium),
+          const SizedBox(height: Space.sm),
+          for (final (icon, text) in [
+            (Icons.event_repeat_rounded, 'Back up at least once a week, and before changing phones.'),
+            (Icons.mail_outline_rounded, 'Keep the file in your email or cloud drive, not only on this device.'),
+            (Icons.lock_outline_rounded, 'The file holds your full books. Share it only with people you trust.'),
+          ])
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(icon, size: 18, color: context.cs.primary),
+                const SizedBox(width: Space.md),
+                Expanded(child: Text(text, style: context.tt.bodyMedium)),
+              ]),
+            ),
+        ]),
+      ),
+    );
+
+    return AppPage(
+      title: 'Backup & restore',
+      subtitle: 'Keep a copy of your books safe',
+      maxWidth: 980,
+      children: [
+        if (wide)
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: Column(children: [status, const SizedBox(height: Space.lg), included])),
+            const SizedBox(width: Space.lg),
+            Expanded(child: Column(children: [restore, const SizedBox(height: Space.lg), tips])),
+          ])
+        else ...[
+          status,
+          const SizedBox(height: Space.lg),
+          included,
+          const SizedBox(height: Space.lg),
+          restore,
+          const SizedBox(height: Space.lg),
+          tips,
+        ],
+      ],
+    );
+  }
+}
+
+class _Count extends StatelessWidget {
+  const _Count(this.icon, this.label, this.value, this.color);
+  final IconData icon;
+  final String label;
+  final int? value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(Space.md),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: context.isDark ? 0.14 : 0.06),
+          borderRadius: BorderRadius.circular(Radii.md),
         ),
+        child: Row(children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: Space.sm),
+          Expanded(child: Text(label, style: context.tt.bodySmall)),
+          Text(value?.toString() ?? '-', style: context.tt.titleSmall?.copyWith(fontFeatures: tabular)),
+        ]),
       );
 }
