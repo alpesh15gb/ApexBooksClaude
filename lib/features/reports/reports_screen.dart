@@ -1,69 +1,387 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/theme.dart';
+import '../../app/sections.dart';
+import '../../data/insights.dart';
+import '../../data/providers.dart';
 import '../../data/txn_type.dart';
-import '../../widgets/common.dart';
-import '../cashbank/cash_bank_screen.dart';
+import '../../ui/ui.dart';
 import '../nav.dart';
-import '../parties/party_list_screen.dart';
 import '../transactions/txn_list_screen.dart';
 import 'business_reports.dart';
 import 'gst_report_screens.dart';
 
-class ReportsScreen extends StatelessWidget {
+/// One entry in the reports hub.
+class ReportDef {
+  const ReportDef({
+    required this.id,
+    required this.group,
+    required this.title,
+    required this.description,
+    required this.icon,
+    required this.color,
+    required this.open,
+    this.keywords = '',
+  });
+
+  final String id;
+  final String group;
+  final String title;
+  final String description;
+  final IconData icon;
+  final Color color;
+  final void Function(BuildContext context) open;
+  final String keywords;
+
+  bool matches(String q) {
+    if (q.isEmpty) return true;
+    final hay = '$title $description $group $keywords'.toLowerCase();
+    return q.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).every(hay.contains);
+  }
+}
+
+void _push(BuildContext c, Widget w) => push(c, w);
+
+/// Every report, in hub order. Business health comes first because it is
+/// what most owners open.
+final List<ReportDef> reportCatalog = [
+  // Business health
+  ReportDef(
+    id: 'pl',
+    group: 'Business health',
+    title: 'Profit & Loss',
+    description: 'Net sales, cost of goods, expenses and what you kept',
+    icon: Icons.insights_rounded,
+    color: AppColors.brand,
+    keywords: 'profit loss income statement margin p&l',
+    open: (c) => _push(c, const ProfitLossReport()),
+  ),
+  ReportDef(
+    id: 'cashflow',
+    group: 'Business health',
+    title: 'Cash flow',
+    description: 'Money in and out of cash and bank, month by month',
+    icon: Icons.swap_vert_rounded,
+    color: AppColors.accent,
+    keywords: 'cash money in out payment mode',
+    open: (c) => _push(c, const CashFlowReport()),
+  ),
+  ReportDef(
+    id: 'expenses',
+    group: 'Business health',
+    title: 'Expense report',
+    description: 'Where your money goes, by category',
+    icon: Icons.pie_chart_rounded,
+    color: AppColors.negative,
+    keywords: 'expense spending category rent salary',
+    open: (c) => _push(c, const CategoryReport()),
+  ),
+  ReportDef(
+    id: 'income',
+    group: 'Business health',
+    title: 'Other income report',
+    description: 'Interest, commission and other income by category',
+    icon: Icons.savings_rounded,
+    color: AppColors.positive,
+    keywords: 'income interest commission',
+    open: (c) => _push(c, const CategoryReport(type: TxnType.otherIncome)),
+  ),
+  ReportDef(
+    id: 'cashbank',
+    group: 'Business health',
+    title: 'Cash & bank',
+    description: 'Balances and statements for each account',
+    icon: Icons.account_balance_rounded,
+    color: AppColors.sky,
+    keywords: 'bank account balance statement',
+    open: (c) => goSection(c, AppSection.cashBank),
+  ),
+
+  // GST
+  ReportDef(
+    id: 'gstr1',
+    group: 'GST returns',
+    title: 'GSTR-1',
+    description: 'Outward supplies: B2B, B2C, notes and HSN summary',
+    icon: Icons.upload_file_rounded,
+    color: AppColors.violet,
+    keywords: 'gst return outward b2b b2c hsn',
+    open: (c) => _push(c, const Gstr1Screen()),
+  ),
+  ReportDef(
+    id: 'gstr3b',
+    group: 'GST returns',
+    title: 'GSTR-3B',
+    description: 'Output tax, input credit and GST to pay in cash',
+    icon: Icons.receipt_rounded,
+    color: AppColors.pink,
+    keywords: 'gst return itc input credit tax payable',
+    open: (c) => _push(c, const Gstr3bScreen()),
+  ),
+
+  // Transactions
+  ReportDef(
+    id: 'sales',
+    group: 'Transactions',
+    title: 'Sales report',
+    description: 'Every invoice and credit note with payment status',
+    icon: Icons.trending_up_rounded,
+    color: AppColors.positive,
+    keywords: 'sale invoice register credit note',
+    open: (c) => _push(c, const RegisterReport(side: TxnSide.sale)),
+  ),
+  ReportDef(
+    id: 'purchases',
+    group: 'Transactions',
+    title: 'Purchase report',
+    description: 'Every bill and debit note with payment status',
+    icon: Icons.shopping_bag_rounded,
+    color: AppColors.brand,
+    keywords: 'purchase bill register debit note',
+    open: (c) => _push(c, const RegisterReport(side: TxnSide.purchase)),
+  ),
+  ReportDef(
+    id: 'daybook',
+    group: 'Transactions',
+    title: 'Day book',
+    description: 'Everything recorded on a day, with money in and out',
+    icon: Icons.menu_book_rounded,
+    color: AppColors.warning,
+    keywords: 'day book daily entries',
+    open: (c) => _push(c, const DayBookReport()),
+  ),
+  ReportDef(
+    id: 'alltxns',
+    group: 'Transactions',
+    title: 'All transactions',
+    description: 'Search and filter every document',
+    icon: Icons.list_alt_rounded,
+    color: AppColors.muted,
+    keywords: 'transactions documents list',
+    open: (c) => _push(c, const TxnListScreen()),
+  ),
+
+  // Parties
+  ReportDef(
+    id: 'partybal',
+    group: 'Parties',
+    title: 'All parties balance',
+    description: 'Who owes you and whom you owe',
+    icon: Icons.people_alt_rounded,
+    color: AppColors.sky,
+    keywords: 'party customer supplier receivable payable outstanding',
+    open: (c) => _push(c, const PartyBalancesReport()),
+  ),
+  ReportDef(
+    id: 'ageing',
+    group: 'Parties',
+    title: 'Receivable ageing',
+    description: 'Unpaid invoices by how long they have been open',
+    icon: Icons.hourglass_bottom_rounded,
+    color: AppColors.negative,
+    keywords: 'ageing aging overdue receivable outstanding',
+    open: (c) => _push(c, const ReceivableAgeingReport()),
+  ),
+  ReportDef(
+    id: 'statement',
+    group: 'Parties',
+    title: 'Party statement',
+    description: 'Open a party to see and share their ledger',
+    icon: Icons.contact_page_rounded,
+    color: AppColors.violet,
+    keywords: 'party ledger statement',
+    open: (c) => goSection(c, AppSection.parties),
+  ),
+
+  // Items
+  ReportDef(
+    id: 'stock',
+    group: 'Items and stock',
+    title: 'Stock summary',
+    description: 'Quantity and value of every product',
+    icon: Icons.inventory_2_rounded,
+    color: AppColors.brand,
+    keywords: 'stock inventory value',
+    open: (c) => _push(c, const StockSummaryReport()),
+  ),
+  ReportDef(
+    id: 'lowstock',
+    group: 'Items and stock',
+    title: 'Low stock',
+    description: 'Items at or below their low stock level',
+    icon: Icons.warning_amber_rounded,
+    color: AppColors.warning,
+    keywords: 'low stock reorder out of stock',
+    open: (c) => _push(c, const StockSummaryReport(lowOnly: true)),
+  ),
+  ReportDef(
+    id: 'itemsales',
+    group: 'Items and stock',
+    title: 'Item-wise sales',
+    description: 'Best sellers by quantity and value',
+    icon: Icons.leaderboard_rounded,
+    color: AppColors.positive,
+    keywords: 'item product best seller sales',
+    open: (c) => _push(c, const ItemWiseReport(side: TxnSide.sale)),
+  ),
+  ReportDef(
+    id: 'itempurchases',
+    group: 'Items and stock',
+    title: 'Item-wise purchases',
+    description: 'What you buy most, by quantity and value',
+    icon: Icons.bar_chart_rounded,
+    color: AppColors.accent,
+    keywords: 'item product purchase',
+    open: (c) => _push(c, const ItemWiseReport(side: TxnSide.purchase)),
+  ),
+];
+
+const _pinKey = 'reports.pinned';
+
+/// Reports hub: search, pinned favourites and grouped report cards.
+class ReportsScreen extends ConsumerStatefulWidget {
   const ReportsScreen({super.key});
 
   @override
+  ConsumerState<ReportsScreen> createState() => _ReportsScreenState();
+}
+
+class _ReportsScreenState extends ConsumerState<ReportsScreen> {
+  String _query = '';
+
+  Future<void> _togglePin(List<String> pinned, String id) async {
+    final next = [...pinned];
+    next.contains(id) ? next.remove(id) : next.add(id);
+    await ref.read(settingsRepoProvider).set(_pinKey, next.join(','));
+    ref.invalidate(settingsMapProvider);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final isRoot = !Navigator.of(context).canPop();
-    Widget tile(IconData icon, Color color, String title, String subtitle, Widget screen) => ListTile(
-          leading: TileIcon(icon, color: color),
-          title: Text(title),
-          subtitle: Text(subtitle),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => push(context, screen),
-        );
-    return Scaffold(
-      appBar: AppBar(title: const Text('Reports'), automaticallyImplyLeading: !isRoot),
-      body: ListView(
-        padding: const EdgeInsets.only(bottom: 32),
-        children: [
-          const SectionTitle('Transactions'),
-          tile(Icons.trending_up, AppColors.positive, 'Sales report', 'Invoices, credit notes and what is unpaid',
-              const RegisterReport(side: TxnSide.sale)),
-          tile(Icons.shopping_cart_outlined, AppColors.brand, 'Purchase report', 'Bills, debit notes and what you owe',
-              const RegisterReport(side: TxnSide.purchase)),
-          tile(Icons.menu_book_outlined, AppColors.accent, 'Day book', 'Every entry for a day or period', const DayBookReport()),
-          tile(Icons.list_alt, AppColors.accent, 'All transactions', 'Search and filter every entry', const TxnListScreen()),
-          const SectionTitle('Parties'),
-          tile(Icons.account_balance_wallet_outlined, AppColors.positive, 'All parties balance', 'Who owes you and whom you owe',
-              const PartyBalancesReport()),
-          tile(Icons.person_search_outlined, AppColors.brand, 'Party statement', 'Open a party to see and share its ledger',
-              const PartyListScreen(filter: PartyFilter.all)),
-          const SectionTitle('Items and stock'),
-          tile(Icons.inventory_2_outlined, AppColors.brand, 'Stock summary', 'Quantity and value of every product',
-              const StockSummaryReport()),
-          tile(Icons.warning_amber_outlined, AppColors.warning, 'Low stock', 'Items at or below their alert level',
-              const StockSummaryReport(lowOnly: true)),
-          tile(Icons.bar_chart, AppColors.positive, 'Item-wise sales', 'Quantity and value sold per item',
-              const ItemWiseReport(side: TxnSide.sale)),
-          tile(Icons.stacked_bar_chart, AppColors.brand, 'Item-wise purchases', 'Quantity and value bought per item',
-              const ItemWiseReport(side: TxnSide.purchase)),
-          const SectionTitle('Accounts'),
-          tile(Icons.insights, AppColors.positive, 'Profit & Loss', 'Sales, cost of goods, expenses and profit',
-              const ProfitLossReport()),
-          tile(Icons.receipt_outlined, AppColors.negative, 'Expense report', 'Spending by category', const CategoryReport()),
-          tile(Icons.savings_outlined, AppColors.positive, 'Other income report', 'Income other than sales',
-              const CategoryReport(type: TxnType.otherIncome)),
-          tile(Icons.account_balance_outlined, AppColors.brand, 'Cash & bank', 'Balances and account statements',
-              const CashBankScreen()),
-          const SectionTitle('GST'),
-          tile(Icons.description_outlined, AppColors.brand, 'GSTR-1', 'Outward supplies: B2B, B2C, notes and HSN summary',
-              const Gstr1Screen()),
-          tile(Icons.request_quote_outlined, AppColors.accent, 'GSTR-3B', 'Output tax, input credit and tax to pay',
-              const Gstr3bScreen()),
-        ],
-      ),
+    final settings = ref.watch(settingsMapProvider).value ?? const {};
+    final pinned = (settings[_pinKey] ?? '').split(',').where((s) => s.isNotEmpty).toList();
+    final gstRegistered = ref.watch(businessProvider).value?.isGstRegistered ?? false;
+    final dues = {for (final d in gstDueDates()) d.title: d};
+
+    final shown = reportCatalog.where((r) => r.matches(_query)).toList();
+    final groups = <String, List<ReportDef>>{};
+    for (final r in shown) {
+      groups.putIfAbsent(r.group, () => []).add(r);
+    }
+    final favs = _query.isEmpty
+        ? [for (final id in pinned) ...reportCatalog.where((r) => r.id == id)]
+        : const <ReportDef>[];
+
+    Widget card(ReportDef r) {
+      final due = dues[r.title];
+      return _ReportCard(
+        def: r,
+        pinned: pinned.contains(r.id),
+        badge: due != null && gstRegistered ? due : null,
+        onPin: () => _togglePin(pinned, r.id),
+      );
+    }
+
+    var index = 0;
+    final children = <Widget>[
+      if (favs.isNotEmpty) ...[
+        const SectionHeader('Pinned'),
+        FadeSlideIn(
+          index: index++,
+          child: SizedBox(
+            height: 44,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: favs.length,
+              separatorBuilder: (_, _) => const SizedBox(width: Space.sm),
+              itemBuilder: (context, i) => ActionChip(
+                avatar: Icon(favs[i].icon, size: 18, color: favs[i].color),
+                label: Text(_shortTitle(favs[i])),
+                onPressed: () => favs[i].open(context),
+              ),
+            ),
+          ),
+        ),
+      ],
+      for (final g in groups.entries) ...[
+        SectionHeader(g.key, subtitle: g.key == 'GST returns' && !gstRegistered ? 'Add your GSTIN in settings to use these' : null),
+        FadeSlideIn(
+          index: index++,
+          child: AutoGrid(minItemWidth: 300, maxColumns: 3, children: [for (final r in g.value) card(r)]),
+        ),
+      ],
+      if (shown.isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: Space.xxxl),
+          child: EmptyIllustration(
+            icon: Icons.search_off_rounded,
+            title: 'No reports match "$_query"',
+            message: 'Try words like profit, GST, stock or overdue.',
+          ),
+        ),
+    ];
+
+    return AppPage(
+      title: 'Reports',
+      subtitle: '${reportCatalog.length} reports · export any of them as PDF or CSV',
+      toolbar: SearchPill(hint: 'Search reports', onChanged: (v) => setState(() => _query = v.trim())),
+      children: children,
+    );
+  }
+
+  static String _shortTitle(ReportDef r) => r.id == 'pl' ? 'P&L' : r.title;
+}
+
+class _ReportCard extends StatelessWidget {
+  const _ReportCard({required this.def, required this.pinned, required this.onPin, this.badge});
+  final ReportDef def;
+  final bool pinned;
+  final VoidCallback onPin;
+  final DueDate? badge;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = badge;
+    return Panel(
+      onTap: () => def.open(context),
+      padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.xs, Space.md),
+      child: Row(children: [
+        IconBadge(def.icon, color: def.color, size: 44),
+        const SizedBox(width: Space.md),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              Flexible(
+                child: Text(def.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+              ),
+              if (b != null) ...[
+                const SizedBox(width: Space.sm),
+                Badge2(
+                  b.daysLeft == 0 ? 'Due today' : 'Due in ${b.daysLeft}d',
+                  color: b.daysLeft <= 3 ? AppColors.negative : b.daysLeft <= 7 ? AppColors.warning : AppColors.positive,
+                ),
+              ],
+            ]),
+            const SizedBox(height: 2),
+            SizedBox(
+              height: 36,
+              child: Text(def.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
+            ),
+          ]),
+        ),
+        IconButton(
+          tooltip: pinned ? 'Unpin' : 'Pin to top',
+          onPressed: onPin,
+          icon: Icon(pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+              size: 20, color: pinned ? AppColors.warning : context.cs.onSurfaceVariant),
+        ),
+      ]),
     );
   }
 }

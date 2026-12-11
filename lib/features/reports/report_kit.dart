@@ -6,8 +6,10 @@ import '../../data/business.dart';
 import '../../data/db.dart';
 import '../../data/providers.dart';
 import '../../pdf/pdf_actions.dart';
+import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/period.dart';
+import 'report_pdf.dart';
 
 /// Everything a report needs, loaded together.
 class ReportData {
@@ -23,7 +25,11 @@ final reportDataProvider = FutureProvider<ReportData>((ref) async => ReportData(
       await ref.watch(businessProvider.future),
     ));
 
-/// Standard report page: app bar with CSV export, optional period bar.
+/// Standard report page: title with the period underneath, period chips,
+/// and an Export menu (CSV and PDF built from the same rows).
+///
+/// [builder] returns the report body; use [ReportList] for the usual
+/// scrolling layout.
 class ReportPage extends ConsumerStatefulWidget {
   const ReportPage({
     super.key,
@@ -39,22 +45,37 @@ class ReportPage extends ConsumerStatefulWidget {
   final PeriodPreset initialPeriod;
   final Widget Function(BuildContext context, ReportData data, Period period) builder;
 
-  /// Rows (first row = header) to export as CSV.
+  /// Rows (first row = header) to export as CSV or PDF.
   final List<List<Object?>> Function(ReportData data, Period period)? csv;
 
   @override
   ConsumerState<ReportPage> createState() => _ReportPageState();
 }
 
+enum _Export { csv, pdf }
+
 class _ReportPageState extends ConsumerState<ReportPage> {
   late Period _period = Period.of(widget.initialPeriod);
 
-  Future<void> _export(ReportData data) async {
+  String get _fileBase =>
+      '${widget.title.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}'
+      '${widget.usePeriod ? '_${_stamp(_period.from)}_${_stamp(_period.to)}' : ''}';
+
+  Future<void> _export(ReportData data, _Export kind) async {
     final rows = widget.csv!(data, _period);
-    final name = '${widget.title.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}'
-        '${widget.usePeriod ? '_${_stamp(_period.from)}_${_stamp(_period.to)}' : ''}.csv';
     try {
-      await shareTextFile(name, toCsv(rows));
+      if (kind == _Export.csv) {
+        await shareTextFile('$_fileBase.csv', toCsv(rows));
+      } else {
+        final bytes = await buildReportPdf(
+          business: data.business,
+          title: widget.title,
+          period: widget.usePeriod ? '${_period.label}: ${_period.rangeText}' : 'As on ${dateFmt(DateTime.now())}',
+          rows: rows,
+          fonts: await loadPdfFonts(),
+        );
+        await deliverFile(bytes, '$_fileBase.pdf', 'application/pdf');
+      }
     } catch (e) {
       if (mounted) showSnack(context, 'Could not export: $e');
     }
@@ -68,19 +89,59 @@ class _ReportPageState extends ConsumerState<ReportPage> {
     final data = ref.watch(reportDataProvider);
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.title),
+        titleSpacing: Navigator.of(context).canPop() ? 0 : Space.lg,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.title, style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+            Text(widget.usePeriod ? _period.rangeText : 'As on ${dateFmt(DateTime.now())}',
+                style: context.tt.bodySmall),
+          ],
+        ),
         actions: [
           if (widget.csv != null && data.value != null)
-            IconButton(
-              tooltip: 'Export CSV',
-              icon: const Icon(Icons.file_download_outlined),
-              onPressed: () => _export(data.value!),
+            PopupMenuButton<_Export>(
+              tooltip: 'Export',
+              onSelected: (k) => _export(data.value!, k),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                    value: _Export.pdf,
+                    child: ListTile(leading: Icon(Icons.picture_as_pdf_outlined), title: Text('Export PDF'))),
+                PopupMenuItem(
+                    value: _Export.csv,
+                    child: ListTile(leading: Icon(Icons.table_view_outlined), title: Text('Export CSV'))),
+              ],
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: Space.sm),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(
+                  color: context.panel,
+                  borderRadius: BorderRadius.circular(Radii.pill),
+                  border: Border.all(color: context.line),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.ios_share_rounded, size: 16, color: context.cs.primary),
+                  const SizedBox(width: 6),
+                  Text('Export', style: context.tt.labelMedium),
+                ]),
+              ),
             ),
+          const SizedBox(width: Space.sm),
         ],
       ),
       body: Column(
         children: [
-          if (widget.usePeriod) PeriodBar(period: _period, onChanged: (p) => setState(() => _period = p)),
+          if (widget.usePeriod)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(0, Space.xs, 0, Space.md),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1100),
+                  child: PeriodChips(period: _period, onChanged: (p) => setState(() => _period = p)),
+                ),
+              ),
+            ),
           Expanded(
             child: AsyncBody(
               value: data,
@@ -93,36 +154,195 @@ class _ReportPageState extends ConsumerState<ReportPage> {
   }
 }
 
+/// Period presets as chips, with a custom date range at the end.
+class PeriodChips extends StatelessWidget {
+  const PeriodChips({super.key, required this.period, required this.onChanged});
+  final Period period;
+  final ValueChanged<Period> onChanged;
+
+  static const _presets = [
+    PeriodPreset.thisMonth,
+    PeriodPreset.lastMonth,
+    PeriodPreset.thisQuarter,
+    PeriodPreset.thisFy,
+    PeriodPreset.lastFy,
+    PeriodPreset.today,
+    PeriodPreset.custom,
+  ];
+
+  static String _short(PeriodPreset p) => switch (p) {
+        PeriodPreset.today => 'Today',
+        PeriodPreset.thisMonth => 'This month',
+        PeriodPreset.lastMonth => 'Last month',
+        PeriodPreset.thisQuarter => 'This quarter',
+        PeriodPreset.thisFy => 'This FY',
+        PeriodPreset.lastFy => 'Last FY',
+        PeriodPreset.custom => 'Custom',
+      };
+
+  Future<void> _custom(BuildContext context) async {
+    final range = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2015),
+      lastDate: DateTime(2100),
+      initialDateRange: DateTimeRange(start: period.from, end: period.to),
+    );
+    if (range != null) onChanged(Period.of(PeriodPreset.custom, from: range.start, to: range.end));
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+        child: FilterChipBar<PeriodPreset>(
+          options: [
+            for (final p in _presets)
+              FilterOption(p, _short(p), icon: p == PeriodPreset.custom ? Icons.date_range_rounded : null),
+          ],
+          selected: period.preset,
+          onSelected: (p) => p == PeriodPreset.custom ? _custom(context) : onChanged(Period.of(p)),
+        ),
+      );
+}
+
+/// Scrolling report body, centred on wide windows. Pass [table] to show a
+/// table whose header stays pinned while its rows scroll.
+class ReportList extends StatelessWidget {
+  const ReportList({super.key, this.top = const [], this.table, this.after = const []});
+  final List<Widget> top;
+  final ReportTable? table;
+
+  /// Widgets after the table.
+  final List<Widget> after;
+
+  @override
+  Widget build(BuildContext context) {
+    const pad = EdgeInsets.symmetric(horizontal: Space.lg);
+    Widget box(Widget w) => SliverPadding(padding: pad, sliver: SliverToBoxAdapter(child: w));
+    final view = CustomScrollView(
+      slivers: [
+        for (final c in top) box(Padding(padding: const EdgeInsets.only(bottom: Space.md), child: c)),
+        if (table != null) SliverPadding(padding: pad, sliver: table!.sliver(context)),
+        for (final c in after) box(Padding(padding: const EdgeInsets.only(top: Space.md), child: c)),
+        const SliverToBoxAdapter(child: SizedBox(height: Space.xxxl + 40)),
+      ],
+    );
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1100), child: view),
+    );
+  }
+}
+
 /// Row of headline numbers.
 class StatStrip extends StatelessWidget {
   const StatStrip(this.stats, {super.key});
   final List<(String, double, Color?)> stats;
 
   @override
-  Widget build(BuildContext context) => Card(
-        margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-          child: Row(
-            children: [
-              for (final s in stats)
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(s.$1, style: Theme.of(context).textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      const SizedBox(height: 2),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(inr(s.$2), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: s.$3)),
-                      ),
-                    ],
+  Widget build(BuildContext context) => AutoGrid(
+        minItemWidth: 150,
+        maxColumns: stats.length.clamp(1, 4),
+        spacing: Space.md,
+        children: [
+          for (final s in stats)
+            Panel(
+              padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  if (s.$3 != null) ...[
+                    Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(color: s.$3, borderRadius: BorderRadius.circular(2))),
+                    const SizedBox(width: 6),
+                  ],
+                  Expanded(
+                    child: Text(s.$1,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.tt.labelMedium?.copyWith(color: context.cs.onSurfaceVariant)),
                   ),
+                ]),
+                const SizedBox(height: 6),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: MoneyText(inr(s.$2), size: 20, color: s.$3 ?? context.cs.onSurface),
                 ),
-            ],
+              ]),
+            ),
+        ],
+      );
+}
+
+/// A titled panel for a chart or a block of figures.
+class ReportSection extends StatelessWidget {
+  const ReportSection({super.key, required this.title, this.subtitle, this.trailing, required this.child});
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                if (subtitle != null)
+                  Padding(padding: const EdgeInsets.only(top: 2), child: Text(subtitle!, style: context.tt.bodySmall)),
+              ]),
+            ),
+            ?trailing,
+          ]),
+          const SizedBox(height: Space.lg),
+          child,
+        ]),
+      );
+}
+
+/// Small explanatory note under a report.
+class ReportNote extends StatelessWidget {
+  const ReportNote(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.info_outline_rounded, size: 16, color: context.cs.onSurfaceVariant),
+          const SizedBox(width: Space.sm),
+          Expanded(child: Text(text, style: context.tt.bodySmall?.copyWith(height: 1.45))),
+        ]),
+      );
+}
+
+/// Label on the left, amount on the right; used in statements.
+class StatementRow extends StatelessWidget {
+  const StatementRow(this.label, this.value,
+      {super.key, this.strong = false, this.minus = false, this.color, this.indent = false});
+  final String label;
+  final double value;
+  final bool strong;
+  final bool minus;
+  final Color? color;
+  final bool indent;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.fromLTRB(indent ? Space.lg : 0, 7, 0, 7),
+        child: Row(children: [
+          Expanded(
+            child: Text(label,
+                style: strong
+                    ? context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)
+                    : context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant)),
           ),
-        ),
+          Text('${minus ? '− ' : ''}${inr(value)}',
+              style: (strong ? context.tt.titleSmall : context.tt.bodyMedium)?.copyWith(
+                  fontWeight: strong ? FontWeight.w800 : FontWeight.w600, fontFeatures: tabular, color: color)),
+        ]),
       );
 }
 
@@ -133,7 +353,10 @@ class ReportCol {
   final bool numeric;
 }
 
-/// A compact table that fits a phone screen.
+/// A clean table: tinted header, hairline rows, bold totals. Use it as a
+/// normal widget inside a report, or through [ReportList.table] to keep the
+/// header pinned while the rows scroll. A first-column cell with a line break
+/// shows its second line smaller (e.g. "Party\nINV-12 · 02/12/2026").
 class ReportTable extends StatelessWidget {
   const ReportTable({super.key, required this.columns, required this.rows, this.footer, this.onTap});
   final List<ReportCol> columns;
@@ -141,48 +364,126 @@ class ReportTable extends StatelessWidget {
   final List<String>? footer;
   final void Function(int index)? onTap;
 
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    Widget line(List<String> cells, {bool head = false}) => Row(
-          children: [
-            for (var i = 0; i < columns.length; i++)
-              Expanded(
-                flex: columns[i].flex,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: Text(
-                    cells[i],
-                    textAlign: columns[i].numeric ? TextAlign.right : TextAlign.left,
-                    style: TextStyle(fontSize: 12, fontWeight: head ? FontWeight.w700 : FontWeight.w400),
-                  ),
-                ),
-              ),
-          ],
-        );
-    return Column(
+  static const _radius = Radius.circular(Radii.lg);
+  static const headerHeight = 38.0;
+
+  Widget _line(BuildContext context, List<String> cells, {bool head = false, bool foot = false}) {
+    final base = head
+        ? context.tt.labelSmall?.copyWith(
+            letterSpacing: 0.4, fontWeight: FontWeight.w700, color: context.cs.onSurfaceVariant)
+        : context.tt.bodyMedium?.copyWith(
+            fontSize: 13,
+            fontWeight: foot ? FontWeight.w800 : FontWeight.w500,
+            fontFeatures: tabular,
+            height: 1.35);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
-          child: line([for (final c in columns) c.label], head: true),
-        ),
-        for (var r = 0; r < rows.length; r++) ...[
-          InkWell(
-            onTap: onTap == null ? null : () => onTap!(r),
-            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9), child: line(rows[r])),
-          ),
-          const Divider(height: 1),
-        ],
-        if (footer != null)
-          Container(
-            color: cs.primaryContainer.withValues(alpha: 0.35),
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-            child: line(footer!, head: true),
+        for (var i = 0; i < columns.length; i++)
+          Expanded(
+            flex: columns[i].flex,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: _cell(cells.length > i ? cells[i] : '', base, columns[i].numeric, head, i == 0),
+            ),
           ),
       ],
     );
   }
+
+  Widget _cell(String s, TextStyle? base, bool numeric, bool head, bool first) {
+    final text = head ? s.toUpperCase() : s;
+    if (!head && first && text.contains('\n')) {
+      final parts = text.split('\n');
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(parts.first, style: base?.copyWith(fontWeight: FontWeight.w600)),
+        Text(parts.skip(1).join(' '),
+            style: base?.copyWith(fontSize: 11.5, color: base.color?.withValues(alpha: 0.6))),
+      ]);
+    }
+    return Text(text,
+        textAlign: numeric ? TextAlign.right : TextAlign.left,
+        maxLines: head ? 1 : null,
+        overflow: head ? TextOverflow.ellipsis : null,
+        style: base);
+  }
+
+  Widget _header(BuildContext context) => Container(
+        height: headerHeight,
+        alignment: Alignment.centerLeft,
+        decoration: BoxDecoration(
+          color: context.isDark ? AppColors.surfaceDark2 : const Color(0xFFF3F4F8),
+          borderRadius: const BorderRadius.vertical(top: _radius),
+          border: Border(bottom: BorderSide(color: context.line)),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: Space.md),
+        child: _line(context, [for (final c in columns) c.label], head: true),
+      );
+
+  Widget _row(BuildContext context, int r) => Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap == null ? null : () => onTap!(r),
+          child: Container(
+            decoration: BoxDecoration(
+                border: r == rows.length - 1 && footer == null
+                    ? null
+                    : Border(bottom: BorderSide(color: context.line))),
+            padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 11),
+            child: _line(context, rows[r]),
+          ),
+        ),
+      );
+
+  Widget _footer(BuildContext context) => Container(
+        decoration: BoxDecoration(
+          color: context.cs.primary.withValues(alpha: context.isDark ? 0.14 : 0.06),
+          borderRadius: const BorderRadius.vertical(bottom: _radius),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 12),
+        child: _line(context, footer!, foot: true),
+      );
+
+  @override
+  Widget build(BuildContext context) => Panel(
+        padding: EdgeInsets.zero,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          _header(context),
+          for (var r = 0; r < rows.length; r++) _row(context, r),
+          if (footer != null) _footer(context),
+        ]),
+      );
+
+  /// The table as slivers with a pinned header.
+  Widget sliver(BuildContext context) => DecoratedSliver(
+        decoration: BoxDecoration(
+          color: context.panel,
+          borderRadius: const BorderRadius.all(_radius),
+          border: Border.all(color: context.line),
+        ),
+        sliver: SliverMainAxisGroup(slivers: [
+          SliverPersistentHeader(pinned: true, delegate: _HeaderDelegate(_header(context), headerHeight)),
+          SliverList.builder(itemCount: rows.length, itemBuilder: (context, r) => _row(context, r)),
+          if (footer != null) SliverToBoxAdapter(child: _footer(context)),
+        ]),
+      );
+}
+
+class _HeaderDelegate extends SliverPersistentHeaderDelegate {
+  _HeaderDelegate(this.child, this.height);
+  final Widget child;
+  final double height;
+
+  @override
+  double get minExtent => height;
+  @override
+  double get maxExtent => height;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) => child;
+
+  @override
+  bool shouldRebuild(covariant _HeaderDelegate old) => true;
 }
 
 String n2(double v) => v.toStringAsFixed(2);
