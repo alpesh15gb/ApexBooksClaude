@@ -400,33 +400,51 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
         Text(isExpense ? 'How much did you spend?' : 'How much did you receive?',
             style: context.tt.labelLarge?.copyWith(color: context.cs.onSurfaceVariant)),
         const SizedBox(height: Space.sm),
-        TextField(
-          key: const Key('expense-amount'),
-          controller: _amount,
-          focusNode: _amountFocus,
-          autofocus: widget.editId == null,
-          textAlign: TextAlign.center,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
-          style: TextStyle(
-            fontFamily: 'Inter',
-            fontSize: 44,
-            fontWeight: FontWeight.w800,
-            fontFeatures: tabular,
-            letterSpacing: -1.2,
-            color: _amountValue > 0 ? accent : context.cs.onSurface,
+        // The rupee sign sits right next to the number, which stays centred.
+        Row(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.center, children: [
+          Text('₹',
+              style: TextStyle(
+                  fontSize: 30,
+                  fontWeight: FontWeight.w700,
+                  color: _amountValue > 0 ? accent : context.cs.onSurfaceVariant)),
+          const SizedBox(width: Space.xs),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 40, maxWidth: 360),
+            child: IntrinsicWidth(
+              child: TextField(
+                key: const Key('expense-amount'),
+                controller: _amount,
+                focusNode: _amountFocus,
+                autofocus: widget.editId == null,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 44,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: tabular,
+                  letterSpacing: -1.2,
+                  color: _amountValue > 0 ? accent : context.cs.onSurface,
+                ),
+                decoration: InputDecoration(
+                  hintText: '0',
+                  hintStyle: TextStyle(
+                    fontSize: 44,
+                    fontWeight: FontWeight.w800,
+                    color: context.cs.onSurfaceVariant.withValues(alpha: 0.35),
+                  ),
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: Space.sm),
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  filled: false,
+                ),
+                onSubmitted: (_) => _save(),
+              ),
+            ),
           ),
-          decoration: InputDecoration(
-            hintText: '0',
-            prefixText: '₹ ',
-            prefixStyle: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, color: context.cs.onSurfaceVariant),
-            border: InputBorder.none,
-            enabledBorder: InputBorder.none,
-            focusedBorder: InputBorder.none,
-            filled: false,
-          ),
-          onSubmitted: (_) => _save(),
-        ),
+        ]),
         const SizedBox(height: Space.xs),
         Wrap(alignment: WrapAlignment.center, spacing: Space.sm, runSpacing: Space.sm, children: [
           for (final add in const [100, 500, 1000, 5000])
