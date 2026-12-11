@@ -178,6 +178,33 @@ void main() {
     expect(pl.grossProfit, 600);
   });
 
+  test('GSTR-3B counts GST on expenses from registered suppliers as input credit', () async {
+    Future<void> expense(String gstin) => TxnRepo(db).save(
+          TxnsCompanion.insert(
+            type: TxnType.expense.name,
+            date: DateTime(2026, 11, 12),
+            partyName: const Value('Office rent'),
+            partyGstin: Value(gstin),
+            category: const Value('Rent'),
+            accountId: Value(cash),
+            taxable: const Value(1000),
+            cgst: const Value(90),
+            sgst: const Value(90),
+            total: const Value(1180),
+            paid: const Value(1180),
+          ),
+          const [],
+        );
+    await expense(supplierGstin);
+    await expense('');
+    final s = await snapshot(db);
+    final lines = await db.select(db.txnLines).get();
+    final g3 = buildGstr3b(s.txns, lines, from: from, to: to, businessState: '27');
+    expect(g3.itc.igst, 270);
+    expect(g3.itc.cgst, 90);
+    expect(g3.itc.sgst, 90);
+  });
+
   test('backup restores the same books into a new database', () async {
     final json = await exportBackup(db);
     expect(inspectBackup(json).txns, 4);

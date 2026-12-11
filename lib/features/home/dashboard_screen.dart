@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/command_palette.dart';
 import '../../app/sections.dart';
 import '../../core/format.dart';
 import '../../data/insights.dart';
@@ -55,7 +54,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   business: (business?.name.isNotEmpty ?? false) ? business!.name : 'ApexBooks',
                   today: s.today,
                   wide: c.maxWidth >= 700,
-                  onSearch: () => showCommandPalette(context),
+                  onSearch: () => openSearch(context),
                 );
                 final fresh = b.txns.isEmpty;
                 final getStarted = GetStartedPanel(hasParty: b.parties.isNotEmpty, hasItem: b.items.isNotEmpty);

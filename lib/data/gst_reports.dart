@@ -192,6 +192,12 @@ Gstr3bReport buildGstr3b(List<Txn> txns, List<TxnLine> lines,
         for (final l in tl) {
           (t.partyGstin.trim().isNotEmpty ? itc : inelig).addLine(l, sign);
         }
+      case TxnType.expense:
+        // Expenses keep their GST on the document itself (no lines).
+        if (t.cgst + t.sgst + t.igst > 0.009) {
+          (t.partyGstin.trim().isNotEmpty ? itc : inelig)
+              .add(1, taxable: t.taxable, igst: t.igst, cgst: t.cgst, sgst: t.sgst);
+        }
       default:
         break;
     }

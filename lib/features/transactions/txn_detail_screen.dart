@@ -11,6 +11,7 @@ import '../../data/providers.dart';
 import '../../data/repos.dart';
 import '../../data/txn_type.dart';
 import '../../pdf/pdf_actions.dart' show shareVerb;
+import '../purchases/bill_attachments.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../nav.dart';
@@ -104,6 +105,7 @@ class _Detail extends ConsumerWidget {
             'and updates balances and stock.');
     if (!ok) return;
     await ref.read(txnRepoProvider).delete(t.id);
+    if (type.side == TxnSide.purchase) await BillAttachments.clear(t.id);
     if (!context.mounted) return;
     if (embedded) {
       onClosed?.call();
@@ -224,6 +226,10 @@ class _Detail extends ConsumerWidget {
           ],
           if (hasDue(type) || type.isDraftLike || t.linkedTxnId != null) ...[
             _Timeline(txn: t, type: type, due: due, snapshot: snapshot),
+            const SizedBox(height: Space.lg),
+          ],
+          if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder) ...[
+            BillAttachmentsPanel(txnId: t.id),
             const SizedBox(height: Space.lg),
           ],
           if (t.notes.isNotEmpty || t.terms.isNotEmpty) _NotesPanel(txn: t),

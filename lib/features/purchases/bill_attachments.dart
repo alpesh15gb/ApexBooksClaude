@@ -51,6 +51,17 @@ class BillAttachments {
     return f;
   }
 
+  /// Removes every attachment of document [txnId], for when it is deleted.
+  static Future<void> clear(int txnId) async {
+    if (!supported) return;
+    try {
+      final d = await _dir(txnId);
+      if (await d.exists()) await d.delete(recursive: true);
+    } catch (_) {
+      // Attachments are a convenience; a leftover folder is harmless.
+    }
+  }
+
   static Future<void> remove(File f) async {
     if (await f.exists()) await f.delete();
     final dir = f.parent;

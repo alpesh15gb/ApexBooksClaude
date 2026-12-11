@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/command_palette.dart' as palette;
 import '../app/create_sheet.dart';
 import '../app/sections.dart';
 import '../data/db.dart';
@@ -44,6 +45,9 @@ Future<void> showCreateMenu(BuildContext context, {BuildContext? host}) =>
     showCreateSheet(context, host: host);
 
 /// Opens the right "new" form for a document type.
+/// Opens the command palette (search and jump).
+Future<void> openSearch(BuildContext context) => palette.showCommandPalette(context);
+
 Future<void> openNewTxn(BuildContext context, TxnType type, {int? partyId}) {
   if (type.hasItems) {
     return push(context, TxnFormScreen(type: type, partyId: partyId));

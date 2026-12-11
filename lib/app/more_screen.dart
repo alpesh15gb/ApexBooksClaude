@@ -4,6 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import '../data/providers.dart';
 import '../data/txn_type.dart';
 import '../features/nav.dart';
+import '../features/purchases/purchase_logic.dart';
+import '../features/purchases/purchases_home.dart';
+import '../features/sales/sales_home.dart';
+import '../features/sales/sales_logic.dart';
 import '../features/settings/backup_screen.dart';
 import '../features/transactions/txn_list_screen.dart';
 import '../ui/ui.dart';
@@ -23,7 +27,7 @@ class MoreScreen extends ConsumerWidget {
           title: label,
           leading: IconBadge(iconFor(t), color: colorFor(t), size: 34),
           trailing: Icon(Icons.chevron_right_rounded, color: context.cs.onSurfaceVariant),
-          onTap: () => push(context, TxnListScreen(type: t)),
+          onTap: () => push(context, _hubFor(t)),
         );
 
     return AppPage(
@@ -100,4 +104,15 @@ class MoreScreen extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// The redesigned hub for a document type, opened on its tab; plain list otherwise.
+Widget _hubFor(TxnType t) {
+  for (final tab in SalesTab.values) {
+    if (tab.type == t) return SalesHome(initialTab: tab);
+  }
+  for (final tab in PurchaseTab.values) {
+    if (tab.type == t) return PurchasesHome(initialTab: tab);
+  }
+  return TxnListScreen(type: t);
 }

@@ -377,7 +377,10 @@ class ListRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tr = trailing;
-    return InkWell(
+    // Own transparent Material so the ripple shows inside decorated panels.
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
       borderRadius: BorderRadius.circular(Radii.md),
@@ -414,6 +417,7 @@ class ListRow extends StatelessWidget {
               if (trailingSub != null) Padding(padding: const EdgeInsets.only(top: 3), child: trailingSub),
             ]),
         ]),
+      ),
       ),
     );
   }
