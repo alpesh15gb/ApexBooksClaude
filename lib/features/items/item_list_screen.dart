@@ -1,14 +1,23 @@
+import 'package:collection/collection.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
-import '../../core/theme.dart';
+import '../../data/db.dart';
 import '../../data/providers.dart';
-import '../../widgets/common.dart';
+import '../../ui/ui.dart';
+import '../../widgets/responsive.dart';
 import '../nav.dart';
-import 'item_detail_screen.dart';
 import 'item_form_screen.dart';
+import 'item_logic.dart';
 
+enum _StockFilter { all, low, out, services }
+
+enum _Sort { name, stockLow, value }
+
+/// Entry screen of the Items section (area 2): stock value at a glance,
+/// low and out-of-stock counts, list or grid, category and stock chips,
+/// and search by name, code or HSN.
 class ItemListScreen extends ConsumerStatefulWidget {
   const ItemListScreen({super.key, this.lowStockOnly = false});
   final bool lowStockOnly;
@@ -20,139 +29,376 @@ class ItemListScreen extends ConsumerStatefulWidget {
 class _ItemListScreenState extends ConsumerState<ItemListScreen> {
   String _q = '';
   String? _category;
-  late bool _lowOnly = widget.lowStockOnly;
+  late _StockFilter _stock = widget.lowStockOnly ? _StockFilter.low : _StockFilter.all;
+  bool _grid = false;
+  _Sort _sort = _Sort.name;
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _add() => push(context, const ItemFormScreen());
+
+  bool _passes(Item i, double stock) {
+    final st = stockState(i, stock);
+    switch (_stock) {
+      case _StockFilter.all:
+        break;
+      case _StockFilter.low:
+        if (st != StockState.low && st != StockState.out) return false;
+      case _StockFilter.out:
+        if (st != StockState.out) return false;
+      case _StockFilter.services:
+        if (st != StockState.service) return false;
+    }
+    if (_category != null && i.category != _category) return false;
+    final q = _q.trim().toLowerCase();
+    return q.isEmpty ||
+        i.name.toLowerCase().contains(q) ||
+        i.code.toLowerCase().contains(q) ||
+        i.hsn.toLowerCase().contains(q);
+  }
 
   @override
   Widget build(BuildContext context) {
     final snap = ref.watch(snapshotProvider);
-    final isRoot = !Navigator.of(context).canPop();
-    return Scaffold(
-      appBar: AppBar(title: const Text('Items'), automaticallyImplyLeading: !isRoot),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'add-item',
-        onPressed: () => push(context, const ItemFormScreen()),
-        icon: const Icon(Icons.add),
-        label: const Text('Add Item'),
+    final wide = isWide(context);
+    final s = snap.value;
+    return AppPage(
+      title: 'Items',
+      subtitle: s == null ? null : '${s.items.length} products and services',
+      actions: [
+        IconButton(
+          tooltip: _grid ? 'Show as list' : 'Show as grid',
+          icon: Icon(_grid ? Icons.view_agenda_outlined : Icons.grid_view_rounded),
+          onPressed: () => setState(() => _grid = !_grid),
+        ),
+        PopupMenuButton<_Sort>(
+          tooltip: 'Sort',
+          icon: const Icon(Icons.sort_rounded),
+          initialValue: _sort,
+          onSelected: (v) => setState(() => _sort = v),
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: _Sort.name, child: Text('Name')),
+            PopupMenuItem(value: _Sort.stockLow, child: Text('Lowest stock first')),
+            PopupMenuItem(value: _Sort.value, child: Text('Highest stock value first')),
+          ],
+        ),
+        if (wide)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: GradientButton(label: 'Add Item', icon: Icons.add_rounded, height: 40, onPressed: _add),
+          ),
+      ],
+      toolbar: SearchPill(
+        hint: 'Search name, code or HSN',
+        controller: _search,
+        onChanged: (v) => setState(() => _q = v),
+        trailing: _q.isEmpty
+            ? null
+            : IconButton(
+                tooltip: 'Clear search',
+                icon: const Icon(Icons.close_rounded, size: 18),
+                onPressed: () => setState(() {
+                  _search.clear();
+                  _q = '';
+                }),
+              ),
       ),
-      body: AsyncBody(
-        value: snap,
-        builder: (s) {
-          final categories = {for (final i in s.items) if (i.category.isNotEmpty) i.category}.toList()..sort();
-          final q = _q.toLowerCase();
-          final list = s.items.where((i) {
-            if (_category != null && i.category != _category) return false;
-            final stock = s.stock[i.id] ?? 0;
-            if (_lowOnly && !(i.itemType == 'product' && i.lowStockAlert > 0 && stock <= i.lowStockAlert)) {
-              return false;
-            }
-            return q.isEmpty ||
-                i.name.toLowerCase().contains(q) ||
-                i.code.toLowerCase().contains(q) ||
-                i.hsn.contains(q);
-          }).toList();
-          var stockValue = 0.0;
-          for (final i in s.items) {
-            if (i.itemType == 'product') stockValue += (s.stock[i.id] ?? 0) * i.purchasePrice;
-          }
-          return Column(
+      floatingActionButton: wide
+          ? null
+          : FloatingActionButton.extended(
+              heroTag: 'add-item',
+              onPressed: _add,
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Add Item'),
+            ),
+      onRefresh: () async => ref.invalidate(snapshotProvider),
+      children: s == null ? const [SizedBox(height: 640, child: SkeletonList(count: 6))] : _content(context, s),
+    );
+  }
+
+  List<Widget> _content(BuildContext context, BooksSnapshot s) {
+    if (s.items.isEmpty) {
+      return [
+        const SizedBox(height: Space.xxl),
+        EmptyIllustration(
+          icon: Icons.inventory_2_rounded,
+          title: 'Add your first item',
+          message: 'Products and services with HSN or SAC, GST rate and price make billing a few taps.',
+          action: GradientButton(label: 'Create an item', icon: Icons.add_rounded, onPressed: _add),
+        ),
+      ];
+    }
+    final products = s.items.where((i) => i.itemType == 'product').toList();
+    final value = stockValue(products, s.stock);
+    final low = products.where((i) => stockState(i, s.stock[i.id] ?? 0) == StockState.low).length;
+    final out = products.where((i) => stockState(i, s.stock[i.id] ?? 0) == StockState.out).length;
+    final categories = {for (final i in s.items) if (i.category.isNotEmpty) i.category}.toList()..sort();
+    final list = s.items.where((i) => _passes(i, s.stock[i.id] ?? 0)).toList();
+    switch (_sort) {
+      case _Sort.name:
+        list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      case _Sort.stockLow:
+        list.sort((a, b) {
+          int rank(Item i) => i.itemType == 'service' ? 1 : 0;
+          final r = rank(a).compareTo(rank(b));
+          return r != 0 ? r : (s.stock[a.id] ?? 0).compareTo(s.stock[b.id] ?? 0);
+        });
+      case _Sort.value:
+        list.sort((a, b) => stockValue([b], s.stock).compareTo(stockValue([a], s.stock)));
+    }
+
+    return [
+      const SizedBox(height: Space.sm),
+      FadeSlideIn(
+        child: AutoGrid(minItemWidth: 180, maxColumns: 3, children: [
+          StatCard(
+            label: 'Stock value',
+            value: inr(value),
+            animateValue: value,
+            formatValue: inr,
+            icon: Icons.inventory_rounded,
+            color: AppColors.brand,
+            caption: 'At purchase price, before GST',
+            onTap: () => setState(() => _stock = _StockFilter.all),
+          ),
+          StatCard(
+            label: 'Low stock',
+            value: '$low',
+            icon: Icons.trending_down_rounded,
+            color: AppColors.warning,
+            caption: low == 0 ? 'Nothing running low' : 'At or below the alert level',
+            onTap: () => setState(() => _stock = _StockFilter.low),
+          ),
+          StatCard(
+            label: 'Out of stock',
+            value: '$out',
+            icon: Icons.remove_shopping_cart_rounded,
+            color: AppColors.negative,
+            caption: out == 0 ? 'Everything in stock' : 'Reorder these soon',
+            onTap: () => setState(() => _stock = _StockFilter.out),
+          ),
+        ]),
+      ),
+      const SizedBox(height: Space.lg),
+      FilterChipBar<_StockFilter>(
+        options: [
+          FilterOption(_StockFilter.all, 'All', count: s.items.length),
+          FilterOption(_StockFilter.low, 'Low stock', count: low + out, icon: Icons.warning_amber_rounded),
+          FilterOption(_StockFilter.out, 'Out of stock', count: out),
+          FilterOption(_StockFilter.services, 'Services',
+              count: s.items.where((i) => i.itemType == 'service').length),
+        ],
+        selected: _stock,
+        onSelected: (v) => setState(() => _stock = v),
+      ),
+      if (categories.isNotEmpty) ...[
+        const SizedBox(height: Space.sm),
+        FilterChipBar<String?>(
+          options: [
+            const FilterOption(null, 'All categories', icon: Icons.category_outlined),
+            for (final c in categories) FilterOption(c, c),
+          ],
+          selected: _category,
+          onSelected: (v) => setState(() => _category = v),
+        ),
+      ],
+      if (list.isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: Space.xl),
+          child: EmptyIllustration(
+            icon: Icons.search_off_rounded,
+            title: 'No items match',
+            message: 'Try another search or filter.',
+            action: TextButton(
+              onPressed: () => setState(() {
+                _search.clear();
+                _q = '';
+                _category = null;
+                _stock = _StockFilter.all;
+              }),
+              child: const Text('Clear filters'),
+            ),
+          ),
+        )
+      else if (_grid)
+        Padding(
+          padding: const EdgeInsets.only(top: Space.lg),
+          child: AutoGrid(
+            minItemWidth: 170,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: Row(
-                  children: [
-                    Text('${s.items.length} items'),
-                    const Spacer(),
-                    Text('Stock value ${inr(stockValue)}',
-                        style: const TextStyle(fontWeight: FontWeight.w600)),
-                  ],
+              for (final (idx, i) in list.indexed)
+                FadeSlideIn(
+                  index: idx,
+                  child: ItemCard(item: i, stock: s.stock[i.id] ?? 0, onTap: () => openItem(context, i.id)),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                child: SearchBox(
-                    hint: 'Search name, code or HSN', onChanged: (v) => setState(() => _q = v.trim())),
-              ),
-              SizedBox(
-                height: 48,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: FilterChip(
-                        label: const Text('Low stock'),
-                        selected: _lowOnly,
-                        onSelected: (v) => setState(() => _lowOnly = v),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: ChoiceChip(
-                        label: const Text('All categories'),
-                        selected: _category == null,
-                        onSelected: (_) => setState(() => _category = null),
-                      ),
-                    ),
-                    for (final c in categories)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: ChoiceChip(
-                          label: Text(c),
-                          selected: _category == c,
-                          onSelected: (_) => setState(() => _category = c),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: list.isEmpty
-                    ? EmptyState(
-                        icon: Icons.inventory_2_outlined,
-                        title: s.items.isEmpty ? 'Add your first item' : 'No items match',
-                        message: s.items.isEmpty
-                            ? 'Products and services with HSN/SAC, GST rate and price make billing faster.'
-                            : null,
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.only(bottom: 96),
-                        itemCount: list.length,
-                        separatorBuilder: (_, _) => const Divider(height: 1, indent: 72),
-                        itemBuilder: (_, idx) {
-                          final i = list[idx];
-                          final stock = s.stock[i.id] ?? 0;
-                          final low = i.itemType == 'product' && i.lowStockAlert > 0 && stock <= i.lowStockAlert;
-                          return ListTile(
-                            leading: TileIcon(i.itemType == 'service' ? Icons.handyman_outlined : Icons.inventory_2_outlined),
-                            title: Text(i.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                            subtitle: Text([
-                              'Sale ${inr(i.salePrice)}',
-                              if (i.hsn.isNotEmpty) 'HSN ${i.hsn}',
-                              'GST ${i.taxRate == i.taxRate.roundToDouble() ? i.taxRate.toInt() : i.taxRate}%',
-                            ].join(' · ')),
-                            trailing: i.itemType == 'service'
-                                ? const Text('Service')
-                                : Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Text('${qtyFmt(stock)} ${i.unit}',
-                                          style: TextStyle(
-                                              fontWeight: FontWeight.w700,
-                                              color: stock < 0 || low ? AppColors.negative : null)),
-                                      Text(low ? 'Low stock' : 'In stock',
-                                          style: TextStyle(fontSize: 11, color: low ? AppColors.negative : null)),
-                                    ],
-                                  ),
-                            onTap: () => push(context, ItemDetailScreen(itemId: i.id)),
-                          );
-                        },
-                      ),
-              ),
             ],
-          );
-        },
+          ),
+        )
+      else
+        ..._groupedList(context, s, list),
+    ];
+  }
+
+  List<Widget> _groupedList(BuildContext context, BooksSnapshot s, List<Item> list) {
+    final groups = _sort == _Sort.name
+        ? groupBy(list, (Item i) => letterOf(i.name)).entries.toList()
+        : [MapEntry(_sort == _Sort.stockLow ? 'Lowest stock first' : 'Highest stock value first', list)];
+    return [
+      for (final (gi, g) in groups.indexed) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Space.xs, Space.xl, Space.xs, Space.sm),
+          child: Text(g.key, style: context.tt.labelLarge?.copyWith(color: context.cs.onSurfaceVariant)),
+        ),
+        FadeSlideIn(
+          index: gi,
+          child: Panel(
+            padding: const EdgeInsets.all(Space.xs),
+            child: Column(children: [
+              for (var k = 0; k < g.value.length; k++) ...[
+                if (k > 0) Divider(height: 1, indent: 64, color: context.line),
+                ItemRow(item: g.value[k], stock: s.stock[g.value[k].id] ?? 0),
+              ],
+            ]),
+          ),
+        ),
+      ],
+    ];
+  }
+}
+
+/// Colour that stands for an item: its category if any, else its name.
+Color itemColor(Item i) {
+  final key = i.category.isNotEmpty ? i.category : i.name;
+  return AppColors.series[key.codeUnits.fold(0, (a, b) => a + b) % AppColors.series.length];
+}
+
+/// Rounded square with the item's initials in its colour.
+class ItemAvatar extends StatelessWidget {
+  const ItemAvatar(this.item, {super.key, this.size = 40});
+  final Item item;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = itemColor(item);
+    final words = item.name.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final initials = words.isEmpty
+        ? '?'
+        : (words.length == 1 ? words.first.substring(0, words.first.length.clamp(0, 2)) : '${words[0][0]}${words[1][0]}')
+            .toUpperCase();
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: c.withValues(alpha: context.isDark ? 0.2 : 0.12),
+        borderRadius: BorderRadius.circular(size * 0.3),
+      ),
+      alignment: Alignment.center,
+      child: item.itemType == 'service'
+          ? Icon(Icons.handyman_rounded, color: c, size: size * 0.5)
+          : Text(initials,
+              style: TextStyle(color: c, fontWeight: FontWeight.w800, fontSize: size * 0.36, fontFamily: 'Inter')),
+    );
+  }
+}
+
+/// Stock badge: "In stock", "Low", "Out of stock" or "Service".
+Widget stockBadge(Item i, double stock) => switch (stockState(i, stock)) {
+      StockState.service => const Badge2('Service', color: AppColors.violet),
+      StockState.out => const Badge2('Out of stock', color: AppColors.negative),
+      StockState.low => const Badge2('Low', color: AppColors.warning),
+      StockState.inStock => const Badge2('In stock', color: AppColors.positive),
+    };
+
+class ItemRow extends StatelessWidget {
+  const ItemRow({super.key, required this.item, required this.stock});
+  final Item item;
+  final double stock;
+
+  @override
+  Widget build(BuildContext context) {
+    final st = stockState(item, stock);
+    final service = st == StockState.service;
+    return ListRow(
+      onTap: () => openItem(context, item.id),
+      leading: ItemAvatar(item),
+      title: item.name,
+      subtitle: [
+        inr(item.salePrice),
+        if (item.hsn.isNotEmpty) '${service ? 'SAC' : 'HSN'} ${item.hsn}',
+        'GST ${gstLabel(item.taxRate)}',
+        if (item.code.isNotEmpty) item.code,
+      ].join(' · '),
+      trailing: service
+          ? null
+          : Text(
+              '${qtyFmt(stock)} ${item.unit}',
+              style: context.tt.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                fontFeatures: tabular,
+                color: st == StockState.out
+                    ? AppColors.negative
+                    : st == StockState.low
+                        ? AppColors.warning
+                        : null,
+              ),
+            ),
+      trailingSub: stockBadge(item, stock),
+    );
+  }
+}
+
+class ItemCard extends StatelessWidget {
+  const ItemCard({super.key, required this.item, required this.stock, required this.onTap});
+  final Item item;
+  final double stock;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final st = stockState(item, stock);
+    final low = item.lowStockAlert > 0 ? (stock / (item.lowStockAlert * 3)).clamp(0.0, 1.0) : null;
+    return Pressable(
+      onTap: onTap,
+      child: Panel(
+        onTap: onTap,
+        padding: const EdgeInsets.all(Space.md),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ItemAvatar(item, size: 44),
+            const Spacer(),
+            stockBadge(item, stock),
+          ]),
+          const SizedBox(height: Space.md),
+          Text(item.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.titleSmall),
+          const SizedBox(height: 2),
+          Text(item.category.isEmpty ? 'GST ${gstLabel(item.taxRate)}' : item.category,
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
+          const SizedBox(height: Space.md),
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Expanded(child: MoneyText(inr(item.salePrice), size: 17)),
+            if (st != StockState.service)
+              Text('${qtyFmt(stock)} ${item.unit}',
+                  style: context.tt.labelMedium?.copyWith(fontFeatures: tabular)),
+          ]),
+          if (st != StockState.service && low != null) ...[
+            const SizedBox(height: Space.sm),
+            ProgressBar(
+              value: low,
+              height: 5,
+              color: st == StockState.out
+                  ? AppColors.negative
+                  : st == StockState.low
+                      ? AppColors.warning
+                      : AppColors.positive,
+            ),
+          ],
+        ]),
       ),
     );
   }
