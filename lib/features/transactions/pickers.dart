@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,10 +7,12 @@ import '../../core/gst.dart';
 import '../../data/db.dart';
 import '../../data/providers.dart';
 import '../../data/txn_type.dart';
+import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../items/item_form_screen.dart';
 import '../nav.dart';
 import '../parties/party_form_screen.dart';
+import '../sales/sales_logic.dart';
 import 'doc_draft.dart';
 
 /// Result of picking a party. [cashSale] means no party (walk-in customer).
@@ -20,13 +23,22 @@ class PartyPick {
   final bool cashSale;
 }
 
-Future<PartyPick?> showPartyPicker(BuildContext context, {required TxnType type}) =>
-    showModalBottomSheet<PartyPick>(
+Future<T?> _sheet<T>(BuildContext context, Widget child, {double height = 0.88}) =>
+    showModalBottomSheet<T>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _PartyPickerSheet(type: type),
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 640),
+      builder: (ctx) => SizedBox(height: MediaQuery.sizeOf(ctx).height * height, child: child),
     );
+
+const _headerPad = EdgeInsets.fromLTRB(Space.sm, Space.lg, Space.sm, Space.xs);
+
+/// Party picker: search, recent parties first, add a new one with just a
+/// name, or bill a cash sale (sale invoices only).
+Future<PartyPick?> showPartyPicker(BuildContext context, {required TxnType type}) =>
+    _sheet<PartyPick>(context, _PartyPickerSheet(type: type));
 
 class _PartyPickerSheet extends ConsumerStatefulWidget {
   const _PartyPickerSheet({required this.type});
@@ -39,97 +51,153 @@ class _PartyPickerSheet extends ConsumerStatefulWidget {
 class _PartyPickerSheetState extends ConsumerState<_PartyPickerSheet> {
   String _q = '';
   bool _all = false;
+  bool _adding = false;
+
+  bool get _supplierSide => widget.type.side == TxnSide.purchase;
+  String get _role => widget.type.partyRole.toLowerCase();
+
+  /// Adds a party with only its name; the rest can be filled in later.
+  Future<void> _quickAdd() async {
+    final name = _q.trim();
+    if (name.isEmpty || _adding) return;
+    setState(() => _adding = true);
+    final business = await ref.read(businessProvider.future);
+    final id = await ref.read(partyRepoProvider).save(PartiesCompanion.insert(
+          name: name,
+          partyType: Value(_supplierSide ? 'supplier' : 'customer'),
+          stateCode: Value(business.stateCode),
+        ));
+    if (mounted) Navigator.pop(context, PartyPick.party(id));
+  }
+
+  Future<void> _fullForm() async {
+    final id = await push<int>(
+        context,
+        PartyFormScreen(
+            initialName: _q.isEmpty ? null : _q, defaultType: _supplierSide ? 'supplier' : 'customer'));
+    if (id != null && mounted) Navigator.pop(context, PartyPick.party(id));
+  }
 
   @override
   Widget build(BuildContext context) {
     final snap = ref.watch(snapshotProvider);
-    final supplierSide = widget.type.side == TxnSide.purchase;
-    return SizedBox(
-      height: MediaQuery.of(context).size.height * 0.85,
-      child: AsyncBody(
-        value: snap,
-        builder: (s) {
-          final q = _q.toLowerCase();
-          final list = s.parties.where((p) {
-            if (!_all) {
-              if (supplierSide && p.partyType == 'customer') return false;
-              if (!supplierSide && p.partyType == 'supplier') return false;
-            }
-            return q.isEmpty || p.name.toLowerCase().contains(q) || p.phone.contains(q);
-          }).toList();
-          return Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text('Select ${widget.type.partyRole.toLowerCase()}',
-                          style: Theme.of(context).textTheme.titleMedium),
+    return AsyncBody(
+      value: snap,
+      builder: (s) {
+        final q = _q.toLowerCase();
+        bool fits(Party p) {
+          if (!_all) {
+            if (_supplierSide && p.partyType == 'customer') return false;
+            if (!_supplierSide && p.partyType == 'supplier') return false;
+          }
+          return q.isEmpty ||
+              p.name.toLowerCase().contains(q) ||
+              p.phone.contains(q) ||
+              p.gstin.toLowerCase().contains(q);
+        }
+
+        final recentIds = q.isEmpty ? recentPartyIds(s.txns, widget.type.side) : const <int>[];
+        final recent = [for (final id in recentIds) ?s.partyById[id]].where(fits).toList();
+        final rest = s.parties.where((p) => fits(p) && !recentIds.contains(p.id)).toList();
+        final exact = s.parties.any((p) => p.name.toLowerCase() == q);
+
+        Widget row(Party p) => ListRow(
+              leading: InitialsAvatar(p.name),
+              title: p.name,
+              subtitle: [if (p.phone.isNotEmpty) p.phone, if (p.gstin.isNotEmpty) p.gstin].join(' · '),
+              trailing: BalanceText(s.partyBalance[p.id] ?? 0),
+              onTap: () => Navigator.pop(context, PartyPick.party(p.id)),
+            );
+
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text('Select $_role',
+                        style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                  ),
+                  FilterChip(
+                    label: const Text('Show all'),
+                    selected: _all,
+                    onSelected: (v) => setState(() => _all = v),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, Space.sm),
+              child: SearchPill(
+                hint: 'Search by name, phone or GSTIN',
+                autofocus: true,
+                onChanged: (v) => setState(() => _q = v.trim()),
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(Space.md, 0, Space.md, Space.lg),
+                children: [
+                  if (_q.isNotEmpty && !exact)
+                    Panel(
+                      padding: EdgeInsets.zero,
+                      margin: const EdgeInsets.only(bottom: Space.sm),
+                      color: AppColors.brand.withValues(alpha: 0.06),
+                      child: ListRow(
+                        leading: const IconBadge(Icons.person_add_alt_1, color: AppColors.brand),
+                        title: 'Add "$_q"',
+                        subtitle: 'New $_role with just the name. Add details later.',
+                        trailing: _adding
+                            ? const SizedBox(
+                                width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            : TextButton(onPressed: _fullForm, child: const Text('Full form')),
+                        onTap: _quickAdd,
+                      ),
+                    )
+                  else if (_q.isEmpty)
+                    ListRow(
+                      leading: const IconBadge(Icons.person_add_alt_1, color: AppColors.brand),
+                      title: 'Add new $_role',
+                      subtitle: 'Or type a name above to add it in one tap',
+                      onTap: _fullForm,
                     ),
-                    FilterChip(
-                      label: const Text('Show all'),
-                      selected: _all,
-                      onSelected: (v) => setState(() => _all = v),
+                  if (widget.type == TxnType.saleInvoice && _q.isEmpty)
+                    ListRow(
+                      leading: const IconBadge(Icons.storefront_outlined, color: AppColors.accent),
+                      title: 'Cash sale',
+                      subtitle: 'Walk-in customer, no party ledger',
+                      onTap: () => Navigator.pop(context, PartyPick.cash()),
                     ),
+                  if (recent.isNotEmpty) ...[
+                    const SectionHeader('Recent', padding: _headerPad),
+                    for (final p in recent) row(p),
                   ],
-                ),
+                  if (rest.isNotEmpty) ...[
+                    SectionHeader(recent.isEmpty ? 'All' : 'Everyone else', padding: _headerPad),
+                    for (final p in rest) row(p),
+                  ],
+                  if (recent.isEmpty && rest.isEmpty && _q.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(Space.xl),
+                      child: Text('No ${_role}s match "$_q".',
+                          textAlign: TextAlign.center,
+                          style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant)),
+                    ),
+                ],
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: SearchBox(hint: 'Search parties', onChanged: (v) => setState(() => _q = v.trim())),
-              ),
-              ListTile(
-                leading: const CircleAvatar(child: Icon(Icons.person_add_alt)),
-                title: Text(_q.isEmpty ? 'Add new ${widget.type.partyRole.toLowerCase()}' : 'Add "$_q" as new party'),
-                onTap: () async {
-                  final id = await push<int>(
-                      context,
-                      PartyFormScreen(
-                          initialName: _q.isEmpty ? null : _q,
-                          defaultType: supplierSide ? 'supplier' : 'customer'));
-                  if (id != null && context.mounted) Navigator.pop(context, PartyPick.party(id));
-                },
-              ),
-              if (widget.type == TxnType.saleInvoice)
-                ListTile(
-                  leading: const CircleAvatar(child: Icon(Icons.storefront_outlined)),
-                  title: const Text('Cash sale'),
-                  subtitle: const Text('Walk-in customer, no party ledger'),
-                  onTap: () => Navigator.pop(context, PartyPick.cash()),
-                ),
-              const Divider(),
-              Expanded(
-                child: ListView.builder(
-                  itemCount: list.length,
-                  itemBuilder: (_, i) {
-                    final p = list[i];
-                    return ListTile(
-                      leading: InitialsAvatar(p.name),
-                      title: Text(p.name),
-                      subtitle: Text([if (p.phone.isNotEmpty) p.phone, if (p.gstin.isNotEmpty) p.gstin].join(' · ')),
-                      trailing: BalanceText(s.partyBalance[p.id] ?? 0),
-                      onTap: () => Navigator.pop(context, PartyPick.party(p.id)),
-                    );
-                  },
-                ),
-              ),
-            ],
-          );
-        },
-      ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
 
-/// Multi-select item picker with quantity steppers.
+/// Multi-select item picker: search, recent items first, quantity steppers
+/// and a running total. Returns the picked lines, or null when closed.
 Future<List<LineDraft>?> showItemPicker(BuildContext context, {required TxnType type}) =>
-    showModalBottomSheet<List<LineDraft>>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => _ItemPickerSheet(type: type),
-    );
+    _sheet<List<LineDraft>>(context, _ItemPickerSheet(type: type), height: 0.92);
 
 class _ItemPickerSheet extends ConsumerStatefulWidget {
   const _ItemPickerSheet({required this.type});
@@ -143,135 +211,160 @@ class _ItemPickerSheetState extends ConsumerState<_ItemPickerSheet> {
   String _q = '';
   final Map<int, double> _qty = {};
 
+  void _set(int id, double q) => setState(() => _qty[id] = q < 0 ? 0 : q);
+
   @override
   Widget build(BuildContext context) {
     final snap = ref.watch(snapshotProvider);
+    final allLines = ref.watch(allLinesProvider).value ?? const <TxnLine>[];
     final sale = widget.type.usesSalePrice;
-    return SizedBox(
-      height: MediaQuery.of(context).size.height * 0.9,
-      child: AsyncBody(
-        value: snap,
-        builder: (s) {
-          final q = _q.toLowerCase();
-          final list = s.items
-              .where((i) =>
-                  q.isEmpty ||
-                  i.name.toLowerCase().contains(q) ||
-                  i.code.toLowerCase() == q ||
-                  i.hsn.contains(q))
-              .toList();
-          final count = _qty.values.where((v) => v > 0).length;
-          return Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text('Add items', style: Theme.of(context).textTheme.titleMedium),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: SearchBox(
-                    hint: 'Search by name, code or HSN', onChanged: (v) => setState(() => _q = v.trim())),
-              ),
-              Row(
+    return AsyncBody(
+      value: snap,
+      builder: (s) {
+        final q = _q.toLowerCase();
+        bool fits(Item i) =>
+            q.isEmpty || i.name.toLowerCase().contains(q) || i.code.toLowerCase() == q || i.hsn.contains(q);
+        final recentIds = q.isEmpty ? recentItemIds(s.txns, allLines, widget.type.side) : const <int>[];
+        final recent = [for (final id in recentIds) ?s.itemById[id]].where(fits).toList();
+        final rest = s.items.where((i) => fits(i) && !recentIds.contains(i.id)).toList();
+        final picked = _qty.entries.where((e) => e.value > 0 && s.itemById[e.key] != null).toList();
+        var total = 0.0;
+        for (final e in picked) {
+          total += LineDraft.fromItem(s.itemById[e.key]!, salePrice: sale, qty: e.value).calc(false).total;
+        }
+
+        Widget row(Item i) {
+          final qty = _qty[i.id] ?? 0;
+          final price = sale ? i.salePrice : i.purchasePrice;
+          final stock = s.stock[i.id] ?? 0;
+          final out = i.itemType == 'product' && stock <= 0;
+          return ListRow(
+            leading: IconBadge(i.itemType == 'service' ? Icons.handyman_outlined : Icons.inventory_2_outlined,
+                color: qty > 0 ? AppColors.brand : AppColors.muted, filled: qty > 0),
+            title: i.name,
+            subtitle: [
+              inr(price),
+              'GST ${rateLabel(i.taxRate)}',
+              if (i.itemType == 'product') 'Stock ${qtyFmt(stock)} ${i.unit}',
+            ].join(' · '),
+            badge: out && sale ? const Badge2('Out of stock', color: AppColors.warning) : null,
+            onTap: () => _set(i.id, qty + 1),
+            trailing: qty == 0
+                ? OutlinedButton(onPressed: () => _set(i.id, 1), child: const Text('Add'))
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton.filledTonal(
+                        tooltip: 'Less',
+                        icon: const Icon(Icons.remove, size: 18),
+                        onPressed: () => _set(i.id, qty - 1),
+                      ),
+                      SizedBox(
+                        width: 36,
+                        child: Text(qtyFmt(qty),
+                            textAlign: TextAlign.center,
+                            style: context.tt.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w800, fontFeatures: tabular)),
+                      ),
+                      IconButton.filledTonal(
+                        tooltip: 'More',
+                        icon: const Icon(Icons.add, size: 18),
+                        onPressed: () => _set(i.id, qty + 1),
+                      ),
+                    ],
+                  ),
+          );
+        }
+
+        void done() => Navigator.pop(context, <LineDraft>[
+              for (final e in picked) LineDraft.fromItem(s.itemById[e.key]!, salePrice: sale, qty: e.value),
+            ]);
+
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+              child: Row(
                 children: [
                   Expanded(
-                    child: TextButton.icon(
-                      icon: const Icon(Icons.add_box_outlined),
-                      label: const Text('New item'),
-                      onPressed: () async {
-                        final id = await push<int>(
-                            context, ItemFormScreen(initialName: _q.isEmpty ? null : _q));
-                        if (id != null) setState(() => _qty[id] = (_qty[id] ?? 0) + 1);
-                      },
-                    ),
+                    child: Text('Add items', style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                   ),
-                  Expanded(
-                    child: TextButton.icon(
-                      icon: const Icon(Icons.edit_note),
-                      label: const Text('Custom line'),
-                      onPressed: () => Navigator.pop(context, [
-                        LineDraft(name: _q.isEmpty ? 'Item' : _q, unit: 'NOS', taxRate: 18),
-                      ]),
-                    ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.add_box_outlined, size: 18),
+                    label: const Text('New item'),
+                    onPressed: () async {
+                      final id = await push<int>(context, ItemFormScreen(initialName: _q.isEmpty ? null : _q));
+                      if (id != null) _set(id, (_qty[id] ?? 0) + 1);
+                    },
                   ),
                 ],
               ),
-              const Divider(height: 1),
-              Expanded(
-                child: list.isEmpty
-                    ? const EmptyState(
-                        icon: Icons.inventory_2_outlined,
-                        title: 'No items found',
-                        message: 'Add a new item or a custom line.')
-                    : ListView.separated(
-                        itemCount: list.length,
-                        separatorBuilder: (_, _) => const Divider(height: 1),
-                        itemBuilder: (_, idx) {
-                          final i = list[idx];
-                          final qty = _qty[i.id] ?? 0;
-                          final price = sale ? i.salePrice : i.purchasePrice;
-                          final stock = s.stock[i.id] ?? 0;
-                          return ListTile(
-                            title: Text(i.name),
-                            subtitle: Text([
-                              inr(price),
-                              'GST ${rateLabel(i.taxRate)}',
-                              if (i.itemType == 'product') 'Stock ${qtyFmt(stock)} ${i.unit}',
-                            ].join(' · ')),
-                            onTap: () => setState(() => _qty[i.id] = qty + 1),
-                            trailing: qty == 0
-                                ? OutlinedButton(
-                                    onPressed: () => setState(() => _qty[i.id] = 1),
-                                    child: const Text('Add'))
-                                : Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      IconButton.filledTonal(
-                                        icon: const Icon(Icons.remove, size: 18),
-                                        onPressed: () => setState(() => _qty[i.id] = qty - 1 < 0 ? 0 : qty - 1),
-                                      ),
-                                      SizedBox(
-                                        width: 36,
-                                        child: Text(qtyFmt(qty),
-                                            textAlign: TextAlign.center,
-                                            style: const TextStyle(fontWeight: FontWeight.w700)),
-                                      ),
-                                      IconButton.filledTonal(
-                                        icon: const Icon(Icons.add, size: 18),
-                                        onPressed: () => setState(() => _qty[i.id] = qty + 1),
-                                      ),
-                                    ],
-                                  ),
-                          );
-                        },
-                      ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, Space.sm),
+              child: SearchPill(
+                hint: 'Search by name, code or HSN',
+                autofocus: true,
+                onChanged: (v) => setState(() => _q = v.trim()),
               ),
-              SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: count == 0
-                          ? null
-                          : () {
-                              final lines = <LineDraft>[
-                                for (final e in _qty.entries)
-                                  if (e.value > 0 && s.itemById[e.key] != null)
-                                    LineDraft.fromItem(s.itemById[e.key]!, salePrice: sale, qty: e.value),
-                              ];
-                              Navigator.pop(context, lines);
-                            },
-                      child: Text(count == 0 ? 'Select items' : 'Add $count item${count == 1 ? '' : 's'}'),
-                    ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(Space.md, 0, Space.md, Space.lg),
+                children: [
+                  ListRow(
+                    leading: const IconBadge(Icons.edit_note, color: AppColors.violet),
+                    title: _q.isEmpty ? 'One-off line' : 'Add "$_q" as a one-off line',
+                    subtitle: 'Not saved as an item. Set rate and GST next.',
+                    onTap: () => Navigator.pop(context, [
+                      LineDraft(name: _q.isEmpty ? 'Item' : _q, unit: 'NOS', taxRate: 18),
+                    ]),
                   ),
-                ),
+                  if (recent.isNotEmpty) ...[
+                    const SectionHeader('Recent', padding: _headerPad),
+                    for (final i in recent) row(i),
+                  ],
+                  if (rest.isNotEmpty) ...[
+                    SectionHeader(recent.isEmpty ? 'All items' : 'Everything else', padding: _headerPad),
+                    for (final i in rest) row(i),
+                  ],
+                  if (recent.isEmpty && rest.isEmpty)
+                    const EmptyIllustration(
+                      icon: Icons.inventory_2_outlined,
+                      title: 'No items found',
+                      message: 'Add a new item, or use a one-off line.',
+                    ),
+                ],
               ),
-            ],
-          );
-        },
-      ),
+            ),
+            StickyActionBar(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: picked.isEmpty
+                        ? Text('Tap items to add them',
+                            style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant))
+                        : Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${picked.length} ${picked.length == 1 ? 'item' : 'items'}',
+                                  style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant)),
+                              MoneyText(inr(total), size: 18),
+                            ],
+                          ),
+                  ),
+                  FilledButton.icon(
+                    onPressed: picked.isEmpty ? null : done,
+                    icon: const Icon(Icons.check),
+                    label: Text(picked.isEmpty ? 'Add' : 'Add ${picked.length}'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -281,16 +374,23 @@ Future<Account?> showAccountPicker(BuildContext context, List<Account> accounts,
     showModalBottomSheet<Account>(
       context: context,
       showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 560),
       builder: (ctx) => SafeArea(
         child: ListView(
           shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(Space.md, 0, Space.md, Space.lg),
           children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Space.sm, 0, Space.sm, Space.sm),
+              child: Text('Choose account', style: ctx.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            ),
             for (final a in accounts)
-              ListTile(
-                leading: Icon(a.kind == 'cash' ? Icons.payments_outlined : Icons.account_balance_outlined),
-                title: Text(a.name),
-                subtitle: a.kind == 'bank' && a.accountNumber.isNotEmpty ? Text('A/c ${a.accountNumber}') : null,
-                trailing: a.id == selectedId ? const Icon(Icons.check) : null,
+              ListRow(
+                leading: IconBadge(a.kind == 'cash' ? Icons.payments_outlined : Icons.account_balance_outlined,
+                    color: a.kind == 'cash' ? AppColors.positive : AppColors.sky, filled: a.id == selectedId),
+                title: a.name,
+                subtitle: a.kind == 'bank' && a.accountNumber.isNotEmpty ? 'A/c ${a.accountNumber}' : null,
+                trailing: a.id == selectedId ? const Icon(Icons.check_circle, color: AppColors.brand) : null,
                 onTap: () => Navigator.pop(ctx, a),
               ),
           ],

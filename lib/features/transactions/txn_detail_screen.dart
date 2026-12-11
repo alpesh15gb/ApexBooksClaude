@@ -5,341 +5,737 @@ import '../../core/amount_in_words.dart';
 import '../../core/format.dart';
 import '../../core/gst.dart';
 import '../../core/indian_states.dart';
-import '../../core/theme.dart';
 import '../../data/books.dart';
+import '../../data/db.dart';
 import '../../data/providers.dart';
 import '../../data/repos.dart';
 import '../../data/txn_type.dart';
-import '../../pdf/pdf_actions.dart';
+import '../../pdf/pdf_actions.dart' show shareVerb;
+import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../nav.dart';
-import 'payment_form_screen.dart';
-import 'txn_form_screen.dart';
+import '../sales/doc_actions.dart';
+import '../sales/sales_logic.dart';
+import '../sales/save_success_sheet.dart';
 
-class TxnDetailScreen extends ConsumerWidget {
-  const TxnDetailScreen({super.key, required this.txnId});
+/// Detail of any document: a hero with the amount and where it stands,
+/// one-tap actions (WhatsApp, PDF, print, record payment, convert), the
+/// party, the lines, the tax split and a payment timeline.
+class TxnDetailScreen extends ConsumerStatefulWidget {
+  const TxnDetailScreen({
+    super.key,
+    required this.txnId,
+    this.embedded = false,
+    this.onClosed,
+    this.justSaved = false,
+  });
+
   final int txnId;
 
+  /// Shown inside a list's side pane: no back button, a close button
+  /// instead (calls [onClosed]).
+  final bool embedded;
+  final VoidCallback? onClosed;
+
+  /// Opened straight after saving: shows the "saved" sheet on top.
+  final bool justSaved;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final doc = ref.watch(txnDetailProvider(txnId));
+  ConsumerState<TxnDetailScreen> createState() => _TxnDetailScreenState();
+}
+
+class _TxnDetailScreenState extends ConsumerState<TxnDetailScreen> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.justSaved) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final doc = await ref.read(txnRepoProvider).load(widget.txnId);
+        if (doc != null && mounted) await showSaveSuccessSheet(context, ref, doc);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final doc = ref.watch(txnDetailProvider(widget.txnId));
     final snap = ref.watch(snapshotProvider);
-    return AsyncBody(
-      value: doc,
-      builder: (d) {
+    Widget scaffold(Widget body, {String title = ''}) => Scaffold(
+          appBar: AppBar(
+            title: Text(title),
+            automaticallyImplyLeading: !widget.embedded,
+          ),
+          body: body,
+        );
+    return doc.when(
+      loading: () => scaffold(const SkeletonList(header: false)),
+      error: (e, _) => scaffold(Center(child: Text('$e'))),
+      data: (d) {
         if (d == null) {
-          return Scaffold(appBar: AppBar(), body: const Center(child: Text('This entry was deleted')));
+          return scaffold(const EmptyIllustration(
+              icon: Icons.delete_outline_rounded,
+              title: 'This entry was deleted',
+              message: 'It no longer affects balances, stock or reports.'));
         }
-        return AsyncBody(value: snap, builder: (s) => _Detail(doc: d, snapshot: s));
+        return snap.when(
+          loading: () => scaffold(const SkeletonList(header: false)),
+          error: (e, _) => scaffold(Center(child: Text('$e'))),
+          data: (s) => _Detail(doc: d, snapshot: s, embedded: widget.embedded, onClosed: widget.onClosed),
+        );
       },
     );
   }
 }
 
 class _Detail extends ConsumerWidget {
-  const _Detail({required this.doc, required this.snapshot});
+  const _Detail({required this.doc, required this.snapshot, required this.embedded, this.onClosed});
   final TxnWithLines doc;
   final BooksSnapshot snapshot;
+  final bool embedded;
+  final VoidCallback? onClosed;
+
+  Txn get t => doc.txn;
+  TxnType get type => doc.type;
 
   Future<void> _delete(BuildContext context, WidgetRef ref) async {
     final ok = await confirmDialog(context,
-        title: 'Delete ${doc.type.shortLabel}?',
-        message: 'This permanently removes ${docNumber(doc.txn)} and updates balances and stock.');
+        title: 'Delete ${type.shortLabel.toLowerCase()}?',
+        message: 'This permanently removes ${docNumber(t).isEmpty ? 'this entry' : docNumber(t)} '
+            'and updates balances and stock.');
     if (!ok) return;
-    await ref.read(txnRepoProvider).delete(doc.txn.id);
-    if (context.mounted) Navigator.pop(context);
+    await ref.read(txnRepoProvider).delete(t.id);
+    if (!context.mounted) return;
+    if (embedded) {
+      onClosed?.call();
+    } else {
+      Navigator.pop(context);
+    }
+  }
+
+  Future<void> _cancel(BuildContext context, WidgetRef ref) async {
+    final ok = await confirmDialog(context,
+        title: 'Cancel ${type.shortLabel.toLowerCase()}?',
+        message: 'It stays in your records marked cancelled, and no longer counts in balances, '
+            'stock or reports. You can restore it later.',
+        confirm: 'Cancel it');
+    if (ok) await ref.read(txnRepoProvider).setStatus(t.id, 'cancelled');
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final t = doc.txn;
-    final type = doc.type;
-    final s = snapshot;
-    final cs = Theme.of(context).colorScheme;
-    final due = s.dueOf(t);
+    final due = snapshot.dueOf(t);
     final number = docNumber(t);
-    final canPay = (type == TxnType.saleInvoice || type == TxnType.purchaseBill) &&
-        t.status == 'active' &&
-        t.partyId != null &&
-        due > 0.009;
+    final canPay = hasDue(type) && t.status == 'active' && t.partyId != null && due > 0.009;
+    final canConvert = type.convertsTo != null && t.status == 'active';
+    final canEdit = t.status != 'converted';
 
+    final actions = <_Action>[
+      if (type.hasItems && t.status != 'cancelled')
+        _Action(Icons.chat_rounded, 'WhatsApp', AppColors.accent,
+            () => guarded(context, () => whatsAppDoc(context, ref, doc))),
+      if (type.hasItems)
+        _Action(Icons.picture_as_pdf_rounded, shareVerb == 'Save' ? 'Save PDF' : 'PDF', AppColors.negative,
+            () => guarded(context, () => shareDocPdf(ref, doc))),
+      if (type.hasItems)
+        _Action(Icons.print_rounded, 'Print', AppColors.sky, () => guarded(context, () => printDoc(ref, doc))),
+      if (canPay)
+        _Action(Icons.payments_rounded, type == TxnType.purchaseBill ? 'Pay' : 'Record payment',
+            AppColors.positive, () => recordPaymentFor(context, doc, due)),
+      if (canConvert)
+        _Action(Icons.transform_rounded, 'Convert', AppColors.violet, () => convertDoc(context, doc)),
+      if (type.hasItems)
+        _Action(Icons.copy_all_rounded, 'Duplicate', AppColors.brand, () => duplicateDoc(context, doc)),
+      if (canEdit) _Action(Icons.edit_rounded, 'Edit', AppColors.inkSoft, () => editTxn(context, t)),
+    ];
+
+    final menu = PopupMenuButton<String>(
+      tooltip: 'More',
+      icon: const Icon(Icons.more_horiz_rounded),
+      onSelected: (v) async {
+        switch (v) {
+          case 'return':
+            returnDoc(context, doc);
+          case 'cancel':
+            await _cancel(context, ref);
+          case 'restore':
+            await ref.read(txnRepoProvider).setStatus(t.id, 'active');
+          case 'delete':
+            await _delete(context, ref);
+        }
+      },
+      itemBuilder: (_) => [
+        if ((type == TxnType.saleInvoice || type == TxnType.purchaseBill) && t.status == 'active')
+          PopupMenuItem(
+              value: 'return',
+              child: Text(type == TxnType.saleInvoice ? 'Create credit note' : 'Create debit note')),
+        if (t.status == 'active' && !type.isDraftLike) const PopupMenuItem(value: 'cancel', child: Text('Cancel')),
+        if (t.status == 'cancelled') const PopupMenuItem(value: 'restore', child: Text('Restore')),
+        const PopupMenuItem(value: 'delete', child: Text('Delete')),
+      ],
+    );
+
+    final title = '${type.shortLabel}${number.isEmpty ? '' : ' $number'}';
     return Scaffold(
       appBar: AppBar(
-        title: Text('${type.shortLabel} ${number.isEmpty ? '' : number}'.trim()),
+        automaticallyImplyLeading: !embedded,
+        leading: embedded
+            ? IconButton(tooltip: 'Close', icon: const Icon(Icons.close_rounded), onPressed: onClosed)
+            : null,
+        title: Text(title),
         actions: [
-          IconButton(
-            tooltip: 'Edit',
-            icon: const Icon(Icons.edit_outlined),
-            onPressed: t.status == 'converted' ? null : () => editTxn(context, t),
-          ),
-          PopupMenuButton<String>(
-            onSelected: (v) async {
-              switch (v) {
-                case 'print':
-                  await printDocumentPdf(await ref.read(businessProvider.future), doc);
-                case 'return':
-                  push(context, TxnFormScreen(
-                      type: type == TxnType.saleInvoice ? TxnType.saleReturn : TxnType.purchaseReturn,
-                      returnOfId: t.id));
-                case 'duplicate':
-                  push(context, TxnFormScreen(type: type, convertFromIdForCopy: t.id));
-                case 'cancel':
-                  await ref.read(txnRepoProvider).setStatus(t.id, 'cancelled');
-                case 'restore':
-                  await ref.read(txnRepoProvider).setStatus(t.id, 'active');
-                case 'delete':
-                  if (context.mounted) await _delete(context, ref);
-              }
-            },
-            itemBuilder: (_) => [
-              if (type.hasItems) const PopupMenuItem(value: 'print', child: Text('Print')),
-              if (type == TxnType.saleInvoice || type == TxnType.purchaseBill)
-                PopupMenuItem(
-                    value: 'return',
-                    child: Text(type == TxnType.saleInvoice ? 'Create credit note' : 'Create debit note')),
-              if (type.hasItems) const PopupMenuItem(value: 'duplicate', child: Text('Duplicate')),
-              if (t.status == 'active' && !type.isDraftLike)
-                const PopupMenuItem(value: 'cancel', child: Text('Mark cancelled')),
-              if (t.status == 'cancelled') const PopupMenuItem(value: 'restore', child: Text('Restore')),
-              const PopupMenuItem(value: 'delete', child: Text('Delete')),
-            ],
-          ),
+          if (!embedded && canEdit)
+            IconButton(tooltip: 'Edit', icon: const Icon(Icons.edit_outlined), onPressed: () => editTxn(context, t)),
+          menu,
+          const SizedBox(width: Space.xs),
         ],
       ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              if (type.hasItems)
-                Expanded(
-                  child: OutlinedButton.icon(
-                    icon: const Icon(Icons.share_outlined),
-                    label: Text('$shareVerb PDF'),
-                    onPressed: () async =>
-                        shareDocumentPdf(await ref.read(businessProvider.future), doc),
-                  ),
-                ),
-              if (type.convertsTo != null && t.status == 'active') ...[
-                const SizedBox(width: 12),
-                Expanded(
-                  child: FilledButton.icon(
-                    icon: const Icon(Icons.transform),
-                    label: Text('Convert to ${type.convertsTo!.shortLabel}'),
-                    onPressed: () => push(context, TxnFormScreen(type: type.convertsTo!, convertFromId: t.id)),
-                  ),
-                ),
-              ],
-              if (canPay) ...[
-                const SizedBox(width: 12),
-                Expanded(
-                  child: FilledButton.icon(
-                    icon: const Icon(Icons.payments_outlined),
-                    label: Text(type == TxnType.saleInvoice ? 'Receive payment' : 'Make payment'),
-                    onPressed: () => push(
-                        context,
-                        PaymentFormScreen(
-                          type: type == TxnType.saleInvoice ? TxnType.paymentIn : TxnType.paymentOut,
-                          partyId: t.partyId,
-                          amount: due,
-                          note: 'Against $number',
-                        )),
-                  ),
-                ),
-              ],
-              if (!type.hasItems)
-                Expanded(
-                  child: FilledButton.icon(
-                    icon: const Icon(Icons.edit_outlined),
-                    label: const Text('Edit'),
-                    onPressed: () => editTxn(context, t),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          if (t.status != 'active')
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Card(
-                color: t.status == 'cancelled' ? AppColors.negative.withValues(alpha: 0.08) : AppColors.positive.withValues(alpha: 0.08),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    children: [
-                      Icon(t.status == 'cancelled' ? Icons.block : Icons.check_circle_outline),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(t.status == 'cancelled'
-                            ? 'Cancelled. It no longer affects balances, stock or reports.'
-                            : 'Converted into ${type.convertsTo?.shortLabel.toLowerCase() ?? 'another document'}.'),
-                      ),
-                      if (t.linkedTxnId != null)
-                        TextButton(
-                          onPressed: () => push(context, TxnDetailScreen(txnId: t.linkedTxnId!)),
-                          child: const Text('Open'),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
+      body: LayoutBuilder(builder: (context, c) {
+        final two = c.maxWidth >= 900;
+        final main = <Widget>[
+          if (t.status != 'active') _StatusBanner(txn: t, type: type),
+          _Hero(txn: t, type: type, due: due),
+          const SizedBox(height: Space.md),
+          _ActionRow(actions: actions),
+          if (canPay || canConvert) ...[
+            const SizedBox(height: Space.md),
+            GradientButton(
+              expand: true,
+              icon: canPay ? Icons.payments_rounded : Icons.transform_rounded,
+              label: canPay
+                  ? '${type == TxnType.purchaseBill ? 'Pay' : 'Record payment of'} ${inr(due)}'
+                  : 'Convert to ${type.convertsTo!.shortLabel.toLowerCase()}',
+              onPressed: canPay ? () => recordPaymentFor(context, doc, due) : () => convertDoc(context, doc),
             ),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(type.label.toUpperCase(),
-                                style: TextStyle(fontSize: 11, letterSpacing: 0.8, color: cs.primary, fontWeight: FontWeight.w700)),
-                            const SizedBox(height: 4),
-                            Text(t.partyName.isNotEmpty
-                                    ? t.partyName
-                                    : type == TxnType.transfer
-                                        ? 'Transfer'
-                                        : (t.category.isEmpty ? type.label : t.category),
-                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                            if (t.partyGstin.isNotEmpty) Text('GSTIN ${t.partyGstin}', style: const TextStyle(fontSize: 12)),
-                          ],
-                        ),
-                      ),
-                      if (type == TxnType.saleInvoice || type == TxnType.purchaseBill)
-                        StatusPill.pay(payStatus(t, due)),
-                    ],
-                  ),
-                  const Divider(height: 24),
-                  Wrap(
-                    spacing: 24,
-                    runSpacing: 8,
-                    children: [
-                      if (number.isNotEmpty) _Meta('Number', number),
-                      _Meta('Date', dateFmt(t.date)),
-                      if (t.dueDate != null) _Meta(type == TxnType.estimate ? 'Valid till' : 'Due date', dateFmt(t.dueDate!)),
-                      if (t.refNo.isNotEmpty && t.number != 0) _Meta('Reference', t.refNo),
-                      if (type.hasItems && t.placeOfSupply.isNotEmpty) _Meta('Place of supply', stateName(t.placeOfSupply)),
-                      if (!type.hasItems && t.accountId != null)
-                        _Meta(type == TxnType.transfer ? 'From' : 'Account', s.accountById[t.accountId]?.name ?? ''),
-                      if (type == TxnType.transfer) _Meta('To', s.accountById[t.toAccountId]?.name ?? ''),
-                      if (!type.hasItems && type != TxnType.transfer) _Meta('Mode', t.paymentMode),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
+          ],
           if (type.hasItems) ...[
-            const SizedBox(height: 12),
-            Card(
-              child: Column(
-                children: [
-                  for (var i = 0; i < doc.lines.length; i++) ...[
-                    if (i > 0) const Divider(height: 1),
-                    ListTile(
-                      title: Text(doc.lines[i].name),
-                      subtitle: Text(
-                          '${qtyFmt(doc.lines[i].qty)} ${doc.lines[i].unit} × ${inr(doc.lines[i].rate)}'
-                          '${doc.lines[i].hsn.isEmpty ? '' : ' · HSN ${doc.lines[i].hsn}'}'
-                          ' · GST ${rateLabel(doc.lines[i].taxRate)}'),
-                      trailing: Text(inr(doc.lines[i].total), style: const TextStyle(fontWeight: FontWeight.w600)),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    if (t.discount > 0) KeyValueRow('Discount', '- ${inr(t.discount)}'),
-                    KeyValueRow('Taxable value', inr(t.taxable)),
-                    if (t.interState)
-                      KeyValueRow('IGST', inr(t.igst))
-                    else ...[
-                      KeyValueRow('CGST', inr(t.cgst)),
-                      KeyValueRow('SGST', inr(t.sgst)),
-                    ],
-                    if (t.additionalCharges != 0) KeyValueRow('Additional charges', inr(t.additionalCharges)),
-                    if (t.roundOff != 0) KeyValueRow('Round off', inr(t.roundOff)),
-                    const Divider(),
-                    KeyValueRow('Total', inr(t.total), bold: true),
-                    if (!type.isDraftLike) ...[
-                      KeyValueRow(type.paidLabel, inr(t.paid)),
-                      if (type == TxnType.saleInvoice || type == TxnType.purchaseBill)
-                        KeyValueRow('Balance due', inr(due),
-                            bold: true, color: due > 0.009 ? AppColors.negative : AppColors.positive),
-                    ],
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(amountInWords(t.total),
-                          style: TextStyle(fontStyle: FontStyle.italic, color: cs.onSurfaceVariant, fontSize: 12)),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            const SizedBox(height: Space.lg),
+            _Lines(doc: doc),
+            const SizedBox(height: Space.lg),
+            _TaxSummary(doc: doc, due: due),
           ] else ...[
-            const SizedBox(height: 12),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    KeyValueRow('Amount', inr(t.total), bold: true),
-                    const SizedBox(height: 4),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(amountInWords(t.total),
-                          style: TextStyle(fontStyle: FontStyle.italic, color: cs.onSurfaceVariant, fontSize: 12)),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            const SizedBox(height: Space.lg),
+            _MoneyInfo(txn: t, type: type, snapshot: snapshot),
           ],
-          if (t.notes.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Card(
-              child: ListTile(title: const Text('Notes'), subtitle: Text(t.notes)),
-            ),
+        ];
+        final side = <Widget>[
+          if (t.partyId != null || t.partyName.isNotEmpty) ...[
+            _PartyCard(txn: t, snapshot: snapshot, purchase: type.side == TxnSide.purchase),
+            const SizedBox(height: Space.lg),
           ],
+          if (hasDue(type) || type.isDraftLike || t.linkedTxnId != null) ...[
+            _Timeline(txn: t, type: type, due: due, snapshot: snapshot),
+            const SizedBox(height: Space.lg),
+          ],
+          if (t.notes.isNotEmpty || t.terms.isNotEmpty) _NotesPanel(txn: t),
           if (type.isPayment && t.partyId != null)
             Padding(
-              padding: const EdgeInsets.only(top: 12),
+              padding: const EdgeInsets.only(top: Space.sm),
               child: Text(
                 'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first.',
-                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+                style: context.tt.bodySmall,
               ),
             ),
-        ],
+        ];
+        if (two) {
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxxl),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1180),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(flex: 7, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: main)),
+                  const SizedBox(width: Space.xl),
+                  Expanded(flex: 4, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: side)),
+                ]),
+              ),
+            ),
+          );
+        }
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, Space.xxxl),
+          children: [
+            for (var i = 0; i < main.length; i++) FadeSlideIn(index: i.clamp(0, 6), child: main[i]),
+            const SizedBox(height: Space.lg),
+            ...side,
+          ],
+        );
+      }),
+    );
+  }
+}
+
+class _Action {
+  const _Action(this.icon, this.label, this.color, this.onTap);
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+}
+
+/// Round quick actions in a row that scrolls on narrow screens.
+class _ActionRow extends StatelessWidget {
+  const _ActionRow({required this.actions});
+  final List<_Action> actions;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 82,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: actions.length,
+          separatorBuilder: (_, _) => const SizedBox(width: Space.sm),
+          itemBuilder: (context, i) {
+            final a = actions[i];
+            return SizedBox(
+              width: 76,
+              child: Pressable(
+                onTap: a.onTap,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(Radii.md),
+                    onTap: a.onTap,
+                    child: Column(children: [
+                      const SizedBox(height: 4),
+                      IconBadge(a.icon, color: a.color, size: 46),
+                      const SizedBox(height: 6),
+                      Text(a.label,
+                          maxLines: 2,
+                          textAlign: TextAlign.center,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.tt.labelSmall?.copyWith(height: 1.15)),
+                    ]),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+}
+
+class _StatusBanner extends StatelessWidget {
+  const _StatusBanner({required this.txn, required this.type});
+  final Txn txn;
+  final TxnType type;
+
+  @override
+  Widget build(BuildContext context) {
+    final cancelled = txn.status == 'cancelled';
+    final c = cancelled ? AppColors.negative : AppColors.positive;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Space.md),
+      child: Panel(
+        elevated: false,
+        color: c.withValues(alpha: context.isDark ? 0.14 : 0.07),
+        padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
+        child: Row(children: [
+          Icon(cancelled ? Icons.block_rounded : Icons.check_circle_rounded, color: c),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Text(
+              cancelled
+                  ? 'Cancelled. It no longer affects balances, stock or reports.'
+                  : 'Converted into ${type.convertsTo?.shortLabel.toLowerCase() ?? 'another document'}.',
+              style: context.tt.bodyMedium,
+            ),
+          ),
+          if (txn.linkedTxnId != null)
+            TextButton(
+              onPressed: () => push(context, TxnDetailScreen(txnId: txn.linkedTxnId!)),
+              child: const Text('Open'),
+            ),
+        ]),
       ),
     );
   }
 }
 
-class _Meta extends StatelessWidget {
-  const _Meta(this.label, this.value);
+/// Gradient header: type, number, amount, status and due sentence, with a
+/// paid progress bar for invoices and bills.
+class _Hero extends StatelessWidget {
+  const _Hero({required this.txn, required this.type, required this.due});
+  final Txn txn;
+  final TxnType type;
+  final double due;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = docStatus(txn, due);
+    final number = docNumber(txn);
+    final paidShare = txn.total <= 0 ? 1.0 : ((txn.total - due) / txn.total).clamp(0.0, 1.0);
+    final gradient = switch (status) {
+      DocStatus.cancelled => const LinearGradient(colors: [AppColors.inkSoft, AppColors.muted]),
+      DocStatus.overdue => const LinearGradient(
+          begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [AppColors.negative, AppColors.pink]),
+      DocStatus.paid => const LinearGradient(
+          begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [AppColors.positive, AppColors.accent]),
+      _ => AppGradients.brand,
+    };
+    return HeroCard(
+      gradient: gradient,
+      padding: const EdgeInsets.all(Space.xl),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(iconFor(type), size: 18, color: Colors.white),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '${type.label.toUpperCase()}${number.isEmpty ? '' : '  ·  $number'}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  color: Colors.white, fontSize: 11.5, letterSpacing: 0.9, fontWeight: FontWeight.w700),
+            ),
+          ),
+          if (status != DocStatus.done) Badge2(status.label, color: Colors.white),
+        ]),
+        const SizedBox(height: Space.lg),
+        AnimatedNumber(
+          value: txn.total,
+          format: inr,
+          builder: (_, v) => MoneyText(v, size: 36, color: Colors.white),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          [
+            dueSentence(txn, due),
+            if (hasDue(type) && due > 0.009 && due < txn.total - 0.009) '${inr(due)} left',
+          ].join(' · '),
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
+        ),
+        if (hasDue(type) && txn.status == 'active') ...[
+          const SizedBox(height: Space.md),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Stack(children: [
+              Container(height: 6, color: Colors.white.withValues(alpha: 0.22)),
+              TweenAnimationBuilder<double>(
+                tween: Tween(end: paidShare),
+                duration: Motion.slow,
+                curve: Motion.curve,
+                builder: (_, v, _) => FractionallySizedBox(
+                  widthFactor: v,
+                  child: Container(height: 6, color: Colors.white),
+                ),
+              ),
+            ]),
+          ),
+        ],
+        const SizedBox(height: Space.lg),
+        Wrap(spacing: Space.xl, runSpacing: Space.sm, children: [
+          _HeroMeta('Date', dateFmt(txn.date)),
+          if (txn.dueDate != null) _HeroMeta(type == TxnType.estimate ? 'Valid till' : 'Due', dateFmt(txn.dueDate!)),
+          if (type.hasItems && txn.placeOfSupply.isNotEmpty)
+            _HeroMeta('Place of supply', stateName(txn.placeOfSupply)),
+          if (txn.refNo.isNotEmpty) _HeroMeta('Reference', txn.refNo),
+          if (type.hasItems) _HeroMeta('Tax', txn.interState ? 'IGST' : 'CGST + SGST'),
+        ]),
+      ]),
+    );
+  }
+}
+
+class _HeroMeta extends StatelessWidget {
+  const _HeroMeta(this.label, this.value);
   final String label;
   final String value;
 
   @override
-  Widget build(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
+        const SizedBox(height: 2),
+        Text(value, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5)),
+      ]);
+}
+
+class _PartyCard extends StatelessWidget {
+  const _PartyCard({required this.txn, required this.snapshot, required this.purchase});
+  final Txn txn;
+  final BooksSnapshot snapshot;
+  final bool purchase;
+
+  @override
+  Widget build(BuildContext context) {
+    final partyId = txn.partyId;
+    final balance = partyId == null ? null : snapshot.partyBalance[partyId];
+    final name = txn.partyName.isEmpty ? 'Cash sale' : txn.partyName;
+    return Panel(
+      onTap: partyId == null ? null : () => openParty(context, partyId),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(purchase ? 'SUPPLIER' : 'BILL TO',
+            style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant, letterSpacing: 0.8)),
+        const SizedBox(height: Space.md),
+        Row(children: [
+          InitialsAvatar(name, radius: 22),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(name, style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+              Text(
+                [
+                  if (txn.partyGstin.isNotEmpty) 'GSTIN ${txn.partyGstin}' else if (partyId != null) 'Unregistered',
+                  if (txn.partyPhone.isNotEmpty) txn.partyPhone,
+                ].join(' · '),
+                style: context.tt.bodySmall,
+              ),
+            ]),
+          ),
+          if (partyId != null) const Icon(Icons.chevron_right_rounded),
+        ]),
+        if (txn.billingAddress.isNotEmpty) ...[
+          const SizedBox(height: Space.md),
+          Text(txn.billingAddress, style: context.tt.bodyMedium),
         ],
+        if (balance != null) ...[
+          Divider(height: Space.xl, color: context.line),
+          Row(children: [
+            Expanded(child: Text('Party balance', style: context.tt.bodyMedium)),
+            BalanceText(balance, showLabel: true),
+          ]),
+        ],
+      ]),
+    );
+  }
+}
+
+class _Lines extends StatelessWidget {
+  const _Lines({required this.doc});
+  final TxnWithLines doc;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+        padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.lg, Space.sm),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('${doc.lines.length} ${doc.lines.length == 1 ? 'item' : 'items'}',
+              style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+          const SizedBox(height: Space.sm),
+          for (var i = 0; i < doc.lines.length; i++) ...[
+            if (i > 0) Divider(height: 1, color: context.line),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: Space.md),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Container(
+                  width: 26,
+                  height: 26,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: context.cs.primary.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text('${i + 1}',
+                      style: context.tt.labelSmall?.copyWith(color: context.cs.primary, fontWeight: FontWeight.w700)),
+                ),
+                const SizedBox(width: Space.md),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(doc.lines[i].name, style: context.tt.titleSmall),
+                    if (doc.lines[i].description.isNotEmpty)
+                      Text(doc.lines[i].description, style: context.tt.bodySmall),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${qtyFmt(doc.lines[i].qty)} ${doc.lines[i].unit} × ${inr(doc.lines[i].rate)}'
+                      '${doc.lines[i].discount > 0 ? ' · ${inr(doc.lines[i].discount)} off' : ''}'
+                      ' · GST ${rateLabel(doc.lines[i].taxRate)}'
+                      '${doc.lines[i].hsn.isEmpty ? '' : ' · HSN ${doc.lines[i].hsn}'}',
+                      style: context.tt.bodySmall,
+                    ),
+                  ]),
+                ),
+                const SizedBox(width: Space.md),
+                Text(inr(doc.lines[i].total),
+                    style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700, fontFeatures: tabular)),
+              ]),
+            ),
+          ],
+        ]),
+      );
+}
+
+class _TaxSummary extends StatelessWidget {
+  const _TaxSummary({required this.doc, required this.due});
+  final TxnWithLines doc;
+  final double due;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = doc.txn;
+    final type = doc.type;
+    final byRate = <double, TaxBucket>{};
+    for (final l in doc.lines) {
+      final b = byRate.putIfAbsent(l.taxRate, TaxBucket.new);
+      b.cgst = round2(b.cgst + l.cgst);
+      b.sgst = round2(b.sgst + l.sgst);
+      b.igst = round2(b.igst + l.igst);
+    }
+    final rates = byRate.keys.where((r) => r > 0).toList()..sort();
+    return Panel(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Summary', style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+        const SizedBox(height: Space.sm),
+        if (t.discount > 0) InfoRow('Discount', '- ${inr(t.discount)}'),
+        InfoRow('Taxable value', inr(t.taxable)),
+        for (final r in rates)
+          if (t.interState)
+            InfoRow('IGST @ ${rateLabel(r)}', inr(byRate[r]!.igst))
+          else ...[
+            InfoRow('CGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.cgst)),
+            InfoRow('SGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.sgst)),
+          ],
+        if (t.additionalCharges != 0) InfoRow('Additional charges', inr(t.additionalCharges)),
+        if (t.roundOff != 0) InfoRow('Round off', inr(t.roundOff)),
+        Divider(height: Space.xl, color: context.line),
+        InfoRow('Total', inr(t.total), emphasis: true),
+        if (!type.isDraftLike && t.status == 'active') ...[
+          if (t.paid > 0) InfoRow(type.paidLabel, inr(t.paid), color: AppColors.positive),
+          if (hasDue(type))
+            InfoRow('Balance due', inr(due),
+                emphasis: true, color: due > 0.009 ? AppColors.negative : AppColors.positive),
+        ],
+        const SizedBox(height: Space.sm),
+        Text(amountInWords(t.total), style: context.tt.bodySmall?.copyWith(fontStyle: FontStyle.italic)),
+      ]),
+    );
+  }
+}
+
+/// Payments, money documents and expenses: account, mode and amount.
+class _MoneyInfo extends StatelessWidget {
+  const _MoneyInfo({required this.txn, required this.type, required this.snapshot});
+  final Txn txn;
+  final TxnType type;
+  final BooksSnapshot snapshot;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (txn.category.isNotEmpty) InfoRow('Category', txn.category),
+          if (txn.accountId != null)
+            InfoRow(type == TxnType.transfer ? 'From' : (type.cashSign > 0 ? 'Received in' : 'Paid from'),
+                snapshot.accountById[txn.accountId]?.name ?? ''),
+          if (type == TxnType.transfer) InfoRow('To', snapshot.accountById[txn.toAccountId]?.name ?? ''),
+          if (type != TxnType.transfer && txn.paymentMode.isNotEmpty) InfoRow('Mode', txn.paymentMode),
+          if (txn.taxable > 0 && txn.taxable != txn.total) InfoRow('Before tax', inr(txn.taxable)),
+          Divider(height: Space.xl, color: context.line),
+          InfoRow('Amount', inr(txn.total), emphasis: true),
+          const SizedBox(height: Space.sm),
+          Text(amountInWords(txn.total), style: context.tt.bodySmall?.copyWith(fontStyle: FontStyle.italic)),
+        ]),
+      );
+}
+
+/// What happened to the document, from creation to today.
+class _Timeline extends ConsumerWidget {
+  const _Timeline({required this.txn, required this.type, required this.due, required this.snapshot});
+  final Txn txn;
+  final TxnType type;
+  final double due;
+  final BooksSnapshot snapshot;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final events = <_Event>[];
+    // Documents converted into this one point at it with linkedTxnId.
+    final source = snapshot.txns.where((x) => x.linkedTxnId == txn.id && x.status == 'converted').firstOrNull;
+    if (source != null) {
+      events.add(_Event(Icons.transform_rounded, AppColors.violet,
+          'Made from ${typeOf(source).shortLabel.toLowerCase()} ${docNumber(source)}', dateFmt(source.date),
+          onTap: () => openTxn(context, source)));
+    }
+    events.add(_Event(iconFor(type), colorFor(type), '${type.shortLabel} created for ${inr(txn.total)}',
+        dateFmt(txn.date)));
+    if (hasDue(type)) {
+      if (txn.paid > 0) {
+        final acc = snapshot.accountById[txn.accountId]?.name;
+        events.add(_Event(Icons.payments_rounded, AppColors.positive, '${inr(txn.paid)} ${type.paidLabel.toLowerCase()}',
+            [txn.paymentMode, ?acc, 'with the ${type.shortLabel.toLowerCase()}'].join(' · ')));
+      }
+      final later = round2(txn.total - txn.paid - due);
+      if (txn.status == 'active' && later > 0.009) {
+        events.add(_Event(Icons.task_alt_rounded, AppColors.positive, '${inr(later)} settled later',
+            'By payments or returns, oldest documents first'));
+      }
+      if (txn.status == 'active') {
+        events.add(due > 0.009
+            ? _Event(Icons.schedule_rounded,
+                docStatus(txn, due) == DocStatus.overdue ? AppColors.negative : AppColors.warning,
+                '${inr(due)} outstanding', dueSentence(txn, due))
+            : _Event(Icons.verified_rounded, AppColors.positive, 'Paid in full', 'Nothing left to collect'));
+      }
+    }
+    if (type.isDraftLike) {
+      final target = txn.linkedTxnId == null
+          ? null
+          : snapshot.txns.where((x) => x.id == txn.linkedTxnId).firstOrNull;
+      events.add(target != null
+          ? _Event(Icons.check_circle_rounded, AppColors.positive,
+              'Converted into ${typeOf(target).shortLabel.toLowerCase()} ${docNumber(target)}', dateFmt(target.date),
+              onTap: () => openTxn(context, target))
+          : _Event(Icons.hourglass_top_rounded, AppColors.brand, 'Waiting to be converted', dueSentence(txn, due)));
+    }
+    if (txn.status == 'cancelled') {
+      events.add(_Event(Icons.block_rounded, AppColors.negative, 'Cancelled', dateFmt(txn.updatedAt)));
+    }
+    return Panel(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Timeline', style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+        const SizedBox(height: Space.md),
+        for (var i = 0; i < events.length; i++)
+          IntrinsicHeight(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Column(children: [
+                IconBadge(events[i].icon, color: events[i].color, size: 30),
+                if (i < events.length - 1)
+                  Expanded(child: Container(width: 2, color: context.line, margin: const EdgeInsets.symmetric(vertical: 4))),
+              ]),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: InkWell(
+                  onTap: events[i].onTap,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: Space.lg, top: 4),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(events[i].title, style: context.tt.titleSmall),
+                      Text(events[i].subtitle, style: context.tt.bodySmall),
+                    ]),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+      ]),
+    );
+  }
+}
+
+class _Event {
+  _Event(this.icon, this.color, this.title, this.subtitle, {this.onTap});
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final VoidCallback? onTap;
+}
+
+class _NotesPanel extends StatelessWidget {
+  const _NotesPanel({required this.txn});
+  final Txn txn;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (txn.notes.isNotEmpty) ...[
+            Text('Notes', style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text(txn.notes, style: context.tt.bodyMedium),
+          ],
+          if (txn.notes.isNotEmpty && txn.terms.isNotEmpty) const SizedBox(height: Space.md),
+          if (txn.terms.isNotEmpty) ...[
+            Text('Terms', style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text(txn.terms, style: context.tt.bodySmall),
+          ],
+        ]),
       );
 }
