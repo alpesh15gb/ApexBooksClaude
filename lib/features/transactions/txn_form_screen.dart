@@ -1417,7 +1417,7 @@ class _TotalBar extends StatelessWidget {
           OutlinedButton.icon(
             onPressed: saving ? null : onShare,
             icon: const Icon(Icons.ios_share, size: 18),
-            label: Text('Save & ${shareVerb.toLowerCase()}'),
+            label: Text(shareVerb == 'Save' ? 'Save & get PDF' : 'Save & share'),
           ),
           const SizedBox(width: Space.sm),
           FilledButton(
