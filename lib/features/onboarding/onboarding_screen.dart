@@ -12,6 +12,7 @@ import '../../ui/ui.dart';
 import '../../widgets/pickers.dart';
 import '../nav.dart';
 import '../settings/backup_screen.dart';
+import '../settings/vyapar_import_screen.dart';
 
 const businessTypes = ['Retail', 'Wholesale', 'Distributor', 'Manufacturer', 'Services', 'Other'];
 
@@ -206,6 +207,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   Future<void> _restore() async {
     await runRestore(context, ref, firstRun: true);
   }
+
+  void _vyapar() => push(context, const VyaparImportScreen(firstRun: true));
 
   // ---------------------------------------------------------------- layout
 
@@ -461,6 +464,14 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             ),
           ),
         ],
+        SizedBox(height: wide ? Space.xl : 0),
+        Center(
+          child: TextButton.icon(
+            onPressed: _vyapar,
+            icon: const Icon(Icons.move_down_rounded, size: 18),
+            label: const Text('Moving from Vyapar? Import your data'),
+          ),
+        ),
       ],
     );
   }

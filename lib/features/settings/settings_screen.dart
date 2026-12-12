@@ -17,6 +17,7 @@ import '../onboarding/business_form_screen.dart';
 import '../sharing/messages.dart';
 import 'backup_screen.dart';
 import 'invoice_templates.dart';
+import 'vyapar_import_screen.dart';
 
 /// Document types whose numbering the user can change.
 const numberedTypes = [
@@ -234,6 +235,13 @@ class _SettingsBody extends ConsumerWidget {
           subtitle: 'Back up and restore your books',
           onTap: () => push(context, const BackupScreen()),
           trailing: TextButton(onPressed: () => runBackup(context, ref), child: const Text('Back up')),
+        ),
+        _TileRow(
+          icon: Icons.move_down_rounded,
+          iconColor: AppColors.brand,
+          title: 'Import from Vyapar',
+          subtitle: 'Bring your business over from a Vyapar backup',
+          onTap: () => push(context, const VyaparImportScreen()),
         ),
       ],
     );

@@ -211,7 +211,7 @@ double cashEffect(Txn t) {
   if (!isActive(t)) return 0;
   final type = typeOf(t);
   if (type == TxnType.transfer || type.isDraftLike) return 0;
-  return round2(type.cashSign * (type.hasItems ? t.paid : t.total));
+  return round2(type.cashSign * cashAmount(t));
 }
 
 /// Signed sales value of a document: invoices add, credit notes subtract.
@@ -342,7 +342,7 @@ Insights buildInsights({
     if (!t.date.isBefore(monthStart)) {
       if (dateOnly(t.date) == today) salesToday += s;
       if (t.date.month == today.month && t.date.year == today.year) daily[t.date.day - 1] += s;
-      if (t.type == TxnType.paymentIn.name) received += t.total;
+      if (t.type == TxnType.paymentIn.name) received += cashAmount(t);
       if (t.type == TxnType.saleInvoice.name) received += t.paid;
     }
   }

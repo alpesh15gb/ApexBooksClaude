@@ -623,6 +623,10 @@ class _MoneyInfo extends StatelessWidget {
           if (type == TxnType.transfer) InfoRow('To', snapshot.accountById[txn.toAccountId]?.name ?? ''),
           if (type != TxnType.transfer && txn.paymentMode.isNotEmpty) InfoRow('Mode', txn.paymentMode),
           if (txn.taxable > 0 && txn.taxable != txn.total) InfoRow('Before tax', inr(txn.taxable)),
+          if (type.isPayment && txn.discount > 0) ...[
+            InfoRow(type == TxnType.paymentIn ? 'Received' : 'Paid', inr(cashAmount(txn))),
+            InfoRow(type == TxnType.paymentIn ? 'Discount allowed' : 'Discount received', inr(txn.discount)),
+          ],
           Divider(height: Space.xl, color: context.line),
           InfoRow('Amount', inr(txn.total), emphasis: true),
           const SizedBox(height: Space.sm),

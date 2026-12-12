@@ -22,6 +22,16 @@ double partyDelta(Txn t) {
   return type.partySign * amount;
 }
 
+/// Money that actually moved into or out of cash and bank for [t]. A
+/// payment can settle more than the money received when a discount was
+/// allowed on it (kept in [Txn.discount]).
+double cashAmount(Txn t) {
+  final type = typeOf(t);
+  if (type.hasItems) return t.paid;
+  if (type.isPayment) return round2(t.total - t.discount);
+  return t.total;
+}
+
 /// Change to the balance of account [accountId] caused by [t].
 double accountDelta(Txn t, int accountId) {
   if (!isActive(t)) return 0;
@@ -33,8 +43,7 @@ double accountDelta(Txn t, int accountId) {
     return d;
   }
   if (type.cashSign == 0 || t.accountId != accountId) return 0;
-  final amount = type.hasItems ? t.paid : t.total;
-  return type.cashSign * amount;
+  return type.cashSign * cashAmount(t);
 }
 
 Map<int, double> partyBalances(List<Party> parties, List<Txn> txns) {

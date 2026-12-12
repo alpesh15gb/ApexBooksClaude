@@ -9,6 +9,8 @@ import '../../pdf/pdf_actions.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/responsive.dart';
+import '../nav.dart';
+import 'vyapar_import_screen.dart';
 
 /// Makes a backup file and hands it to the user. Records the time when the
 /// user saved or shared it. Returns true on success.
@@ -209,8 +211,28 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
       ),
     );
 
-    final tips = FadeSlideIn(
+    final vyapar = FadeSlideIn(
       index: 3,
+      child: Panel(
+        onTap: () => push(context, const VyaparImportScreen()),
+        child: Row(children: [
+          const IconBadge(Icons.move_down_rounded, color: AppColors.brand),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Import from Vyapar', style: context.tt.titleMedium),
+              const SizedBox(height: 2),
+              Text('Bring parties, items, invoices and payments over from a Vyapar backup.',
+                  style: context.tt.bodySmall),
+            ]),
+          ),
+          Icon(Icons.chevron_right_rounded, color: context.cs.onSurfaceVariant),
+        ]),
+      ),
+    );
+
+    final tips = FadeSlideIn(
+      index: 4,
       child: Panel(
         elevated: false,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -235,14 +257,21 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
 
     return AppPage(
       title: 'Backup & restore',
-      subtitle: 'Keep a copy of your books safe',
+      subtitle: 'Keep a copy of your books safe, or bring them in',
       maxWidth: 980,
       children: [
         if (wide)
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(child: Column(children: [status, const SizedBox(height: Space.lg), included])),
             const SizedBox(width: Space.lg),
-            Expanded(child: Column(children: [restore, const SizedBox(height: Space.lg), tips])),
+            Expanded(
+                child: Column(children: [
+              restore,
+              const SizedBox(height: Space.lg),
+              vyapar,
+              const SizedBox(height: Space.lg),
+              tips,
+            ])),
           ])
         else ...[
           status,
@@ -250,6 +279,8 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
           included,
           const SizedBox(height: Space.lg),
           restore,
+          const SizedBox(height: Space.lg),
+          vyapar,
           const SizedBox(height: Space.lg),
           tips,
         ],
