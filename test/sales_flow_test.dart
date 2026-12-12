@@ -6,6 +6,8 @@ import 'package:apexbooks/data/txn_type.dart';
 import 'package:apexbooks/features/sales/sales_home.dart';
 import 'package:apexbooks/features/sales/sales_logic.dart';
 import 'package:apexbooks/features/transactions/doc_draft.dart';
+import 'package:apexbooks/features/transactions/payment_form_screen.dart';
+import 'package:apexbooks/features/transactions/transfer_form_screen.dart';
 import 'package:apexbooks/features/transactions/txn_detail_screen.dart';
 import 'package:apexbooks/features/transactions/txn_form_screen.dart';
 import 'package:apexbooks/ui/motion.dart';
@@ -175,30 +177,124 @@ void main() {
       await db.close();
     });
 
-    testWidgets('new invoice: pick a recent customer, quick add an item, see live total', (tester) async {
+    testWidgets('new invoice on desktop: type a customer, fill the grid, save', (tester) async {
       final db = memoryDb();
       await seed(db);
       await pumpScreen(tester, db, const TxnFormScreen(type: TxnType.saleInvoice),
-          size: const Size(800, 1600));
-      expect(find.text('New sale invoice'), findsNothing); // title uses the short label
-      expect(find.textContaining('Search or add a customer'), findsOneWidget);
-      expect(find.text('Add items'), findsWidgets);
+          size: const Size(1400, 1000));
+      expect(find.text('Sale'), findsWidgets);
+      expect(find.text('Customer *'), findsOneWidget);
+      expect(find.byKey(const Key('credit-cash')), findsOneWidget);
+      expect(find.byKey(const Key('add-row')), findsOneWidget);
 
-      // Recent customer chip.
-      await tester.tap(find.widgetWithText(ActionChip, 'Kaveri Stores'));
+      // Type ahead picks the customer; Karnataka customer, Maharashtra business.
+      await tester.enterText(find.byKey(const Key('party-field')), 'Kav');
       await tester.pumpAndSettle();
-      expect(find.text('IGST'), findsWidgets); // Karnataka customer, Maharashtra business
+      await tester.tap(find.text('Kaveri Stores').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('IGST'), findsWidgets);
+      expect(find.text('9876543210'), findsOneWidget);
 
-      // Quick add the recent item; 1 x 500 + 18% = 590.
-      await tester.tap(find.widgetWithText(ActionChip, 'Steel bottle'));
+      // Type in the first row and pick the item: 1 x 500 + 18% = 590.
+      await tester.enterText(find.byKey(const ValueKey('item-0')), 'Steel');
       await tester.pumpAndSettle();
-      expect(find.text('1. Steel bottle'), findsOneWidget);
+      await tester.tap(find.text('Steel bottle').last);
+      await tester.pumpAndSettle();
       expect(find.textContaining('590'), findsWidgets);
 
-      // Stepper doubles the line.
-      await tester.tap(find.byTooltip('More').first);
+      // Two of them.
+      await tester.enterText(find.byKey(const ValueKey('qty-0')), '2');
       await tester.pumpAndSettle();
       expect(find.textContaining('1,180'), findsWidgets);
+
+      await tester.tap(find.text('Save').last);
+      await tester.pumpAndSettle();
+      // The seeded invoices already sold more bottles than were stocked.
+      expect(find.text('Not enough stock'), findsOneWidget);
+      await tester.tap(find.text('Save anyway'));
+      await tester.pumpAndSettle();
+      final txns = await db.select(db.txns).get();
+      final saved = txns.firstWhere((t) => t.number == 3);
+      expect(saved.total, 1180);
+      expect(saved.igst, 180);
+      expect(saved.paid, 0);
+      expect(find.byType(TxnDetailScreen), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await db.close();
+    });
+
+    testWidgets('cash sale on desktop saves without a customer, fully received', (tester) async {
+      final db = memoryDb();
+      await seed(db);
+      await pumpScreen(tester, db, const TxnFormScreen(type: TxnType.saleInvoice),
+          size: const Size(1400, 1000));
+      await tester.tap(find.byKey(const Key('credit-cash')));
+      await tester.pumpAndSettle();
+      expect(find.text('Billing name'), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('item-0')), 'Delivery charge');
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('price-0')), '100');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save').last);
+      await tester.pumpAndSettle();
+      final saved = (await db.select(db.txns).get()).firstWhere((t) => t.number == 3);
+      expect(saved.partyId, isNull);
+      expect(saved.partyName, 'Cash sale');
+      expect(saved.total, saved.paid);
+      await tester.pumpWidget(const SizedBox());
+      await db.close();
+    });
+
+    testWidgets('new invoice on a phone uses item cards', (tester) async {
+      final db = memoryDb();
+      await seed(db);
+      await pumpScreen(tester, db, const TxnFormScreen(type: TxnType.saleInvoice),
+          size: const Size(400, 900));
+      expect(find.text('Customer *'), findsOneWidget);
+      expect(find.byKey(const Key('add-items')), findsOneWidget);
+      expect(find.byKey(const Key('add-row')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await db.close();
+    });
+
+    testWidgets('payment in on desktop: pick the customer, settle the oldest invoice', (tester) async {
+      final db = memoryDb();
+      await seed(db);
+      await pumpScreen(tester, db, const PaymentFormScreen(type: TxnType.paymentIn),
+          size: const Size(1400, 1000));
+      expect(find.text('Payment-In'), findsWidgets);
+      await tester.enterText(find.byKey(const Key('party-field')), 'Kav');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kaveri Stores').last);
+      await tester.pumpAndSettle();
+      expect(find.text('How this settles'), findsOneWidget);
+      await tester.tap(find.textContaining('Full due').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Cleared'), findsOneWidget);
+      await tester.tap(find.text('Save').last);
+      await tester.pumpAndSettle();
+      final pay = (await db.select(db.txns).get()).firstWhere((t) => t.type == 'paymentIn');
+      expect(pay.total, 1180);
+      await tester.pumpWidget(const SizedBox());
+      await db.close();
+    });
+
+    testWidgets('transfer on desktop moves cash into the bank', (tester) async {
+      final db = memoryDb();
+      await seed(db);
+      final cash = await db.cashAccountId();
+      final bank = await db.into(db.accounts).insert(AccountsCompanion.insert(name: 'HDFC Current'));
+      await pumpScreen(tester, db, const TransferFormScreen(), size: const Size(1400, 1000));
+      expect(find.text('Transfer'), findsWidgets);
+      expect(find.text('HDFC Current'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('transfer-amount')), '500');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Deposit').last);
+      await tester.pumpAndSettle();
+      final t = (await db.select(db.txns).get()).firstWhere((t) => t.type == 'transfer');
+      expect(t.total, 500);
+      expect(t.accountId, cash);
+      expect(t.toAccountId, bank);
       await tester.pumpWidget(const SizedBox());
       await db.close();
     });

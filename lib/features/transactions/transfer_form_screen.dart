@@ -1,5 +1,4 @@
 import 'package:drift/drift.dart' show Value;
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -12,9 +11,13 @@ import '../../widgets/common.dart';
 import '../cashbank/cash_bank_screen.dart' show AccountFormScreen;
 import '../nav.dart';
 import '../parties/money_kit.dart';
+import 'doc_form/doc_frame.dart';
+import 'txn_form_screen.dart' show formTitle;
 
 /// Move money between cash and bank accounts (deposit, withdrawal,
-/// transfer): pick the two account cards, swap them, enter the amount.
+/// transfer), laid out like the other documents: the two accounts on the
+/// top left with a swap button, number and date on the top right, the
+/// amount bottom right.
 class TransferFormScreen extends ConsumerStatefulWidget {
   const TransferFormScreen({super.key, this.editId, this.fromId, this.toId});
   final int? editId;
@@ -40,6 +43,7 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
   final _amount = TextEditingController();
   final _notes = TextEditingController();
   double _turns = 0;
+  bool _showNotes = false;
 
   @override
   void initState() {
@@ -75,6 +79,7 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
       _from = widget.fromId ?? await ref.read(databaseProvider).cashAccountId();
       _to = widget.toId ?? s.accounts.where((a) => a.id != _from).firstOrNull?.id;
     }
+    _showNotes = _notes.text.isNotEmpty;
     if (mounted) setState(() => _loading = false);
   }
 
@@ -84,43 +89,6 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
         _to = f;
         _turns += 0.5;
       });
-
-  Future<void> _pick(List<Account> accounts, bool from) async {
-    final a = await showModalBottomSheet<Account>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.lg),
-          children: [
-            Text(from ? 'Move money from' : 'Move money to', style: ctx.tt.titleMedium),
-            const SizedBox(height: Space.md),
-            for (final a in accounts)
-              ListRow(
-                title: a.name,
-                subtitle: accountCaption(a),
-                leading: IconBadge(accountIcon(a), color: a.kind == 'cash' ? AppColors.positive : AppColors.brand),
-                trailing: (from ? a.id == _from : a.id == _to)
-                    ? Icon(Icons.check_circle_rounded, color: ctx.cs.primary)
-                    : null,
-                onTap: () => Navigator.pop(ctx, a),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (a == null) return;
-    setState(() {
-      if (from) {
-        if (a.id == _to) _to = _from;
-        _from = a.id;
-      } else {
-        if (a.id == _from) _from = _to;
-        _to = a.id;
-      }
-    });
-  }
 
   Future<void> _save() async {
     if (_saving) return;
@@ -198,130 +166,158 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
             : from?.kind != 'cash' && to?.kind == 'cash'
                 ? 'Withdraw'
                 : 'Transfer';
-        int idx(Account? a) => a == null ? 0 : s.accounts.indexOf(a);
-        Widget slot(Account? a, bool isFrom) => a == null
-            ? Panel(
-                onTap: () => _pick(s.accounts, isFrom),
-                child: Row(children: [
-                  const Icon(Icons.add_card_rounded),
-                  const SizedBox(width: Space.md),
-                  Text(isFrom ? 'Choose where from' : 'Choose where to'),
-                ]),
-              )
-            : AccountCard(
-                account: a,
-                index: idx(a),
-                balance: s.accountBalance[a.id] ?? 0,
-                onTap: () => _pick(s.accounts, isFrom),
-              );
-
-        final content = ListView(
-          padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, Space.xxxl),
-          children: [
-            FadeSlideIn(
-              child: Text('From', style: context.tt.labelLarge?.copyWith(color: context.cs.onSurfaceVariant)),
+        Widget accountBox(String label, Account? a, bool isFrom, Key key) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: context.tt.labelLarge?.copyWith(color: context.cs.onSurfaceVariant)),
+                const SizedBox(height: Space.xs),
+                SmallDropdown<int>(
+                  key: key,
+                  value: a?.id ?? s.accounts.first.id,
+                  items: [for (final x in s.accounts) x.id],
+                  labelOf: (id) => s.accountById[id]?.name ?? '',
+                  onChanged: (id) => setState(() {
+                    if (isFrom) {
+                      if (id == _to) _to = _from;
+                      _from = id;
+                    } else {
+                      if (id == _from) _from = _to;
+                      _to = id;
+                    }
+                  }),
+                ),
+                if (a != null) ...[
+                  const SizedBox(height: Space.xs),
+                  Text('Balance ${inr(s.accountBalance[a.id] ?? 0)}', style: context.tt.bodySmall),
+                ],
+              ],
+            );
+        final swap = Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
+          child: AnimatedRotation(
+            turns: _turns,
+            duration: Motion.medium,
+            curve: Motion.curve,
+            child: IconButton.filledTonal(
+              tooltip: 'Swap accounts',
+              onPressed: _swap,
+              icon: const Icon(Icons.swap_horiz_rounded),
             ),
-            const SizedBox(height: Space.sm),
-            FadeSlideIn(child: slot(from, true)),
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: Space.sm),
-                child: AnimatedRotation(
-                  turns: _turns,
-                  duration: Motion.medium,
-                  curve: Motion.curve,
-                  child: IconButton.filledTonal(
-                    tooltip: 'Swap accounts',
-                    onPressed: _swap,
-                    icon: const Icon(Icons.swap_vert_rounded),
+          ),
+        );
+        final accounts = LayoutBuilder(builder: (context, c) {
+          final fromBox = accountBox('From account', from, true, const Key('transfer-from'));
+          final toBox = accountBox('To account', to, false, const Key('transfer-to'));
+          if (c.maxWidth < 520) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              fromBox,
+              Center(child: RotatedBox(quarterTurns: 1, child: swap)),
+              toBox,
+            ]);
+          }
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(width: 240, child: fromBox),
+            Padding(padding: const EdgeInsets.only(top: Space.lg), child: swap),
+            SizedBox(width: 240, child: toBox),
+          ]);
+        });
+
+        return DocFrame(
+          title: formTitle(TxnType.transfer),
+          type: TxnType.transfer,
+          onSave: _save,
+          trailing: [
+            if (widget.editId != null) ...[
+              Badge2('Editing $_prefix$_number', color: colorFor(TxnType.transfer)),
+              const SizedBox(width: Space.md),
+            ],
+          ],
+          bottomBar: DocActionBar(
+            total: amount,
+            caption: from == null || to == null ? verb : '$verb · ${from.name} to ${to.name}',
+            saving: _saving,
+            onSave: _save,
+            saveLabel: verb,
+          ),
+          children: [
+            DocTopSection(
+              left: accounts,
+              right: [
+                MetaRow(
+                  label: 'Transfer No.',
+                  child: DocNumberField(
+                    prefix: _prefix,
+                    number: _number,
+                    onChanged: (p, n) {
+                      _prefix = p;
+                      _number = n;
+                    },
                   ),
                 ),
-              ),
+                MetaRow(label: 'Date', child: MetaDate(value: _date, onChanged: (d) => setState(() => _date = d))),
+              ],
             ),
-            FadeSlideIn(
-              index: 1,
-              child: Text('To', style: context.tt.labelLarge?.copyWith(color: context.cs.onSurfaceVariant)),
-            ),
-            const SizedBox(height: Space.sm),
-            FadeSlideIn(index: 1, child: slot(to, false)),
             const SizedBox(height: Space.lg),
-            FadeSlideIn(
-              index: 2,
-              child: Panel(
-                padding: const EdgeInsets.fromLTRB(Space.lg, Space.xl, Space.lg, Space.lg),
-                child: Column(children: [
-                  AmountEntry(
-                    controller: _amount,
-                    autofocus: widget.editId == null,
-                    label: 'Amount',
-                    onChanged: (_) => setState(() {}),
-                    onSubmitted: (_) => _save(),
+            DocBottomSection(
+              addOns: [
+                AddOnSection(
+                  label: 'Add description',
+                  icon: Icons.notes_rounded,
+                  open: _showNotes,
+                  onOpen: () => setState(() => _showNotes = true),
+                  child: TextField(
+                    controller: _notes,
+                    decoration: boxDecoration(context, 'Description', hint: 'e.g. Cash deposit at branch'),
                   ),
+                ),
+              ],
+              totals: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  Expanded(
+                    child: Text('Amount', style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                  ),
+                  SizedBox(
+                    width: 180,
+                    child: TextField(
+                      key: const Key('transfer-amount'),
+                      controller: _amount,
+                      autofocus: widget.editId == null,
+                      textAlign: TextAlign.right,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w800, fontFeatures: tabular),
+                      decoration: metaDecoration(context, hint: '0'),
+                      onChanged: (_) => setState(() {}),
+                      onSubmitted: (_) => _save(),
+                    ),
+                  ),
+                ]),
+                if (available > 0.009) ...[
                   const SizedBox(height: Space.md),
-                  if (available > 0.009)
-                    QuickChip(
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: QuickChip(
                       label: 'All of ${inr(available)}',
                       icon: Icons.select_all_rounded,
                       onTap: () => setState(() => _amount.text = numInput(round2(available))),
                     ),
-                  if (short) ...[
-                    const SizedBox(height: Space.md),
-                    Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      const Icon(Icons.warning_amber_rounded, size: 18, color: AppColors.warning),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text('$fromName has only ${inr(available)}',
-                            style: context.tt.bodyMedium?.copyWith(color: AppColors.warning)),
-                      ),
-                    ]),
-                  ],
-                ]),
-              ),
-            ),
-            const SizedBox(height: Space.lg),
-            FadeSlideIn(
-              index: 3,
-              child: Panel(
-                child: Column(children: [
-                  DateField(label: 'Date', value: _date, onChanged: (d) => setState(() => _date = d ?? _date)),
-                  const SizedBox(height: Space.md),
-                  TextField(
-                    controller: _notes,
-                    decoration: const InputDecoration(labelText: 'Note (optional)', hintText: 'e.g. Cash deposit at branch'),
                   ),
-                ]),
-              ),
+                ],
+                if (short) ...[
+                  const SizedBox(height: Space.md),
+                  Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                    const Icon(Icons.warning_amber_rounded, size: 18, color: AppColors.warning),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text('$fromName has only ${inr(available)}',
+                          style: context.tt.bodyMedium?.copyWith(color: AppColors.warning)),
+                    ),
+                  ]),
+                ],
+                const Divider(height: Space.xl),
+                TotalLine('Total', inr(amount), strong: true),
+              ]),
             ),
           ],
-        );
-        final wide = MediaQuery.sizeOf(context).width >= 840;
-        return CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
-            const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _save,
-          },
-          child: Scaffold(
-            appBar: AppBar(title: Text(title)),
-            body: wide
-                ? Align(
-                    alignment: Alignment.topCenter,
-                    child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: content),
-                  )
-                : content,
-            bottomNavigationBar: StickyActionBar(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: GradientButton(
-                    label: amount > 0 ? '$verb ${inr(amount)}' : verb,
-                    icon: Icons.swap_horiz_rounded,
-                    expand: true,
-                    onPressed: _saving || amount <= 0 || from == null || to == null ? null : _save,
-                  ),
-                ),
-              ),
-            ),
-          ),
         );
       },
     );

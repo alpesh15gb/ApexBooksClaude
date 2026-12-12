@@ -1,5 +1,4 @@
 import 'package:drift/drift.dart' show Value;
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,13 +12,18 @@ import '../../widgets/common.dart';
 import '../parties/money_kit.dart';
 import '../parties/party_insights.dart';
 import '../sharing/share_actions.dart';
-import 'pickers.dart';
+import '../sales/sales_logic.dart';
+import 'doc_form/doc_frame.dart';
+import 'doc_form/party_field.dart';
+import 'txn_form_screen.dart' show formTitle;
 
 /// Payment In (from customers) or Payment Out (to suppliers).
 ///
-/// Big amount entry, mode chips, account cards, and a live preview of how
-/// the payment settles open invoices (oldest first, the way the books do
-/// it). After saving, a receipt can go out on WhatsApp.
+/// Laid out like the other documents: party on the top left, receipt
+/// number and date on the top right, how the payment settles open invoices
+/// (oldest first, the way the books do it) across the page, payment type
+/// and description bottom left, the amount bottom right. After saving, a
+/// receipt can go out on WhatsApp.
 class PaymentFormScreen extends ConsumerStatefulWidget {
   const PaymentFormScreen({super.key, required this.type, this.editId, this.partyId, this.amount, this.note});
 
@@ -53,6 +57,8 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
   final _ref = TextEditingController();
   final _notes = TextEditingController();
   final _amountFocus = FocusNode();
+  final _partyText = TextEditingController();
+  bool _showNotes = false;
   int? _accountId;
   String _mode = 'Cash';
   double _originalAmount = 0;
@@ -77,6 +83,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
     _ref.dispose();
     _notes.dispose();
     _amountFocus.dispose();
+    _partyText.dispose();
     super.dispose();
   }
 
@@ -111,6 +118,10 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
         _mode = last.paymentMode;
       }
     }
+    if (_partyId != null) {
+      _partyText.text = (await ref.read(partyRepoProvider).byId(_partyId!))?.name ?? '';
+    }
+    _showNotes = _notes.text.isNotEmpty;
     if (!mounted) return;
     setState(() => _loading = false);
     if (_partyId != null && widget.amount == null && !_editing) _amountFocus.requestFocus();
@@ -145,14 +156,6 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
         _mode = 'UPI';
       }
     });
-  }
-
-  Future<void> _chooseParty() async {
-    final pick = await showPartyPicker(context, type: type);
-    if (pick?.partyId != null) {
-      setState(() => _partyId = pick!.partyId);
-      _amountFocus.requestFocus();
-    }
   }
 
   /// Saves and returns the saved party, or null when something is missing.
@@ -264,6 +267,8 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
       setState(() {
         _number = next;
         _partyId = null;
+        _partyText.clear();
+        _showNotes = false;
         _amount.clear();
         _ref.clear();
         _notes.clear();
@@ -312,9 +317,9 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final title = '${_editing ? 'Edit' : 'New'} ${_in ? 'payment in' : 'payment out'}';
     if (_loading) {
-      return Scaffold(appBar: AppBar(title: Text(title)), body: const SkeletonList(header: false, count: 5));
+      return Scaffold(
+          appBar: AppBar(title: Text(formTitle(type))), body: const SkeletonList(header: false, count: 5));
     }
     final snap = ref.watch(snapshotProvider);
     return AsyncBody(
@@ -322,278 +327,258 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
       builder: (s) {
         final lines = _openLines(s);
         final plan = allocateOldestFirst(_value, [for (final l in lines) l.due]);
-        final wide = MediaQuery.sizeOf(context).width >= 840;
-        final content = ListView(
-          padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, Space.xxxl),
+        final party = _partyId == null ? null : s.partyById[_partyId];
+        final after = _balanceAfter(s);
+        final ready = _partyId != null && _value > 0 && !_saving;
+        return DocFrame(
+          title: formTitle(type),
+          type: type,
+          onSave: () => _save(s),
+          trailing: [
+            if (_editing) ...[
+              Badge2('Editing $_prefix$_number', color: colorFor(type)),
+              const SizedBox(width: Space.md),
+            ],
+          ],
+          bottomBar: DocActionBar(
+            total: _value,
+            caption: party == null || _value <= 0 ? (_in ? 'Amount received' : 'Amount paid') : _afterText(after),
+            captionColor: party == null || _value <= 0 ? null : balanceColor(context, after),
+            saving: _saving,
+            onSave: () => _save(s),
+            onShare: ready ? () => _save(s, share: true) : null,
+            shareLabel: 'WhatsApp',
+            saveLabel: _editing ? 'Save changes' : 'Save',
+          ),
           children: [
-            FadeSlideIn(child: _partyCard(s)),
-            const SizedBox(height: Space.lg),
-            FadeSlideIn(index: 1, child: _amountCard(s, lines)),
-            const SizedBox(height: Space.lg),
-            FadeSlideIn(index: 2, child: _methodCard(s)),
+            DocTopSection(
+              left: _partyBlock(s, party),
+              right: [
+                MetaRow(
+                  label: 'Receipt No.',
+                  child: DocNumberField(
+                    prefix: _prefix,
+                    number: _number,
+                    onChanged: (p, n) {
+                      _prefix = p;
+                      _number = n;
+                    },
+                  ),
+                ),
+                MetaRow(
+                  label: 'Date',
+                  child: MetaDate(value: _date, onChanged: (d) => setState(() => _date = d)),
+                ),
+              ],
+            ),
             if (lines.isNotEmpty) ...[
               const SizedBox(height: Space.lg),
-              FadeSlideIn(index: 3, child: _settlement(lines, plan)),
+              DocCard(child: _settlement(lines, plan)),
             ],
             const SizedBox(height: Space.lg),
-            FadeSlideIn(index: 4, child: _moreCard()),
-          ],
-        );
-        return CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.keyS, control: true): () => _save(s),
-            const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () => _save(s),
-          },
-          child: Scaffold(
-            appBar: AppBar(
-              title: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title),
-                Text('$_prefix$_number · ${dateFmt(_date)}', style: context.tt.bodySmall),
-              ]),
+            DocBottomSection(
+              addOns: [
+                _methodBlock(s),
+                AddOnSection(
+                  label: 'Add description',
+                  icon: Icons.notes_rounded,
+                  open: _showNotes,
+                  onOpen: () => setState(() => _showNotes = true),
+                  child: TextField(
+                    key: const Key('payment-notes'),
+                    controller: _notes,
+                    minLines: 2,
+                    maxLines: 4,
+                    decoration: boxDecoration(context, 'Description'),
+                  ),
+                ),
+              ],
+              totals: _amountBlock(s, lines),
             ),
-            body: wide
-                ? Align(
-                    alignment: Alignment.topCenter,
-                    child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: content),
-                  )
-                : content,
-            bottomNavigationBar: _bottomBar(s),
-          ),
+          ],
         );
       },
     );
   }
 
-  Widget _partyCard(BooksSnapshot s) {
-    final party = _partyId == null ? null : s.partyById[_partyId];
-    if (party == null) {
-      return Panel(
-        onTap: _chooseParty,
-        child: Row(children: [
-          IconBadge(Icons.person_add_alt_1_rounded, color: context.cs.primary, size: 44),
-          const SizedBox(width: Space.md),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(_in ? 'Who paid you?' : 'Who did you pay?', style: context.tt.titleMedium),
-              Text(_in ? 'Choose a customer' : 'Choose a supplier', style: context.tt.bodySmall),
-            ]),
-          ),
-          Icon(Icons.chevron_right_rounded, color: context.cs.onSurfaceVariant),
-        ]),
-      );
-    }
-    final bal = s.partyBalance[party.id] ?? 0;
-    return Panel(
-      onTap: _chooseParty,
-      child: Row(children: [
-        InitialsAvatar(party.name, radius: 22),
-        const SizedBox(width: Space.md),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(_in ? 'Received from' : 'Paid to', style: context.tt.bodySmall),
-            Text(party.name, style: context.tt.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-            Text(balanceSentence(bal),
-                style: context.tt.bodySmall?.copyWith(color: balanceColor(context, bal), fontWeight: FontWeight.w600)),
-          ]),
-        ),
-        TextButton(onPressed: _chooseParty, child: const Text('Change')),
-      ]),
+  Widget _partyBlock(BooksSnapshot s, Party? party) {
+    final bal = party == null ? 0.0 : (s.partyBalance[party.id] ?? 0);
+    final recent = recentPartyIds(s.txns, type.side, limit: 6);
+    final parties = [
+      for (final id in recent) ?s.partyById[id],
+      ...s.parties.where((p) => !recent.contains(p.id)),
+    ];
+    final field = PartyField(
+      label: _in ? 'Customer *' : 'Supplier *',
+      controller: _partyText,
+      parties: parties,
+      balances: s.partyBalance,
+      side: type.side,
+      selected: party,
+      onTyped: (v) {
+        if (party != null && v.trim() != party.name) setState(() => _partyId = null);
+      },
+      onPicked: (p) => _setParty(p),
+      onAdded: (id) async {
+        final p = await ref.read(partyRepoProvider).byId(id);
+        if (p != null && mounted) _setParty(p);
+      },
     );
-  }
-
-  Widget _amountCard(BooksSnapshot s, List<_DueLine> lines) {
-    final full = lines.fold<double>(0, (a, l) => a + l.due);
-    final party = _partyId == null ? null : s.partyById[_partyId];
-    final after = _balanceAfter(s);
-    final color = _in ? AppColors.positive : AppColors.negative;
-    return Panel(
-      padding: const EdgeInsets.fromLTRB(Space.lg, Space.xl, Space.lg, Space.lg),
-      child: Column(children: [
-        AmountEntry(
-          controller: _amount,
-          focusNode: _amountFocus,
-          color: _value > 0 ? color : null,
-          label: _in ? 'Amount received' : 'Amount paid',
-          onChanged: (_) => setState(() {}),
-          onSubmitted: (_) => _save(s),
-        ),
-        const SizedBox(height: Space.md),
-        if (full > 0.009 || lines.length > 1)
-          Wrap(alignment: WrapAlignment.center, spacing: Space.sm, runSpacing: Space.sm, children: [
-            if (full > 0.009)
-              QuickChip(
-                label: 'Full due ${inr(full)}',
-                icon: Icons.done_all_rounded,
-                onTap: () => _setAmount(full),
-              ),
-            if (lines.length > 1)
-              QuickChip(
-                label: 'Oldest ${inr(lines.first.due)}',
-                icon: Icons.history_rounded,
-                onTap: () => _setAmount(lines.first.due),
-              ),
-          ]),
-        if (party != null && _value > 0) ...[
+    final phone = InputDecorator(
+      decoration: boxDecoration(context, 'Phone No.'),
+      child: Text(party?.phone ?? '', style: context.tt.bodyLarge),
+    );
+    return LayoutBuilder(builder: (context, c) {
+      final row = c.maxWidth >= 520;
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (row)
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(width: (c.maxWidth * 0.55).clamp(260.0, 380.0), child: field),
+            const SizedBox(width: Space.md),
+            SizedBox(width: (c.maxWidth * 0.35).clamp(160.0, 220.0), child: phone),
+          ])
+        else ...[
+          field,
           const SizedBox(height: Space.md),
-          AnimatedSwitcher(
-            duration: Motion.fast,
-            child: Text(
-              _afterText(after),
-              key: ValueKey(after),
-              style: context.tt.bodyMedium?.copyWith(color: balanceColor(context, after), fontWeight: FontWeight.w600),
-            ),
-          ),
+          phone,
         ],
-      ]),
-    );
+        if (party != null) ...[
+          const SizedBox(height: Space.sm),
+          Text(balanceSentence(bal),
+              style: context.tt.bodySmall?.copyWith(color: balanceColor(context, bal), fontWeight: FontWeight.w600)),
+        ],
+      ]);
+    });
   }
 
-  Widget _methodCard(BooksSnapshot s) {
-    final accounts = s.accounts;
-    return Panel(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(_in ? 'Received by' : 'Paid by', style: context.tt.titleMedium),
-        const SizedBox(height: Space.md),
-        ModeChips(modes: paymentModes, selected: _mode, onSelected: (m) => _pickMode(m, s)),
-        const SizedBox(height: Space.lg),
-        Text(_in ? 'Into account' : 'From account', style: context.tt.labelLarge),
-        const SizedBox(height: Space.sm),
+  void _setParty(Party p) {
+    setState(() {
+      _partyId = p.id;
+      _partyText.text = p.name;
+    });
+    _amountFocus.requestFocus();
+  }
+
+  Widget _amountBlock(BooksSnapshot s, List<_DueLine> lines) {
+    final full = lines.fold<double>(0, (a, l) => a + l.due);
+    final color = _in ? AppColors.positive : AppColors.negative;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(
+          child: Text(_in ? 'Received' : 'Paid',
+              style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+        ),
         SizedBox(
-          height: 112,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: accounts.length,
-            separatorBuilder: (_, _) => const SizedBox(width: Space.sm),
-            itemBuilder: (_, i) {
-              final a = accounts[i];
-              return SizedBox(
-                width: 200,
-                child: AccountCard(
-                  account: a,
-                  index: i,
-                  balance: s.accountBalance[a.id] ?? 0,
-                  compact: true,
-                  selected: a.id == _accountId,
-                  onTap: () => _pickAccount(a),
-                ),
-              );
+          width: 180,
+          child: TextField(
+            key: const Key('payment-amount'),
+            controller: _amount,
+            focusNode: _amountFocus,
+            textAlign: TextAlign.right,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: context.tt.titleLarge?.copyWith(
+                fontWeight: FontWeight.w800, fontFeatures: tabular, color: _value > 0 ? color : null),
+            decoration: metaDecoration(context, hint: '0'),
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _save(s),
+          ),
+        ),
+      ]),
+      if (full > 0.009 || lines.length > 1) ...[
+        const SizedBox(height: Space.md),
+        Wrap(alignment: WrapAlignment.end, spacing: Space.sm, runSpacing: Space.sm, children: [
+          if (full > 0.009)
+            QuickChip(label: 'Full due ${inr(full)}', icon: Icons.done_all_rounded, onTap: () => _setAmount(full)),
+          if (lines.length > 1)
+            QuickChip(
+              label: 'Oldest ${inr(lines.first.due)}',
+              icon: Icons.history_rounded,
+              onTap: () => _setAmount(lines.first.due),
+            ),
+        ]),
+      ],
+      const Divider(height: Space.xl),
+      TotalLine('Total', inr(_value), strong: true),
+    ]);
+  }
+
+  Widget _methodBlock(BooksSnapshot s) {
+    final accounts = s.accounts;
+    final account = s.accountById[_accountId];
+    final muted = context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant);
+    Widget row(String label, Widget child) => Padding(
+          padding: const EdgeInsets.only(bottom: Space.sm),
+          child: Row(children: [
+            SizedBox(width: 120, child: Text(label, style: muted)),
+            Flexible(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 260), child: child)),
+          ]),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (accounts.isNotEmpty)
+        row(
+          'Payment type',
+          SmallDropdown<int>(
+            key: const Key('payment-account'),
+            value: account?.id ?? accounts.first.id,
+            items: [for (final a in accounts) a.id],
+            labelOf: (id) => s.accountById[id]?.name ?? '',
+            onChanged: (id) {
+              final a = s.accountById[id];
+              if (a != null) _pickAccount(a);
             },
           ),
         ),
-        if (_mode != 'Cash') ...[
-          const SizedBox(height: Space.lg),
-          TextField(
-            controller: _ref,
-            decoration: InputDecoration(
-              labelText: switch (_mode) {
-                'Cheque' => 'Cheque number',
-                'UPI' => 'UPI reference (optional)',
-                'Card' => 'Card last 4 digits (optional)',
-                _ => 'UTR or reference (optional)',
-              },
-              prefixIcon: Icon(modeIcon(_mode)),
-            ),
-          ),
-        ],
-      ]),
-    );
+      row(
+        'Mode',
+        SmallDropdown<String>(
+          key: const Key('payment-mode'),
+          value: _mode,
+          items: paymentModes,
+          labelOf: (m) => m,
+          onChanged: (m) => _pickMode(m, s),
+        ),
+      ),
+      if (_mode != 'Cash')
+        row(
+          switch (_mode) {
+            'Cheque' => 'Cheque No.',
+            'Card' => 'Card last 4',
+            _ => 'Reference No.',
+          },
+          MetaText(controller: _ref, hint: 'Optional', fieldKey: const Key('payment-ref')),
+        ),
+    ]);
   }
 
   Widget _settlement(List<_DueLine> lines, AllocationPlan plan) {
     final dues = [for (final l in lines) l.due];
-    return Panel(
-      padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.lg, Space.md),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Expanded(child: Text('How this settles', style: context.tt.titleMedium)),
-          if (plan.cleared > 0)
-            Badge2('${plan.cleared} cleared', color: AppColors.positive, icon: Icons.check_rounded),
-        ]),
-        const SizedBox(height: 2),
-        Text('Oldest dues are settled first. Tap a row to pay everything up to it.', style: context.tt.bodySmall),
-        const SizedBox(height: Space.sm),
-        for (var i = 0; i < lines.length; i++)
-          _AllocationRow(
-            line: lines[i],
-            allocation: plan.rows[i],
-            onTap: () => _setAmount(amountToClearThrough(dues, i)),
-          ),
-        if (plan.advance > 0.009)
-          Padding(
-            padding: const EdgeInsets.only(top: Space.sm),
-            child: Row(children: [
-              const Icon(Icons.savings_outlined, size: 18, color: AppColors.accent),
-              const SizedBox(width: Space.sm),
-              Expanded(
-                child: Text('${inr(plan.advance)} stays as an advance',
-                    style: context.tt.bodyMedium?.copyWith(color: AppColors.accent, fontWeight: FontWeight.w600)),
-              ),
-            ]),
-          ),
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(child: Text('How this settles', style: context.tt.titleMedium)),
+        if (plan.cleared > 0) Badge2('${plan.cleared} cleared', color: AppColors.positive, icon: Icons.check_rounded),
       ]),
-    );
-  }
-
-  Widget _moreCard() => Panel(
-        padding: EdgeInsets.zero,
-        child: Theme(
-          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-          child: ExpansionTile(
-            initiallyExpanded: _notes.text.isNotEmpty,
-            tilePadding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-            childrenPadding: const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.lg),
-            shape: const RoundedRectangleBorder(side: BorderSide.none),
-            collapsedShape: const RoundedRectangleBorder(side: BorderSide.none),
-            title: Text('More details', style: context.tt.titleMedium),
-            subtitle: Text('Date and notes', style: context.tt.bodySmall),
-            children: [
-              DateField(label: 'Date', value: _date, onChanged: (d) => setState(() => _date = d ?? _date)),
-              const SizedBox(height: Space.md),
-              TextField(
-                controller: _notes,
-                minLines: 1,
-                maxLines: 3,
-                decoration: const InputDecoration(labelText: 'Notes'),
-              ),
-            ],
-          ),
+      const SizedBox(height: 2),
+      Text('Oldest dues are settled first. Tap a row to pay everything up to it.', style: context.tt.bodySmall),
+      const SizedBox(height: Space.sm),
+      for (var i = 0; i < lines.length; i++)
+        _AllocationRow(
+          line: lines[i],
+          allocation: plan.rows[i],
+          onTap: () => _setAmount(amountToClearThrough(dues, i)),
         ),
-      );
-
-  Widget _bottomBar(BooksSnapshot s) {
-    final ready = _partyId != null && _value > 0 && !_saving;
-    final party = _partyId == null ? null : s.partyById[_partyId];
-    return StickyActionBar(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
+      if (plan.advance > 0.009)
+        Padding(
+          padding: const EdgeInsets.only(top: Space.sm),
           child: Row(children: [
-            Expanded(
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(
-                  party == null ? (_in ? 'Receiving' : 'Paying') : (_in ? 'From ${party.name}' : 'To ${party.name}'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.tt.bodySmall,
-                ),
-                MoneyText(inr(_value), size: 22),
-              ]),
-            ),
-            IconButton.outlined(
-              tooltip: 'Save and share on WhatsApp',
-              onPressed: ready ? () => _save(s, share: true) : null,
-              icon: const Icon(Icons.chat_rounded),
-            ),
+            const Icon(Icons.savings_outlined, size: 18, color: AppColors.accent),
             const SizedBox(width: Space.sm),
-            GradientButton(
-              label: _editing ? 'Save changes' : 'Save',
-              icon: Icons.check_rounded,
-              onPressed: ready ? () => _save(s) : null,
+            Expanded(
+              child: Text('${inr(plan.advance)} stays as an advance',
+                  style: context.tt.bodyMedium?.copyWith(color: AppColors.accent, fontWeight: FontWeight.w600)),
             ),
           ]),
         ),
-      ),
-    );
+    ]);
   }
 }
 
@@ -638,7 +623,7 @@ class _AllocationRow extends StatelessWidget {
             Expanded(child: ProgressBar(value: a.due <= 0 ? 0 : a.applied / a.due, color: color, height: 5)),
             const SizedBox(width: Space.sm),
             SizedBox(
-              width: 120,
+              width: 200,
               child: Text(status,
                   textAlign: TextAlign.right,
                   style: context.tt.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w700)),

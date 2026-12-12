@@ -100,6 +100,17 @@ class BillAttachments {
     return n;
   }
 
+  /// Lets the user pick photos ([images]) or documents without attaching
+  /// them yet; a form attaches them once the document is saved.
+  static Future<List<PendingFile>> pick({required bool images}) async {
+    final files = await FilePicker.pickFiles(
+      dialogTitle: images ? 'Add image' : 'Add document',
+      type: FileType.custom,
+      allowedExtensions: images ? const ['jpg', 'jpeg', 'png', 'webp', 'heic'] : const ['pdf'],
+    );
+    return [for (final f in files) PendingFile(f.name, await f.readAsBytes())];
+  }
+
   /// Opens a file with the system viewer, or the share sheet on phones.
   static Future<void> open(File f) async {
     if (Platform.isAndroid || Platform.isIOS) {
@@ -109,6 +120,16 @@ class BillAttachments {
     await launchUrl(Uri.file(f.path));
   }
 }
+
+/// A file picked in a form, attached when the document is saved.
+class PendingFile {
+  PendingFile(this.name, this.bytes);
+  final String name;
+  final List<int> bytes;
+}
+
+/// Refreshes attachment lists after a form attached or removed files.
+void refreshAttachments(WidgetRef ref) => ref.read(_attachmentTick.notifier).bump();
 
 /// Bumped after an attachment is added or removed, so lists refresh.
 class _AttachmentTick extends Notifier<int> {
@@ -146,9 +167,10 @@ Future<void> attachBill(BuildContext context, WidgetRef ref, int txnId) async {
 /// Area 2 owns this widget; the document detail screen can embed it for
 /// purchase bills (see the PR notes).
 class BillAttachmentsPanel extends ConsumerWidget {
-  const BillAttachmentsPanel({super.key, required this.txnId, this.compact = false});
+  const BillAttachmentsPanel({super.key, required this.txnId, this.compact = false, this.title = 'Supplier bill'});
   final int txnId;
   final bool compact;
+  final String title;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -162,7 +184,7 @@ class BillAttachmentsPanel extends ConsumerWidget {
           const SizedBox(width: Space.md),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Supplier bill', style: context.tt.titleSmall),
+              Text(title, style: context.tt.titleSmall),
               Text(
                 files.isEmpty
                     ? 'Keep a photo or PDF of the bill with this entry'

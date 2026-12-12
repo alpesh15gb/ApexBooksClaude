@@ -124,28 +124,20 @@ void main() {
     final db = memoryDb();
     await seed(db);
     await db.cashAccountId();
-    await pumpScreen(tester, db, const ExpenseFormScreen(type: TxnType.expense));
+    await pumpScreen(tester, db, const ExpenseFormScreen(type: TxnType.expense), size: const Size(1400, 1000));
 
-    await tester.enterText(find.byKey(const Key('expense-amount')), '1180');
-    await tester.scrollUntilVisible(find.text('Rent'), 200, scrollable: find.byType(Scrollable).first);
-    await tester.tap(find.text('Rent').first);
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('More details'), 200, scrollable: find.byType(Scrollable).first);
-    await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('More details'));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Amount includes GST'), 200, scrollable: find.byType(Scrollable).first);
-    await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Amount includes GST'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('18%'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('18%'));
-    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Rent'));
+    await settle(tester);
+    // Prices in an expense include GST by default: 1180 at 18% is 1000 + 180.
+    await tester.enterText(find.byKey(const ValueKey('price-0')), '1180');
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('tax-0')));
+    await settle(tester);
+    await tester.tap(find.text('GST 18%').last);
+    await settle(tester);
+    expect(find.text('₹90.00'), findsNWidgets(2)); // CGST + SGST
 
-    await tester.tap(find.text('Save'));
+    await tester.tap(find.text('Save').last);
     await settle(tester);
 
     final saved = (await TxnRepo(db).byType(TxnType.expense)).firstWhere((t) => t.total == 1180);

@@ -105,7 +105,7 @@ class _Detail extends ConsumerWidget {
             'and updates balances and stock.');
     if (!ok) return;
     await ref.read(txnRepoProvider).delete(t.id);
-    if (type.side == TxnSide.purchase) await BillAttachments.clear(t.id);
+    await BillAttachments.clear(t.id);
     if (!context.mounted) return;
     if (embedded) {
       onClosed?.call();
@@ -230,6 +230,10 @@ class _Detail extends ConsumerWidget {
           ],
           if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder) ...[
             BillAttachmentsPanel(txnId: t.id),
+            const SizedBox(height: Space.lg),
+          ] else if (BillAttachments.supported &&
+              (ref.watch(billAttachmentsProvider(t.id)).value ?? const []).isNotEmpty) ...[
+            BillAttachmentsPanel(txnId: t.id, title: 'Images and documents'),
             const SizedBox(height: Space.lg),
           ],
           if (t.notes.isNotEmpty || t.terms.isNotEmpty) _NotesPanel(txn: t),

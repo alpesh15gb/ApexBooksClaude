@@ -10,7 +10,6 @@ import '../../data/repos.dart';
 import '../../data/txn_type.dart';
 import '../../pdf/pdf_actions.dart' show shareVerb;
 import '../../ui/ui.dart';
-import '../../widgets/responsive.dart';
 import '../transactions/txn_form_screen.dart';
 import 'doc_actions.dart';
 import 'sales_logic.dart';
@@ -124,7 +123,7 @@ class _SavedSheet extends ConsumerWidget {
                   nav.pop();
                   // Replace the detail screen with a fresh form.
                   nav.pushReplacement(MaterialPageRoute<void>(
-                      builder: (_) => WideFrame(child: TxnFormScreen(type: type))));
+                      builder: (_) => TxnFormScreen(type: type)));
                 },
               ),
             ),

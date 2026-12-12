@@ -10,16 +10,19 @@ import '../../data/providers.dart';
 import '../../data/txn_type.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
-import '../../widgets/pickers.dart';
 import '../purchases/purchase_logic.dart';
-import 'pickers.dart';
+import '../sales/sales_logic.dart';
+import 'doc_draft.dart';
+import 'doc_form/doc_frame.dart';
+import 'doc_form/line_grid.dart';
+import 'doc_form/party_field.dart';
+import 'txn_form_screen.dart' show formTitle;
 
-/// Quick Expense or Other Income entry (area 2).
-///
-/// Amount first in large type, category chips (most recent first, add a new
-/// one inline), the account it was paid from as tappable cards, and the rest
-/// (paid to, GST split, notes, entry number) under "More details".
-/// Ctrl S saves on desktop.
+/// Expense or Other Income entry, laid out like the other documents:
+/// category and party on the top left, number and date on the top right,
+/// a grid of what was paid for (particulars, quantity, price, GST, amount),
+/// payment type and description bottom left, totals bottom right.
+/// Ctrl S saves.
 class ExpenseFormScreen extends ConsumerStatefulWidget {
   const ExpenseFormScreen({super.key, required this.type, this.editId});
   final TxnType type;
@@ -32,158 +35,164 @@ class ExpenseFormScreen extends ConsumerStatefulWidget {
 class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   bool _loading = true;
   bool _saving = false;
+  String _ownState = '';
   String _prefix = '';
   int _number = 1;
   DateTime _date = dateOnly(DateTime.now());
-  String _category = '';
-  final _amount = TextEditingController();
-  final _paidTo = TextEditingController();
+  final _category = TextEditingController();
+  final _categoryFocus = FocusNode();
+  final _party = TextEditingController();
   final _notes = TextEditingController();
-  final _newCategory = TextEditingController();
-  final _amountFocus = FocusNode();
-  bool _addingCategory = false;
+  bool _showNotes = false;
   int? _accountId;
   String _mode = 'Cash';
   int? _partyId;
-  String _partyGstin = '';
-  bool _gst = false;
-  double _rate = 18;
   bool _interState = false;
-  bool _more = false;
+  bool _priceIncl = true;
+  final List<LineDraft> _lines = [];
+  int _formKey = 0;
 
   TxnType get type => widget.type;
   bool get isExpense => type == TxnType.expense;
-  double get _amountValue => parseAmount(_amount.text);
 
   @override
   void initState() {
     super.initState();
-    _amount.addListener(() => setState(() {}));
     _init();
   }
 
   @override
   void dispose() {
-    for (final c in [_amount, _paidTo, _notes, _newCategory]) {
+    for (final c in [_category, _party, _notes]) {
       c.dispose();
     }
-    _amountFocus.dispose();
+    _categoryFocus.dispose();
     super.dispose();
   }
+
+  LineDraft _blank() => LineDraft(name: '', qty: 0, priceIncludesTax: _priceIncl);
 
   Future<void> _init() async {
     final prefs = await ref.read(prefsProvider.future);
     final repo = ref.read(txnRepoProvider);
+    _ownState = (await ref.read(businessProvider.future)).stateCode;
     _accountId = await ref.read(databaseProvider).cashAccountId();
     if (widget.editId != null) {
-      final t = (await repo.load(widget.editId!))!.txn;
+      final doc = (await repo.load(widget.editId!))!;
+      final t = doc.txn;
       _prefix = t.prefix;
       _number = t.number;
       _date = t.date;
-      _category = t.category;
-      _amount.text = numInput(t.total);
-      _paidTo.text = t.partyName;
+      _category.text = t.category;
+      _party.text = t.partyName;
       _partyId = t.partyId;
-      _partyGstin = t.partyGstin;
       _notes.text = t.notes;
       _accountId = t.accountId ?? _accountId;
       _mode = t.paymentMode;
-      final tax = t.cgst + t.sgst + t.igst;
-      if (tax > 0 && t.taxable > 0) {
-        _gst = true;
-        _interState = t.igst > 0;
-        final r = tax / t.taxable * 100;
-        _rate = gstRates.reduce((a, b) => (a - r).abs() <= (b - r).abs() ? a : b);
+      _interState = t.igst > 0 || t.interState;
+      if (doc.lines.isNotEmpty) {
+        _lines.addAll(doc.lines.map(LineDraft.fromLine));
+        _priceIncl = _lines.every((l) => l.priceIncludesTax);
+      } else {
+        // Older entries keep one amount with an optional GST split: show it
+        // as one line so it can be edited the same way.
+        final tax = t.cgst + t.sgst + t.igst;
+        var rate = 0.0;
+        if (tax > 0 && t.taxable > 0) {
+          final r = tax / t.taxable * 100;
+          rate = gstRates.reduce((a, b) => (a - r).abs() <= (b - r).abs() ? a : b);
+        }
+        _lines.add(LineDraft(
+          name: t.category.isEmpty ? type.shortLabel : t.category,
+          qty: 1,
+          rate: t.total,
+          taxRate: rate,
+          priceIncludesTax: true,
+        ));
       }
-      _more = _paidTo.text.isNotEmpty || _notes.text.isNotEmpty || _gst;
     } else {
       _prefix = prefs.prefixFor(type);
       _number = await repo.nextNumber(type);
-      // Start from the account and mode used last time.
       final last = (await repo.byType(type)).firstOrNull;
       if (last != null) {
         _accountId = last.accountId ?? _accountId;
         _mode = last.paymentMode;
       }
     }
+    if (_lines.isEmpty) _lines.addAll([_blank(), _blank()]);
+    _showNotes = _notes.text.isNotEmpty;
     if (mounted) setState(() => _loading = false);
   }
 
-  Future<void> _pickParty(BooksSnapshot s) async {
-    final pick = await showPartyPicker(context, type: TxnType.purchaseBill);
-    if (pick == null || pick.partyId == null) return;
-    final p = s.partyById[pick.partyId];
-    if (p == null) return;
+  List<LineDraft> get _realLines => [for (final l in _lines) if (!l.isBlank) l];
+
+  DocTotals get _totals => totalsFor(_realLines, interState: _interState, roundOff: false);
+
+  void _setPriceMode(bool incl) {
     setState(() {
-      _partyId = p.id;
-      _paidTo.text = p.name;
-      _partyGstin = p.gstin;
-      if (p.stateCode.isNotEmpty) {
-        final own = ref.read(businessProvider).value?.stateCode ?? '';
-        _interState = own.isNotEmpty && own != p.stateCode;
+      _priceIncl = incl;
+      for (final l in _lines) {
+        l.priceIncludesTax = incl;
       }
     });
   }
 
-  Future<void> _pickCategoryFromAll(List<String> options) async {
-    final picked = await showSearchPicker<String>(
-      context,
-      title: 'Category',
-      options: options,
-      labelOf: (c) => c,
-      selected: _category,
-    );
-    if (picked != null) setState(() => _category = picked);
-  }
-
-  void _addCategory() {
-    final v = _newCategory.text.trim();
-    if (v.isEmpty) return;
+  Future<void> _usePartyId(int id) async {
+    final p = await ref.read(partyRepoProvider).byId(id);
+    if (p == null || !mounted) return;
     setState(() {
-      _category = v;
-      _addingCategory = false;
-      _newCategory.clear();
+      _partyId = p.id;
+      _party.text = p.name;
+      if (p.stateCode.isNotEmpty && _ownState.isNotEmpty) _interState = p.stateCode != _ownState;
     });
   }
 
   Future<void> _save({bool andNew = false}) async {
     if (_saving) return;
-    final amount = _amountValue;
-    if (amount <= 0) {
-      showSnack(context, 'Enter an amount');
-      _amountFocus.requestFocus();
+    final category = _category.text.trim();
+    if (category.isEmpty) {
+      showSnack(context, 'Pick a category');
+      _categoryFocus.requestFocus();
       return;
     }
-    if (_category.isEmpty) {
-      showSnack(context, 'Pick a category');
+    final lines = _realLines;
+    for (final l in lines) {
+      if (l.name.trim().isEmpty) l.name = category;
+    }
+    final totals = _totals;
+    if (lines.isEmpty || totals.total <= 0) {
+      showSnack(context, 'Enter an amount');
       return;
     }
     setState(() => _saving = true);
-    final split = _gst ? expenseTaxSplit(amount, _rate, interState: _interState) : expenseTaxSplit(amount, 0);
     final repo = ref.read(txnRepoProvider);
+    final snap = ref.read(snapshotProvider).value;
+    final party = _partyId == null ? null : snap?.partyById[_partyId];
+    final name = _party.text.trim();
     final c = TxnsCompanion(
       id: widget.editId == null ? const Value.absent() : Value(widget.editId!),
       type: Value(type.name),
       prefix: Value(_prefix),
       number: Value(_number),
       date: Value(_date),
-      category: Value(_category),
-      partyId: Value(_partyId != null && _paidTo.text.trim().isNotEmpty ? _partyId : null),
-      partyName: Value(_paidTo.text.trim()),
-      partyGstin: Value(_partyId != null ? _partyGstin : ''),
-      interState: Value(_gst && _interState),
-      gross: Value(round2(amount)),
-      taxable: Value(split.taxable),
-      cgst: Value(split.cgst),
-      sgst: Value(split.sgst),
-      igst: Value(split.igst),
-      total: Value(round2(amount)),
-      paid: Value(round2(amount)),
+      category: Value(category),
+      partyId: Value(party != null && name.isNotEmpty ? party.id : null),
+      partyName: Value(name),
+      partyGstin: Value(party != null && name.isNotEmpty ? party.gstin : ''),
+      interState: Value(_interState && (totals.cgst + totals.sgst + totals.igst) > 0),
+      gross: Value(totals.gross),
+      discount: Value(totals.discount),
+      taxable: Value(totals.taxable),
+      cgst: Value(totals.cgst),
+      sgst: Value(totals.sgst),
+      igst: Value(totals.igst),
+      total: Value(totals.total),
+      paid: Value(totals.total),
       accountId: Value(_accountId),
       paymentMode: Value(_mode),
       notes: Value(_notes.text.trim()),
     );
-    await repo.save(c, const []);
+    await repo.save(c, [for (final l in lines) l.toCompanion(_interState)]);
     if (!mounted) return;
     HapticFeedback.lightImpact();
     if (andNew) {
@@ -192,447 +201,304 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       setState(() {
         _saving = false;
         _number = next;
-        _amount.clear();
+        _lines
+          ..clear()
+          ..addAll([_blank(), _blank()]);
+        _formKey++;
         _notes.clear();
-        _paidTo.clear();
+        _showNotes = false;
+        _party.clear();
         _partyId = null;
-        _partyGstin = '';
       });
-      showSnack(context, '${type.shortLabel} of ${inr(amount)} saved. Add the next one.');
-      _amountFocus.requestFocus();
+      showSnack(context, '${type.shortLabel} of ${inr(totals.total)} saved. Add the next one.');
       return;
     }
     Navigator.pop(context);
-    showSnack(context, '${type.shortLabel} of ${inr(amount)} saved');
+    showSnack(context, '${type.shortLabel} of ${inr(totals.total)} saved');
   }
 
   @override
   Widget build(BuildContext context) {
-    final title = '${widget.editId == null ? 'New' : 'Edit'} ${type.shortLabel.toLowerCase()}';
     final snap = ref.watch(snapshotProvider);
-    ref.watch(prefsProvider); // keeps settings loaded while _init reads them
+    ref.watch(prefsProvider);
     if (_loading || !snap.hasValue) {
-      return Scaffold(appBar: AppBar(title: Text(title)), body: const SkeletonList(count: 5, header: false));
+      return Scaffold(
+          appBar: AppBar(title: Text(formTitle(type))), body: const SkeletonList(count: 5, header: false));
     }
     final s = snap.requireValue;
     final defaults = isExpense ? defaultExpenseCategories : defaultIncomeCategories;
-    final quick = recentCategories(s.txns, type, defaults, limit: 10);
-    if (_category.isNotEmpty && !quick.contains(_category)) quick.insert(0, _category);
     final all = {
+      ...recentCategories(s.txns, type, defaults, limit: 40),
       ...defaults,
+    }.toList();
+    final names = <String>{
       for (final t in s.txns)
         if (t.type == type.name && t.category.isNotEmpty) t.category,
-    }.toList()
-      ..sort();
-    final accent = isExpense ? AppColors.negative : AppColors.positive;
+    }.toList();
+    final totals = _totals;
+    final count = _realLines.length;
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
-        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _save,
-      },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          appBar: AppBar(
-            title: Text(title),
-            actions: [
-              Padding(
-                padding: const EdgeInsets.only(right: Space.md),
-                child: Center(
-                  child: Badge2('$_prefix$_number', color: context.cs.onSurfaceVariant),
-                ),
-              ),
-            ],
-          ),
-          bottomNavigationBar: StickyActionBar(
-            child: Row(children: [
-              Expanded(
-                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(_category.isEmpty ? 'Pick a category' : _category,
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.labelMedium),
-                  MoneyText(inr(_amountValue), size: 20),
-                ]),
-              ),
-              if (widget.editId == null) ...[
-                OutlinedButton(
-                  onPressed: _saving ? null : () => _save(andNew: true),
-                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
-                  child: const Text('Save & new'),
-                ),
-                const SizedBox(width: Space.sm),
-              ],
-              GradientButton(
-                label: 'Save',
-                icon: Icons.check_rounded,
-                height: 48,
-                onPressed: _saving ? null : _save,
-              ),
-            ]),
-          ),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.xxxl),
-            children: [
-              _amountCard(context, accent),
-              const SizedBox(height: Space.lg),
-              _section(context, 'Category', Icons.category_rounded, [
-                Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
-                  for (final c in quick)
-                    ChoiceChip(
-                      label: Text(c),
-                      selected: _category == c,
-                      onSelected: (_) => setState(() => _category = c),
-                    ),
-                  ActionChip(
-                    avatar: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('New'),
-                    onPressed: () => setState(() => _addingCategory = true),
-                  ),
-                  if (all.length > quick.length)
-                    ActionChip(
-                      avatar: const Icon(Icons.search_rounded, size: 18),
-                      label: const Text('All'),
-                      onPressed: () => _pickCategoryFromAll(all),
-                    ),
-                ]),
-                AnimatedSize(
-                  duration: Motion.fast,
-                  child: !_addingCategory
-                      ? const SizedBox(width: double.infinity)
-                      : Padding(
-                          padding: const EdgeInsets.only(top: Space.md),
-                          child: Row(children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _newCategory,
-                                autofocus: true,
-                                textCapitalization: TextCapitalization.words,
-                                decoration: const InputDecoration(hintText: 'New category, e.g. Packaging'),
-                                onSubmitted: (_) => _addCategory(),
-                              ),
-                            ),
-                            const SizedBox(width: Space.sm),
-                            FilledButton(onPressed: _addCategory, child: const Text('Add')),
-                          ]),
-                        ),
-                ),
-              ]),
-              const SizedBox(height: Space.lg),
-              _section(context, isExpense ? 'Paid from' : 'Received in', Icons.account_balance_wallet_rounded, [
-                SizedBox(
-                  height: 76,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: s.accounts.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: Space.sm),
-                    itemBuilder: (_, i) {
-                      final a = s.accounts[i];
-                      final sel = a.id == _accountId;
-                      return _AccountChip(
-                        account: a,
-                        balance: s.accountBalance[a.id] ?? 0,
-                        selected: sel,
-                        onTap: () => setState(() {
-                          _accountId = a.id;
-                          _mode = a.kind == 'cash' ? 'Cash' : (_mode == 'Cash' ? 'UPI' : _mode);
-                        }),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: Space.md),
-                FilterChipBar<String>(
-                  options: [for (final m in paymentModes) FilterOption(m, m)],
-                  selected: _mode,
-                  onSelected: (m) => setState(() => _mode = m),
-                ),
-              ]),
-              const SizedBox(height: Space.lg),
-              Panel(
-                padding: EdgeInsets.zero,
-                child: Column(children: [
-                  InkWell(
-                    onTap: () => setState(() => _more = !_more),
-                    child: Padding(
-                      padding: const EdgeInsets.all(Space.lg),
-                      child: Row(children: [
-                        IconBadge(Icons.tune_rounded, color: context.cs.onSurfaceVariant, size: 32),
-                        const SizedBox(width: Space.md),
-                        Expanded(
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text('More details', style: context.tt.titleSmall),
-                            Text(
-                              isExpense ? 'Paid to, GST, notes' : 'Received from, GST, notes',
-                              style: context.tt.bodySmall,
-                            ),
-                          ]),
-                        ),
-                        AnimatedRotation(
-                          turns: _more ? 0.5 : 0,
-                          duration: Motion.fast,
-                          child: const Icon(Icons.expand_more_rounded),
-                        ),
-                      ]),
-                    ),
-                  ),
-                  AnimatedSize(
-                    duration: Motion.medium,
-                    curve: Motion.curve,
-                    alignment: Alignment.topCenter,
-                    child: _more ? _moreDetails(context, s) : const SizedBox(width: double.infinity),
-                  ),
-                ]),
-              ),
-            ],
-          ),
-        ),
+    return DocFrame(
+      title: formTitle(type),
+      type: type,
+      onSave: _save,
+      trailing: [
+        if (widget.editId != null) ...[
+          Badge2('Editing $_prefix$_number', color: colorFor(type)),
+          const SizedBox(width: Space.md),
+        ],
+      ],
+      bottomBar: DocActionBar(
+        total: totals.total,
+        caption: _category.text.trim().isEmpty ? 'Pick a category' : _category.text.trim(),
+        saving: _saving,
+        onSave: _save,
+        onSaveNew: widget.editId == null ? () => _save(andNew: true) : null,
       ),
-    );
-  }
-
-  Widget _amountCard(BuildContext context, Color accent) {
-    final today = dateOnly(DateTime.now());
-    final yesterday = today.subtract(const Duration(days: 1));
-    final custom = _date != today && _date != yesterday;
-    return Panel(
-      padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.lg, Space.lg),
-      child: Column(children: [
-        Text(isExpense ? 'How much did you spend?' : 'How much did you receive?',
-            style: context.tt.labelLarge?.copyWith(color: context.cs.onSurfaceVariant)),
-        const SizedBox(height: Space.sm),
-        // The rupee sign sits right next to the number, which stays centred.
-        Row(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.center, children: [
-          Text('₹',
-              style: TextStyle(
-                  fontSize: 30,
-                  fontWeight: FontWeight.w700,
-                  color: _amountValue > 0 ? accent : context.cs.onSurfaceVariant)),
-          const SizedBox(width: Space.xs),
-          ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 40, maxWidth: 360),
-            child: IntrinsicWidth(
+      children: [
+        DocTopSection(
+          left: _topLeft(context, s, all),
+          right: [
+            MetaRow(
+              label: isExpense ? 'Expense No.' : 'Income No.',
+              child: DocNumberField(
+                prefix: _prefix,
+                number: _number,
+                onChanged: (p, n) {
+                  _prefix = p;
+                  _number = n;
+                },
+              ),
+            ),
+            MetaRow(
+              label: 'Date',
+              child: MetaDate(value: _date, onChanged: (d) => setState(() => _date = dateOnly(d))),
+            ),
+          ],
+        ),
+        const SizedBox(height: Space.lg),
+        LinesEditor(
+          key: ValueKey('lines-$_formKey'),
+          type: type,
+          lines: _lines,
+          interState: _interState,
+          priceIncludesTax: _priceIncl,
+          onPriceMode: _setPriceMode,
+          onChanged: () => setState(() {}),
+          useItems: false,
+          nameSuggestions: names,
+        ),
+        const SizedBox(height: Space.lg),
+        DocBottomSection(
+          addOns: [
+            _paymentBlock(context, s),
+            AddOnSection(
+              label: 'Add description',
+              icon: Icons.notes_rounded,
+              open: _showNotes,
+              onOpen: () => setState(() => _showNotes = true),
               child: TextField(
-                key: const Key('expense-amount'),
-                controller: _amount,
-                focusNode: _amountFocus,
-                autofocus: widget.editId == null,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 44,
-                  fontWeight: FontWeight.w800,
-                  fontFeatures: tabular,
-                  letterSpacing: -1.2,
-                  color: _amountValue > 0 ? accent : context.cs.onSurface,
-                ),
-                decoration: InputDecoration(
-                  hintText: '0',
-                  hintStyle: TextStyle(
-                    fontSize: 44,
-                    fontWeight: FontWeight.w800,
-                    color: context.cs.onSurfaceVariant.withValues(alpha: 0.35),
-                  ),
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(vertical: Space.sm),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  filled: false,
-                ),
-                onSubmitted: (_) => _save(),
+                key: const Key('expense-notes'),
+                controller: _notes,
+                minLines: 2,
+                maxLines: 4,
+                decoration: boxDecoration(context, 'Description'),
               ),
             ),
+          ],
+          totals: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TotalLine('Before GST', inr(totals.taxable)),
+              if (totals.discount > 0) TotalLine('Discount', '− ${inr(totals.discount)}'),
+              if (totals.cgst + totals.sgst + totals.igst > 0) ...[
+                if (_interState)
+                  TotalLine('IGST', inr(totals.igst))
+                else ...[
+                  TotalLine('CGST', inr(totals.cgst)),
+                  TotalLine('SGST', inr(totals.sgst)),
+                ],
+              ],
+              const SizedBox(height: Space.xs),
+              Row(children: [
+                Expanded(
+                    child: Text('Tax type',
+                        style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant))),
+                SizedBox(
+                  width: 160,
+                  child: SmallDropdown<bool>(
+                    key: const Key('tax-type'),
+                    value: _interState,
+                    items: const [false, true],
+                    labelOf: (v) => v ? 'IGST' : 'CGST + SGST',
+                    onChanged: (v) => setState(() => _interState = v),
+                  ),
+                ),
+              ]),
+              const Divider(height: Space.lg),
+              TotalLine('Total', inr(totals.total), strong: true),
+              TotalLine(isExpense ? 'Paid' : 'Received', inr(totals.total)),
+              if (count > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: Space.xs),
+                  child: Text('$count ${count == 1 ? 'line' : 'lines'}',
+                      textAlign: TextAlign.right, style: context.tt.bodySmall),
+                ),
+            ],
           ),
-        ]),
-        const SizedBox(height: Space.xs),
-        Wrap(alignment: WrapAlignment.center, spacing: Space.sm, runSpacing: Space.sm, children: [
-          for (final add in const [100, 500, 1000, 5000])
-            ActionChip(
-              label: Text('+${inrRound(add)}'),
-              onPressed: () {
-                _amount.text = numInput(_amountValue + add);
-                _amount.selection = TextSelection.collapsed(offset: _amount.text.length);
-              },
-            ),
-        ]),
-        const SizedBox(height: Space.md),
-        Divider(color: context.line, height: 1),
-        const SizedBox(height: Space.md),
-        Wrap(alignment: WrapAlignment.center, spacing: Space.sm, runSpacing: Space.sm, children: [
-          ChoiceChip(
-            label: const Text('Today'),
-            selected: _date == today,
-            onSelected: (_) => setState(() => _date = today),
-          ),
-          ChoiceChip(
-            label: const Text('Yesterday'),
-            selected: _date == yesterday,
-            onSelected: (_) => setState(() => _date = yesterday),
-          ),
-          ChoiceChip(
-            avatar: const Icon(Icons.calendar_today_rounded, size: 16),
-            label: Text(custom ? dateFmt(_date) : 'Pick date'),
-            selected: custom,
-            onSelected: (_) async {
-              final d = await showDatePicker(
-                context: context,
-                initialDate: _date,
-                firstDate: DateTime(2015),
-                lastDate: DateTime(2100),
-              );
-              if (d != null) setState(() => _date = dateOnly(d));
-            },
-          ),
-        ]),
-      ]),
+        ),
+      ],
     );
   }
 
-  Widget _section(BuildContext context, String title, IconData icon, List<Widget> children) => Panel(
-        padding: const EdgeInsets.all(Space.lg),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Icon(icon, size: 18, color: context.cs.onSurfaceVariant),
-            const SizedBox(width: Space.sm),
-            Text(title, style: context.tt.titleSmall),
-          ]),
+  Widget _topLeft(BuildContext context, BooksSnapshot s, List<String> categories) {
+    final recentParties = recentPartyIds(s.txns, TxnSide.purchase, limit: 6);
+    final parties = [
+      for (final id in recentParties) ?s.partyById[id],
+      ...s.parties.where((p) => !recentParties.contains(p.id)),
+    ];
+    final category = RawAutocomplete<String>(
+      textEditingController: _category,
+      focusNode: _categoryFocus,
+      optionsBuilder: (v) {
+        final q = v.text.trim().toLowerCase();
+        final hits = q.isEmpty ? categories : categories.where((c) => c.toLowerCase().contains(q)).toList();
+        return hits.take(12);
+      },
+      onSelected: (_) => setState(() {}),
+      fieldViewBuilder: (context, controller, focusNode, onSubmit) => TextField(
+        key: const Key('expense-category'),
+        controller: controller,
+        focusNode: focusNode,
+        autofocus: widget.editId == null,
+        textCapitalization: TextCapitalization.words,
+        style: context.tt.bodyLarge?.copyWith(fontWeight: FontWeight.w600),
+        decoration: boxDecoration(
+          context,
+          isExpense ? 'Expense Category *' : 'Income Category *',
+          hint: 'Pick or type a new one',
+          suffix: const Icon(Icons.expand_more_rounded),
+        ),
+        onChanged: (_) => setState(() {}),
+        onSubmitted: (_) => onSubmit(),
+      ),
+      optionsViewBuilder: (context, onSelect, options) {
+        final list = options.toList();
+        return Align(
+          alignment: Alignment.topLeft,
+          child: Material(
+            elevation: 6,
+            color: context.panel,
+            borderRadius: BorderRadius.circular(Radii.md),
+            clipBehavior: Clip.antiAlias,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 300, maxWidth: 360),
+              child: ListView.builder(
+                padding: const EdgeInsets.symmetric(vertical: Space.xs),
+                shrinkWrap: true,
+                itemCount: list.length,
+                itemBuilder: (context, i) => InkWell(
+                  onTap: () => onSelect(list[i]),
+                  child: Container(
+                    color: AutocompleteHighlightedOption.of(context) == i
+                        ? context.cs.primary.withValues(alpha: 0.08)
+                        : null,
+                    padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm + 2),
+                    child: Text(list[i], style: context.tt.bodyMedium),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    final party = PartyField(
+      label: isExpense ? 'Paid to (optional)' : 'Received from (optional)',
+      controller: _party,
+      parties: parties,
+      balances: s.partyBalance,
+      side: isExpense ? TxnSide.purchase : TxnSide.sale,
+      selected: _partyId == null ? null : s.partyById[_partyId],
+      onTyped: (v) {
+        if (_partyId != null) setState(() => _partyId = null);
+      },
+      onPicked: (p) => _usePartyId(p.id),
+      onAdded: _usePartyId,
+    );
+    final quick = recentCategories(s.txns, type, isExpense ? defaultExpenseCategories : defaultIncomeCategories,
+        limit: 6);
+    final gstin = _partyId == null ? '' : (s.partyById[_partyId]?.gstin ?? '');
+    return LayoutBuilder(builder: (context, c) {
+      final row = c.maxWidth >= 560;
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (row)
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(width: (c.maxWidth * 0.48).clamp(240.0, 320.0), child: category),
+            const SizedBox(width: Space.md),
+            SizedBox(width: (c.maxWidth * 0.48).clamp(240.0, 320.0), child: party),
+          ])
+        else ...[
+          category,
           const SizedBox(height: Space.md),
-          ...children,
-        ]),
-      );
-
-  Widget _moreDetails(BuildContext context, BooksSnapshot s) {
-    final split = expenseTaxSplit(_amountValue, _gst ? _rate : 0, interState: _interState);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.lg),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        TextField(
-          controller: _paidTo,
-          textCapitalization: TextCapitalization.words,
-          onChanged: (_) {
-            if (_partyId != null) {
-              setState(() {
-                _partyId = null;
-                _partyGstin = '';
-              });
-            }
-          },
-          decoration: InputDecoration(
-            labelText: isExpense ? 'Paid to (optional)' : 'Received from (optional)',
-            helperText: _partyId != null && _partyGstin.isNotEmpty ? 'GSTIN $_partyGstin' : null,
-            suffixIcon: IconButton(
-              tooltip: 'Pick a party',
-              icon: const Icon(Icons.contacts_outlined),
-              onPressed: () => _pickParty(s),
+          party,
+        ],
+        const SizedBox(height: Space.sm),
+        Wrap(spacing: Space.xs, runSpacing: Space.xs, children: [
+          for (final q in quick)
+            ChoiceChip(
+              label: Text(q),
+              visualDensity: VisualDensity.compact,
+              selected: _category.text.trim() == q,
+              onSelected: (_) => setState(() => _category.text = q),
             ),
+        ]),
+        if (gstin.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: Space.xs),
+            child: Text('GSTIN $gstin', style: context.tt.bodySmall),
           ),
-        ),
-        const SizedBox(height: Space.md),
-        Material(
-          type: MaterialType.transparency,
-          child: SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            value: _gst,
-            onChanged: (v) => setState(() => _gst = v),
-            title: const Text('Amount includes GST'),
-            subtitle: Text(_gst ? 'The GST part is shown separately' : 'Turn on for bills with GST'),
-          ),
-        ),
-        AnimatedSize(
-          duration: Motion.fast,
-          child: !_gst
-              ? const SizedBox(width: double.infinity)
-              : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
-                    for (final r in gstRates.where((r) => r > 0))
-                      ChoiceChip(
-                        label: Text(rateLabel(r)),
-                        selected: _rate == r,
-                        onSelected: (_) => setState(() => _rate = r),
-                      ),
-                  ]),
-                  const SizedBox(height: Space.sm),
-                  SegmentedButton<bool>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(value: false, label: Text('CGST + SGST')),
-                      ButtonSegment(value: true, label: Text('IGST')),
-                    ],
-                    selected: {_interState},
-                    onSelectionChanged: (v) => setState(() => _interState = v.first),
-                  ),
-                  const SizedBox(height: Space.sm),
-                  InfoRow('Before GST', inr(split.taxable)),
-                  if (_interState)
-                    InfoRow('IGST ${rateLabel(_rate)}', inr(split.igst))
-                  else ...[
-                    InfoRow('CGST ${rateLabel(_rate / 2)}', inr(split.cgst)),
-                    InfoRow('SGST ${rateLabel(_rate / 2)}', inr(split.sgst)),
-                  ],
-                ]),
-        ),
-        const SizedBox(height: Space.md),
-        TextField(
-          controller: _notes,
-          minLines: 1,
-          maxLines: 3,
-          decoration: const InputDecoration(labelText: 'Notes'),
-        ),
-      ]),
-    );
+      ]);
+    });
   }
-}
 
-class _AccountChip extends StatelessWidget {
-  const _AccountChip({required this.account, required this.balance, required this.selected, required this.onTap});
-  final Account account;
-  final double balance;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final cash = account.kind == 'cash';
-    final c = cash ? AppColors.positive : AppColors.sky;
-    return Pressable(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: Motion.fast,
-        width: 168,
-        padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
-        decoration: BoxDecoration(
-          gradient: selected ? AppGradients.tint(c) : null,
-          color: selected ? null : context.panel,
-          borderRadius: BorderRadius.circular(Radii.md),
-          border: Border.all(color: selected ? Colors.transparent : context.line),
-          boxShadow: selected ? Elevations.glow(c) : null,
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: onTap,
-            child: Row(children: [
-              Icon(cash ? Icons.payments_rounded : Icons.account_balance_rounded,
-                  color: selected ? Colors.white : c, size: 22),
-              const SizedBox(width: Space.sm),
-              Expanded(
-                child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(account.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.tt.labelLarge?.copyWith(color: selected ? Colors.white : null)),
-                  Text(inr(balance),
-                      maxLines: 1,
-                      style: context.tt.bodySmall?.copyWith(
-                          fontFeatures: tabular,
-                          color: selected ? Colors.white.withValues(alpha: 0.85) : null)),
-                ]),
-              ),
-            ]),
+  Widget _paymentBlock(BuildContext context, BooksSnapshot s) {
+    final accounts = s.accounts;
+    final account = s.accountById[_accountId];
+    final muted = context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant);
+    Widget row(String label, Widget child) => Padding(
+          padding: const EdgeInsets.only(bottom: Space.sm),
+          child: Row(children: [
+            SizedBox(width: 120, child: Text(label, style: muted)),
+            Flexible(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 260), child: child)),
+          ]),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (accounts.isNotEmpty)
+        row(
+          'Payment type',
+          SmallDropdown<int>(
+            key: const Key('payment-account'),
+            value: account?.id ?? accounts.first.id,
+            items: [for (final a in accounts) a.id],
+            labelOf: (id) => s.accountById[id]?.name ?? '',
+            onChanged: (id) => setState(() {
+              _accountId = id;
+              final a = s.accountById[id];
+              _mode = a?.kind == 'cash' ? 'Cash' : (_mode == 'Cash' ? 'UPI' : _mode);
+            }),
           ),
+        ),
+      row(
+        'Mode',
+        SmallDropdown<String>(
+          key: const Key('payment-mode'),
+          value: _mode,
+          items: paymentModes,
+          labelOf: (m) => m,
+          onChanged: (m) => setState(() => _mode = m),
         ),
       ),
-    );
+    ]);
   }
 }

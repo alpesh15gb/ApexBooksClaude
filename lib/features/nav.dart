@@ -26,8 +26,18 @@ import 'transactions/txn_form_screen.dart';
 
 /// Opens [screen] on top of the current one. On desktop it opens inside the
 /// content pane, keeping the sidebar; on phones it covers the bottom bar.
-Future<T?> push<T>(BuildContext context, Widget screen) =>
-    Navigator.of(context).push<T>(MaterialPageRoute(builder: (_) => WideFrame(child: screen)));
+///
+/// Document forms use the full width of the pane, like a sheet of paper
+/// with a wide item grid; they centre their own content.
+Future<T?> push<T>(BuildContext context, Widget screen) => Navigator.of(context)
+    .push<T>(MaterialPageRoute(builder: (_) => isDocForm(screen) ? screen : WideFrame(child: screen)));
+
+/// Create and edit screens for documents, which lay themselves out.
+bool isDocForm(Widget screen) =>
+    screen is TxnFormScreen ||
+    screen is PaymentFormScreen ||
+    screen is ExpenseFormScreen ||
+    screen is TransferFormScreen;
 
 /// Switches the shell to a top-level section. On phones, sections that are
 /// not in the bottom bar open as a normal screen instead.

@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart' show Value;
 
+import '../../core/format.dart';
 import '../../core/gst.dart';
 import '../../data/db.dart';
 import '../../data/txn_type.dart';
@@ -64,6 +65,33 @@ class LineDraft {
         taxRate: i.taxRate,
       );
 
+  /// A line for [i] whose price is expressed with or without tax, as the
+  /// document's price column asks, whatever the item's own setting is.
+  factory LineDraft.fromItemPriced(Item i,
+      {required bool salePrice, required bool includesTax, double qty = 1}) {
+    final l = LineDraft.fromItem(i, salePrice: salePrice, qty: qty);
+    l.applyItem(i, salePrice: salePrice, includesTax: includesTax);
+    return l;
+  }
+
+  /// Fills this line from [i] (keeping its quantity), converting the price
+  /// when the item stores it the other way round (with or without tax).
+  void applyItem(Item i, {required bool salePrice, required bool includesTax}) {
+    itemId = i.id;
+    name = i.name;
+    hsn = i.hsn;
+    unit = i.unit;
+    taxRate = i.taxRate;
+    final price = salePrice ? i.salePrice : i.purchasePrice;
+    final itemIncl = salePrice ? i.salePriceInclTax : i.purchasePriceInclTax;
+    rate = convertPrice(price, taxRate, from: itemIncl, to: includesTax);
+    priceIncludesTax = includesTax;
+    if (qty <= 0) qty = 1;
+  }
+
+  /// True for an untouched grid row, which is skipped when saving.
+  bool get isBlank => itemId == null && name.trim().isEmpty && rate == 0;
+
   factory LineDraft.fromLine(TxnLine l) => LineDraft(
         itemId: l.itemId,
         name: l.name,
@@ -101,6 +129,21 @@ class LineDraft {
   }
 }
 
+/// Converts a unit price between tax-inclusive and tax-exclusive.
+double convertPrice(double price, double taxRate, {required bool from, required bool to}) {
+  if (from == to || taxRate <= 0) return price;
+  final f = 1 + taxRate / 100;
+  return round2(to ? price * f : price / f);
+}
+
+/// Unit price that gives a line [amount] (after discount, with tax).
+double rateForAmount(LineDraft l, double amount) {
+  if (l.qty <= 0 || l.discountPercent >= 100) return l.rate;
+  final afterDisc = l.qty * (1 - l.discountPercent / 100);
+  final f = l.priceIncludesTax || l.taxRate <= 0 ? 1.0 : 1 + l.taxRate / 100;
+  return round2(amount / afterDisc / f);
+}
+
 /// Whether a supply is inter-state: different business and supply states.
 bool isInterState(String businessState, String placeOfSupply) =>
     placeOfSupply.isNotEmpty && businessState.isNotEmpty && placeOfSupply != businessState;
@@ -131,6 +174,7 @@ TxnsCompanion docCompanion({
   required String terms,
   String? billingAddress,
   String? shippingAddress,
+  String partyPhone = '',
 }) =>
     TxnsCompanion(
       id: id == null ? const Value.absent() : Value(id),
@@ -143,7 +187,7 @@ TxnsCompanion docCompanion({
       partyId: Value(party?.id),
       partyName: Value(party?.name ?? partyName),
       partyGstin: Value(party?.gstin ?? ''),
-      partyPhone: Value(party?.phone ?? ''),
+      partyPhone: Value(party?.phone ?? partyPhone),
       billingAddress: Value(billingAddress ?? party?.billingAddress ?? ''),
       shippingAddress: Value(shippingAddress ??
           ((party?.shippingAddress.isNotEmpty ?? false) ? party!.shippingAddress : party?.billingAddress ?? '')),
