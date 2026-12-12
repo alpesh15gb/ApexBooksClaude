@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../companies/company_switcher.dart';
+
 import '../../core/format.dart';
 import '../../core/indian_states.dart';
 import '../../data/import/vyapar_import.dart';
@@ -79,7 +81,8 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
       final ok = await confirmDialog(
         context,
         title: 'Replace your ApexBooks data?',
-        message: 'Everything currently in ApexBooks on this device will be replaced by ${plan.businessName}\'s '
+        message: 'Everything currently in ${openBooksLabel(ref.read(companyManagerProvider))} will be replaced by '
+            '${plan.businessName}\'s '
             'data from Vyapar. This cannot be undone, so back up first if you might need it.',
         confirm: 'Replace and import',
       );
@@ -277,7 +280,7 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
             Padding(
               padding: const EdgeInsets.only(bottom: Space.md),
               child: Text(
-                'Importing replaces everything currently in ApexBooks on this device.',
+                'Importing replaces everything currently in ${openBooksLabel(ref.watch(companyManagerProvider))}.',
                 style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant),
               ),
             ),

@@ -12,6 +12,7 @@ import '../../data/txn_type.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/responsive.dart';
+import '../companies/company_switcher.dart';
 import '../nav.dart';
 import '../onboarding/business_form_screen.dart';
 import '../sharing/messages.dart';
@@ -81,6 +82,7 @@ class _SettingsBody extends ConsumerWidget {
     final template = InvoiceTemplate.fromSettings(settings);
     final last = lastBackupAt(settings);
     final backup = backupStatus(last, DateTime.now());
+    final companies = ref.watch(companyManagerProvider);
     final signature = (settings[signatureImageKey] ?? '').isEmpty ? null : settings[signatureImageKey];
 
     final invoices = _Group(
@@ -228,6 +230,17 @@ class _SettingsBody extends ConsumerWidget {
       icon: Icons.storage_rounded,
       color: AppColors.sky,
       children: [
+        if (companies != null)
+          ListenableBuilder(
+            listenable: companies,
+            builder: (context, _) => _TileRow(
+              icon: Icons.business_rounded,
+              iconColor: AppColors.brand,
+              title: 'Companies',
+              subtitle: '${companyCount(companies.companies.length)} · switch or add another business',
+              onTap: () => showCompanySwitcher(context, ref),
+            ),
+          ),
         _TileRow(
           icon: backup.icon,
           iconColor: backup.color,

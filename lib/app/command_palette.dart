@@ -64,6 +64,7 @@ class _PaletteState extends ConsumerState<_Palette> {
     final q = _q.text.trim().toLowerCase();
     bool hit(String s) => s.toLowerCase().contains(q);
     final out = <_Cmd>[];
+    final companies = ref.read(companyManagerProvider);
 
     final actions = <_Cmd>[
       for (final t in TxnType.values)
@@ -79,6 +80,23 @@ class _PaletteState extends ConsumerState<_Palette> {
       _Cmd(group: 'Create', title: 'New item', icon: Icons.add_box_rounded, color: AppColors.violet, run: (h) => openNewItem(h)),
       for (final s in AppSection.values.where((s) => s != AppSection.more))
         _Cmd(group: 'Go to', title: s.label, icon: s.icon, run: (h) => goSection(h, s)),
+      if (companies != null) ...[
+        for (final c in companies.companies.where((c) => c.id != companies.current.id))
+          _Cmd(
+            group: 'Companies',
+            title: 'Switch to ${c.displayName}',
+            icon: Icons.swap_horiz_rounded,
+            color: AppColors.brand,
+            run: (_) => companies.switchTo(c.id),
+          ),
+        _Cmd(
+          group: 'Companies',
+          title: 'Add company',
+          icon: Icons.add_business_rounded,
+          color: AppColors.brand,
+          run: (_) => companies.add(),
+        ),
+      ],
     ];
 
     if (q.isEmpty) {

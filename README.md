@@ -12,6 +12,7 @@ myBillBook or Swipe.
 ## Features
 
 **Business setup**
+- Several companies on one device: each has its own books, settings, invoice numbering and backups; switch from the company name or Settings, or add another
 - Business profile with GSTIN validation (format and check digit), state auto-filled from GSTIN, PAN, address
 - Bank details, UPI ID, default terms and authorised signatory for invoices
 

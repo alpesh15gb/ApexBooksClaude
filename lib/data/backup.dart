@@ -91,9 +91,14 @@ const lastBackupKey = 'backup.lastAt';
 DateTime? lastBackupAt(Map<String, String> settings) => DateTime.tryParse(settings[lastBackupKey] ?? '');
 
 /// File name for a backup made at [at], e.g. ApexBooks_backup_20261210_1430.json.
-String backupFileName(DateTime at) {
+/// With several companies, the [company] name goes in too, so backups of
+/// different companies are easy to tell apart:
+/// ApexBooks_backup_Shree_Traders_20261210_1430.json.
+String backupFileName(DateTime at, {String company = ''}) {
   String two(int v) => v.toString().padLeft(2, '0');
-  return 'ApexBooks_backup_${at.year}${two(at.month)}${two(at.day)}_${two(at.hour)}${two(at.minute)}.json';
+  final slug = company.trim().replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_').replaceAll(RegExp(r'^_+|_+$'), '');
+  final tag = slug.isEmpty ? '' : '${slug.length > 40 ? slug.substring(0, 40) : slug}_';
+  return 'ApexBooks_backup_$tag${at.year}${two(at.month)}${two(at.day)}_${two(at.hour)}${two(at.minute)}.json';
 }
 
 enum BackupHealth { never, fresh, due, overdue }

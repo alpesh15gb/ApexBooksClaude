@@ -18,7 +18,9 @@ Future<bool> runBackup(BuildContext context, WidgetRef ref) async {
   try {
     final now = DateTime.now();
     final json = await exportBackup(ref.read(databaseProvider));
-    final ok = await shareTextFile(backupFileName(now), json, mime: 'application/json');
+    final companies = ref.read(companyManagerProvider);
+    final name = (companies?.companies.length ?? 1) > 1 ? companies!.current.displayName : '';
+    final ok = await shareTextFile(backupFileName(now, company: name), json, mime: 'application/json');
     if (ok) await ref.read(settingsRepoProvider).set(lastBackupKey, now.toIso8601String());
     if (context.mounted) showSnack(context, ok ? 'Backup saved' : 'Backup cancelled');
     return ok;
@@ -48,7 +50,7 @@ Future<bool> runRestore(BuildContext context, WidgetRef ref, {bool firstRun = fa
       context,
       title: firstRun ? 'Restore this backup?' : 'Replace all data?',
       message: 'The backup has ${s.parties} parties, ${s.items} items and ${s.txns} transactions.'
-          '${firstRun ? '' : ' Everything currently in ApexBooks on this device will be replaced. This cannot be undone.'}',
+          '${firstRun ? '' : ' ${_replaceScope(ref)} This cannot be undone.'}',
       confirm: firstRun ? 'Restore' : 'Replace',
       destructive: !firstRun,
     );
@@ -65,6 +67,15 @@ Future<bool> runRestore(BuildContext context, WidgetRef ref, {bool firstRun = fa
     }
   }
   return false;
+}
+
+/// What a restore replaces: only the open company when there are several.
+String _replaceScope(WidgetRef ref) {
+  final companies = ref.read(companyManagerProvider);
+  if (companies == null || companies.companies.length < 2) {
+    return 'Everything currently in ApexBooks on this device will be replaced.';
+  }
+  return "Everything in ${companies.current.displayName} will be replaced. Your other companies won't change.";
 }
 
 /// Colour, icon and words for a backup state.

@@ -1,0 +1,261 @@
+import 'package:drift/drift.dart';
+import 'package:drift_flutter/drift_flutter.dart';
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'business.dart';
+import 'db.dart';
+
+/// One set of books. Each company has its own database, so its parties,
+/// items, documents, settings, invoice numbering and backups never mix with
+/// another company's.
+@immutable
+class Company {
+  const Company({required this.id, required this.dbName, this.name = '', this.gstin = '', required this.createdAt});
+
+  final String id;
+
+  /// Name of the company's database. The first company keeps the original
+  /// `apexbooks` database, so books made before companies existed carry over.
+  final String dbName;
+
+  /// Copies of the business name and GSTIN, kept so the switcher can list
+  /// every company without opening each database.
+  final String name;
+  final String gstin;
+  final DateTime createdAt;
+
+  String get displayName => name.trim().isEmpty ? 'New company' : name.trim();
+
+  Company copyWith({String? name, String? gstin}) =>
+      Company(id: id, dbName: dbName, name: name ?? this.name, gstin: gstin ?? this.gstin, createdAt: createdAt);
+
+  @override
+  bool operator ==(Object other) =>
+      other is Company &&
+      other.id == id &&
+      other.dbName == dbName &&
+      other.name == name &&
+      other.gstin == gstin &&
+      other.createdAt == createdAt;
+
+  @override
+  int get hashCode => Object.hash(id, dbName, name, gstin, createdAt);
+}
+
+/// Database name of the books that existed before companies were added.
+const defaultCompanyDb = 'apexbooks';
+
+/// Where the list of companies and the open company are remembered.
+abstract class CompanyStore {
+  Future<List<Company>> load();
+  Future<String?> currentId();
+  Future<void> save(List<Company> companies, String currentId);
+  Future<void> close() async {}
+}
+
+/// Keeps the list in memory only (tests).
+class MemoryCompanyStore extends CompanyStore {
+  List<Company> companies = [];
+  String? current;
+
+  @override
+  Future<List<Company>> load() async => List.of(companies);
+
+  @override
+  Future<String?> currentId() async => current;
+
+  @override
+  Future<void> save(List<Company> companies, String currentId) async {
+    this.companies = List.of(companies);
+    current = currentId;
+  }
+}
+
+/// Keeps the list in its own small database (`apexbooks_companies`), apart
+/// from every company's books, so restoring a backup or importing from
+/// Vyapar into one company never touches the list.
+class DriftCompanyStore extends CompanyStore {
+  DriftCompanyStore(QueryExecutor e) : _db = _RegistryDb(e);
+
+  factory DriftCompanyStore.open() => DriftCompanyStore(
+        driftDatabase(
+          name: 'apexbooks_companies',
+          native: DriftNativeOptions(databaseDirectory: isDesktopPlatform ? getApplicationSupportDirectory : null),
+          web: DriftWebOptions(
+            sqlite3Wasm: Uri.parse('sqlite3.wasm'),
+            driftWorker: Uri.parse('drift_worker.js'),
+          ),
+        ),
+      );
+
+  final _RegistryDb _db;
+
+  @override
+  Future<List<Company>> load() async {
+    final rows = await _db.customSelect('SELECT * FROM companies ORDER BY sort, created_at').get();
+    return [
+      for (final r in rows)
+        Company(
+          id: r.read<String>('id'),
+          dbName: r.read<String>('db_name'),
+          name: r.read<String>('name'),
+          gstin: r.read<String>('gstin'),
+          createdAt: DateTime.tryParse(r.read<String>('created_at')) ?? DateTime(2026),
+        ),
+    ];
+  }
+
+  @override
+  Future<String?> currentId() async {
+    final row = await _db.customSelect("SELECT value FROM meta WHERE key = 'current'").getSingleOrNull();
+    return row?.read<String>('value');
+  }
+
+  @override
+  Future<void> save(List<Company> companies, String currentId) => _db.transaction(() async {
+        await _db.customStatement('DELETE FROM companies');
+        for (final (i, c) in companies.indexed) {
+          await _db.customStatement(
+            'INSERT INTO companies (id, db_name, name, gstin, created_at, sort) VALUES (?, ?, ?, ?, ?, ?)',
+            [c.id, c.dbName, c.name, c.gstin, c.createdAt.toIso8601String(), i],
+          );
+        }
+        await _db.customStatement("INSERT OR REPLACE INTO meta (key, value) VALUES ('current', ?)", [currentId]);
+      });
+
+  @override
+  Future<void> close() => _db.close();
+}
+
+class _RegistryDb extends GeneratedDatabase {
+  _RegistryDb(super.e);
+
+  @override
+  Iterable<TableInfo<Table, dynamic>> get allTables => const [];
+
+  @override
+  int get schemaVersion => 1;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(onCreate: (m) async {
+        await customStatement('CREATE TABLE companies ('
+            'id TEXT NOT NULL PRIMARY KEY, db_name TEXT NOT NULL, name TEXT NOT NULL, '
+            'gstin TEXT NOT NULL, created_at TEXT NOT NULL, sort INTEGER NOT NULL)');
+        await customStatement('CREATE TABLE meta (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL)');
+      });
+}
+
+/// Opens a company's books.
+typedef CompanyDbOpener = AppDatabase Function(Company company);
+
+/// Knows every company, which one is open, and holds its database.
+///
+/// Switching closes the open database and opens the other company's; the
+/// app is rebuilt around the new database, so no screen shows one
+/// company's data while another is open.
+class CompanyManager extends ChangeNotifier {
+  CompanyManager._(this._store, this._open, this._companies, this._current, this._db);
+
+  final CompanyStore _store;
+  final CompanyDbOpener _open;
+  List<Company> _companies;
+  Company _current;
+  AppDatabase _db;
+  String? _previousId;
+
+  /// The company that was open before the current one, if still listed.
+  Company? get previous => _companies.where((c) => c.id == _previousId).firstOrNull;
+
+  List<Company> get companies => List.unmodifiable(_companies);
+  Company get current => _current;
+  AppDatabase get db => _db;
+
+  /// Loads the list. On the first run after upgrading there is none yet, so
+  /// the existing books become the first company, unchanged.
+  static Future<CompanyManager> load(CompanyStore store, CompanyDbOpener open, {DateTime? now}) async {
+    var companies = await store.load();
+    var currentId = await store.currentId();
+    if (companies.isEmpty) {
+      companies = [Company(id: 'c1', dbName: defaultCompanyDb, createdAt: now ?? DateTime.now())];
+    }
+    final current = companies.firstWhere((c) => c.id == currentId, orElse: () => companies.first);
+    if (current.id != currentId) await store.save(companies, current.id);
+    return CompanyManager._(store, open, companies, current, open(current));
+  }
+
+  /// Opens another company's books.
+  Future<void> switchTo(String id) async {
+    if (id == _current.id) return;
+    final target = _companies.firstWhere((c) => c.id == id);
+    await _activate(target);
+  }
+
+  /// Starts a new, empty company and opens it. The app then asks for its
+  /// business details. The theme carries over so the app looks the same.
+  Future<Company> add({DateTime? now}) async {
+    final at = now ?? DateTime.now();
+    final theme = (await SettingsRepo(_db).all())['app.theme'];
+    final id = _newId(at);
+    final company = Company(id: id, dbName: '${defaultCompanyDb}_$id', createdAt: at);
+    _companies = [..._companies, company];
+    await _activate(company);
+    if (theme != null) await SettingsRepo(_db).set('app.theme', theme);
+    return company;
+  }
+
+  /// Takes a company that was never set up off the list and goes back to
+  /// [backTo] (used when adding a company is cancelled). Its empty database
+  /// is left behind and never reused.
+  Future<void> discardUnsetUp(String id, {required String backTo}) async {
+    final c = _companies.firstWhere((x) => x.id == id);
+    if (c.dbName == defaultCompanyDb || _companies.length < 2) return;
+    final wasCurrent = c.id == _current.id;
+    if (wasCurrent && (await SettingsRepo(_db).business()).isSetUp) return;
+    _companies = _companies.where((x) => x.id != id).toList();
+    if (wasCurrent) {
+      await _activate(_companies.firstWhere((x) => x.id == backTo, orElse: () => _companies.first));
+    } else {
+      await _store.save(_companies, _current.id);
+      notifyListeners();
+    }
+  }
+
+  /// Keeps the list's copy of the open company's name and GSTIN current.
+  Future<void> syncProfile(BusinessProfile p) async {
+    final name = p.name.trim();
+    final gstin = p.gstin.trim();
+    if (name == _current.name && gstin == _current.gstin) return;
+    _current = _current.copyWith(name: name, gstin: gstin);
+    _companies = [for (final c in _companies) c.id == _current.id ? _current : c];
+    await _store.save(_companies, _current.id);
+    notifyListeners();
+  }
+
+  Future<void> _activate(Company target) async {
+    final old = _db;
+    _previousId = _current.id;
+    _current = target;
+    _db = _open(target);
+    await _store.save(_companies, target.id);
+    notifyListeners();
+    // Let the app rebuild around the new database before closing the old one.
+    await Future<void>.delayed(Duration.zero);
+    await old.close();
+  }
+
+  String _newId(DateTime at) {
+    var id = 'c${at.microsecondsSinceEpoch.toRadixString(36)}';
+    while (_companies.any((c) => c.id == id)) {
+      id = '${id}x';
+    }
+    return id;
+  }
+
+  @override
+  void dispose() {
+    _db.close();
+    _store.close();
+    super.dispose();
+  }
+}

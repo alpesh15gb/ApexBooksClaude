@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/providers.dart';
 import '../data/txn_type.dart';
+import '../features/companies/company_switcher.dart';
 import '../features/nav.dart';
 import '../features/purchases/purchase_logic.dart';
 import '../features/purchases/purchases_home.dart';
@@ -21,6 +22,7 @@ class MoreScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final business = ref.watch(businessProvider).value;
+    final companies = ref.watch(companyManagerProvider);
 
     Widget docRow(TxnType t, String label) => ListRow(
           dense: true,
@@ -52,6 +54,27 @@ class MoreScreen extends ConsumerWidget {
             ]),
           ),
         ),
+        if (companies != null)
+          FadeSlideIn(
+            child: Padding(
+              padding: const EdgeInsets.only(top: Space.sm),
+              child: ListenableBuilder(
+                listenable: companies,
+                builder: (context, _) => Panel(
+                  padding: const EdgeInsets.symmetric(vertical: Space.xs),
+                  child: ListRow(
+                    key: const Key('more-companies'),
+                    dense: true,
+                    leading: const IconBadge(Icons.swap_horiz_rounded, color: AppColors.brand, size: 34),
+                    title: 'Switch company',
+                    subtitle: '${companyCount(companies.companies.length)} · add or open another',
+                    trailing: Icon(Icons.chevron_right_rounded, color: context.cs.onSurfaceVariant),
+                    onTap: () => showCompanySwitcher(context, ref),
+                  ),
+                ),
+              ),
+            ),
+          ),
         const SectionHeader('Workspace'),
         FadeSlideIn(
           index: 1,

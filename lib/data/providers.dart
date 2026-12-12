@@ -2,12 +2,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'books.dart';
 import 'business.dart';
+import 'companies.dart';
 import 'db.dart';
 import 'repos.dart';
 
 /// Overridden in main() and in tests.
 final databaseProvider = Provider<AppDatabase>(
     (ref) => throw UnimplementedError('databaseProvider must be overridden'));
+
+/// Every company and the open one. Set by the app's company host; null when
+/// the app runs on a single database (tests), which hides the switcher.
+final companyManagerProvider = Provider<CompanyManager?>((ref) => null);
 
 /// Ticks whenever any table changes, so derived data recomputes.
 final dbVersionProvider = StreamProvider<int>((ref) async* {

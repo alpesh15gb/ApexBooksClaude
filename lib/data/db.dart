@@ -153,6 +153,12 @@ class AppSettings extends Table {
   Set<Column<Object>> get primaryKey => {key};
 }
 
+/// Linux, macOS or Windows.
+bool get isDesktopPlatform =>
+    !kIsWeb &&
+    const {TargetPlatform.linux, TargetPlatform.macOS, TargetPlatform.windows}
+        .contains(defaultTargetPlatform);
+
 @DriftDatabase(tables: [
   Parties,
   Items,
@@ -162,23 +168,19 @@ class AppSettings extends Table {
   StockAdjustments,
   AppSettings,
 ])
-bool get _isDesktop =>
-    !kIsWeb &&
-    const {TargetPlatform.linux, TargetPlatform.macOS, TargetPlatform.windows}
-        .contains(defaultTargetPlatform);
-
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   /// Opens the on-device database (SQLite on mobile/desktop, WASM on web).
-  factory AppDatabase.open() => AppDatabase(
+  /// Each company has its own [name]; the first company keeps `apexbooks`.
+  factory AppDatabase.open({String name = 'apexbooks'}) => AppDatabase(
         driftDatabase(
-          name: 'apexbooks',
+          name: name,
           native: DriftNativeOptions(
             // Desktop keeps app data in the per-user app data folder
             // (e.g. ~/.local/share, %APPDATA%, ~/Library/Application Support)
             // rather than the Documents folder, which may not exist on Linux.
-            databaseDirectory: _isDesktop ? getApplicationSupportDirectory : null,
+            databaseDirectory: isDesktopPlatform ? getApplicationSupportDirectory : null,
           ),
           web: DriftWebOptions(
             sqlite3Wasm: Uri.parse('sqlite3.wasm'),

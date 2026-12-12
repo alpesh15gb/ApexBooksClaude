@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/providers.dart';
 import '../data/txn_type.dart';
+import '../features/companies/company_switcher.dart';
 import '../features/nav.dart';
 import '../ui/ui.dart';
 import '../widgets/responsive.dart';
@@ -188,8 +189,10 @@ class _Sidebar extends ConsumerWidget {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('ApexBooks', style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
-                    Text(business?.name ?? '',
-                        maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
+                    CompanyNameButton(
+                      child: Text(business?.name ?? '',
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
+                    ),
                   ]),
                 ),
               ],

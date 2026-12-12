@@ -9,6 +9,7 @@ import '../../data/providers.dart';
 import '../../data/txn_type.dart';
 import '../../ui/ui.dart';
 import '../../app/sections.dart';
+import '../companies/company_switcher.dart';
 import '../nav.dart';
 import '../reports/business_reports.dart';
 import '../transactions/txn_list_screen.dart';
@@ -45,10 +46,12 @@ class DashboardHeader extends StatelessWidget {
         Text(greeting,
             style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant, fontWeight: FontWeight.w500)),
         const SizedBox(height: 2),
-        Text(business,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.tt.headlineSmall?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.6)),
+        CompanyNameButton(
+          child: Text(business,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.tt.headlineSmall?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.6)),
+        ),
         const SizedBox(height: 4),
         Row(children: [
           Icon(Icons.calendar_today_rounded, size: 13, color: context.cs.onSurfaceVariant),
