@@ -2,7 +2,8 @@
 
 GST billing, inventory and accounting for Indian small businesses, built with Flutter.
 ApexBooks runs on Android, iOS, Windows, macOS, Linux and the web, and works fully offline:
-all data is stored on the device in SQLite.
+all data is stored on the device in SQLite. Sign in to an ApexBooks server (in `server/`) to
+keep the same books on every browser and device.
 
 It follows the everyday flows that Indian billing apps have made familiar (quick sale from a
 big button, party ledgers with "to collect / to pay", items with HSN and stock, one-tap
@@ -53,6 +54,10 @@ myBillBook or Swipe.
 - Dashboard with receivable, payable, cash and bank, this month's sales, purchases and expenses, 6-month sales chart, overdue and low-stock alerts
 - Light and dark themes, ₹ formatting with lakh/crore grouping
 - Backup to a JSON file and restore
+- Sign in to keep books on your own ApexBooks server and use them from any browser or device:
+  changes upload a few seconds after you make them, other devices' changes arrive within a
+  minute, and if two devices change the same books before syncing, you choose which to keep
+  (the other copy stays on the server)
 - Desktop and tablet layout: side menu on wide windows, screens centred at a readable width,
   PDFs, CSVs and backups saved through a Save dialog, Ctrl+N for a new sale and Ctrl+1 to Ctrl+5
   to switch sections
@@ -149,6 +154,17 @@ changes, so balances and reports are always in step with the latest entry.
 - macOS: `~/Library/Containers/in.apexbooks.apexbooks/Data/Library/Application Support/in.apexbooks.apexbooks`.
 - Linux: `~/.local/share/in.apexbooks.apexbooks`.
 - Web: the browser's storage for the site.
+- Signed in: also on your ApexBooks server, one copy of each company's books plus the last 30 versions.
+
+## Accounts and sync
+
+`server/` holds a small Go API with PostgreSQL that stores each user's companies. The app talks to
+`/api` on its own site when served from apexbooks.in (or localhost), and to
+`https://apexbooks.in/api` everywhere else; build with `--dart-define=APEX_SERVER=https://…` to
+use another server. Without a server or a sign-in the app works on its own, as before. See
+[server/README.md](server/README.md) for the API, settings and deployment.
+
+Bill attachments are not synced yet: they stay on the device they were added on.
 
 ## Web notes
 

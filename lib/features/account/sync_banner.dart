@@ -1,0 +1,130 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/providers.dart';
+import '../../data/sync/sync_service.dart';
+import '../../ui/ui.dart';
+import 'sign_in_screen.dart';
+
+/// Shows, above every screen, the few sync matters that need the user:
+/// books changed on two devices, an account that was signed out, and books
+/// on this device that aren't in the account yet.
+class SyncBanner extends ConsumerWidget {
+  const SyncBanner({super.key, required this.child, required this.navigatorKey});
+
+  final Widget child;
+  final GlobalKey<NavigatorState> navigatorKey;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sync = ref.watch(syncServiceProvider);
+    if (sync == null) return child;
+    return ListenableBuilder(
+      listenable: sync,
+      builder: (context, _) {
+        final banner = _banner(context, sync);
+        if (banner == null) return child;
+        return Column(
+          children: [
+            Material(
+              color: context.cs.surfaceContainerHighest,
+              child: SafeArea(bottom: false, child: banner),
+            ),
+            Expanded(
+              child: MediaQuery.removePadding(context: context, removeTop: true, child: child),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget? _banner(BuildContext context, SyncService sync) {
+    if (sync.state == SyncState.conflict) {
+      return _Bar(
+        key: const Key('sync-conflict'),
+        icon: Icons.sync_problem_rounded,
+        color: AppColors.warning,
+        text:
+            '${sync.message ?? 'These books were changed on two devices.'} '
+            "Choose which books to keep. The other copy stays saved on the server.",
+        actions: [
+          TextButton(onPressed: sync.useServerBooks, child: const Text("Use the other device's")),
+          FilledButton(onPressed: sync.keepThisDevice, child: const Text("Keep this device's")),
+        ],
+      );
+    }
+    if (sync.state == SyncState.signedOut && sync.message != null) {
+      return _Bar(
+        key: const Key('sync-signed-out'),
+        icon: Icons.cloud_off_rounded,
+        color: AppColors.warning,
+        text: sync.message!,
+        actions: [
+          FilledButton(
+            onPressed: () {
+              final ctx = navigatorKey.currentContext;
+              if (ctx != null) openSignIn(ctx);
+            },
+            child: const Text('Sign in'),
+          ),
+        ],
+      );
+    }
+    final offer = sync.uploadOffer;
+    if (offer.isNotEmpty) {
+      final names = offer.map((c) => c.displayName).join(', ');
+      return _Bar(
+        key: const Key('sync-upload-offer'),
+        icon: Icons.cloud_upload_rounded,
+        color: AppColors.brand,
+        text:
+            "This device has books for $names that aren't in your account yet. "
+            'Add them, so they show on your other devices?',
+        actions: [
+          TextButton(onPressed: sync.dismissUploadOffer, child: const Text('Not now')),
+          FilledButton(onPressed: () => sync.upload(offer), child: const Text('Add to my account')),
+        ],
+      );
+    }
+    return null;
+  }
+}
+
+class _Bar extends StatelessWidget {
+  const _Bar({super.key, required this.icon, required this.color, required this.text, required this.actions});
+  final IconData icon;
+  final Color color;
+  final String text;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.md, Space.sm),
+    child: Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      alignment: WrapAlignment.spaceBetween,
+      spacing: Space.md,
+      runSpacing: Space.xs,
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: color, size: 20),
+              const SizedBox(width: Space.sm),
+              Flexible(child: Text(text, style: context.tt.bodyMedium)),
+            ],
+          ),
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (i, a) in actions.indexed) ...[if (i > 0) const SizedBox(width: Space.sm), a],
+          ],
+        ),
+      ],
+    ),
+  );
+}

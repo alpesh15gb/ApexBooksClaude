@@ -19,6 +19,51 @@ jobs:
       - run: flutter analyze
       - run: flutter test
 
+  server:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - run: psql -h 127.0.0.1 -U postgres -c 'CREATE DATABASE apex_test' -c 'CREATE DATABASE apex_e2e'
+      - name: Server tests
+        working-directory: server
+        run: |
+          go vet ./...
+          test -z "$(gofmt -l .)"
+          TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/apex_test?sslmode=disable' go test -count=1 ./...
+      - name: Start the server for the app's end-to-end test
+        working-directory: server
+        run: |
+          go build -o /tmp/apexbooks-server .
+          DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/apex_e2e?sslmode=disable' \
+            ADDR=127.0.0.1:8899 SIGNUP_MODE=open BCRYPT_COST=4 /tmp/apexbooks-server > /tmp/server.log 2>&1 &
+          for i in $(seq 30); do curl -sf http://127.0.0.1:8899/api/health && break; sleep 1; done
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test test/sync_server_test.dart
+        env:
+          APEX_TEST_SERVER: http://127.0.0.1:8899
+      - if: failure()
+        run: cat /tmp/server.log
+      - name: Docker image builds
+        run: docker build -t apexbooks-sync-api:ci server
+
   android:
     needs: test
     runs-on: ubuntu-latest

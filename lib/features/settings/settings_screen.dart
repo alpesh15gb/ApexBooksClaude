@@ -12,6 +12,8 @@ import '../../data/txn_type.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/responsive.dart';
+import '../../data/sync/sync_service.dart';
+import '../account/sign_in_screen.dart';
 import '../companies/company_switcher.dart';
 import '../nav.dart';
 import '../onboarding/business_form_screen.dart';
@@ -259,6 +261,75 @@ class _SettingsBody extends ConsumerWidget {
       ],
     );
 
+    final sync = ref.watch(syncServiceProvider);
+    final account = sync == null
+        ? null
+        : ListenableBuilder(
+            listenable: Listenable.merge([sync, ?companies]),
+            builder: (context, _) => _Group(
+              title: 'Account and sync',
+              icon: Icons.cloud_rounded,
+              color: AppColors.brand,
+              children: [
+                if (!sync.signedIn)
+                  _TileRow(
+                    key: const Key('settings-sign-in'),
+                    icon: Icons.login_rounded,
+                    iconColor: AppColors.brand,
+                    title: 'Sign in',
+                    subtitle: syncSummary(sync),
+                    onTap: () => openSignIn(context),
+                    trailing: FilledButton(onPressed: () => openSignIn(context), child: const Text('Sign in')),
+                  )
+                else ...[
+                  _TileRow(
+                    key: const Key('settings-account'),
+                    icon: switch (sync.state) {
+                      SyncState.synced => Icons.cloud_done_rounded,
+                      SyncState.syncing => Icons.sync_rounded,
+                      SyncState.offline => Icons.cloud_off_rounded,
+                      SyncState.localOnly => Icons.phone_android_rounded,
+                      _ => Icons.sync_problem_rounded,
+                    },
+                    iconColor: switch (sync.state) {
+                      SyncState.synced => AppColors.positive,
+                      SyncState.syncing || SyncState.localOnly => AppColors.brand,
+                      _ => AppColors.warning,
+                    },
+                    title: sync.email ?? 'Signed in',
+                    subtitle: syncSummary(sync),
+                    trailing: sync.state == SyncState.localOnly
+                        ? null
+                        : TextButton(onPressed: () => sync.syncNow(refreshList: true), child: const Text('Sync now')),
+                  ),
+                  if (sync.uploadable.isNotEmpty)
+                    _TileRow(
+                      key: const Key('settings-upload'),
+                      icon: Icons.cloud_upload_rounded,
+                      iconColor: AppColors.brand,
+                      title: 'Add this device\'s books to your account',
+                      subtitle: sync.uploadable.map((c) => c.displayName).join(', '),
+                      trailing: TextButton(onPressed: () => sync.upload(sync.uploadable), child: const Text('Add')),
+                    ),
+                  _TileRow(
+                    key: const Key('settings-sign-out'),
+                    icon: Icons.logout_rounded,
+                    title: 'Sign out',
+                    subtitle: 'Your books stay on this device and stop syncing until you sign in again',
+                    onTap: () async {
+                      final ok = await confirmDialog(context,
+                          title: 'Sign out?',
+                          message: 'Your books stay on this device. Changes made here won\'t reach your other devices until you sign in again.',
+                          confirm: 'Sign out',
+                          destructive: false);
+                      if (ok) await sync.signOut();
+                    },
+                  ),
+                ],
+              ],
+            ),
+          );
+
     final about = _Group(
       title: 'About',
       icon: Icons.info_rounded,
@@ -272,7 +343,7 @@ class _SettingsBody extends ConsumerWidget {
         const _TileRow(
           icon: Icons.lock_rounded,
           title: 'Private by design',
-          subtitle: 'All your data stays on this device. No account, no cloud.',
+          subtitle: 'Your books stay on this device. When you sign in, they are also kept on your ApexBooks server.',
         ),
         _TileRow(
           icon: Icons.description_rounded,
@@ -284,7 +355,7 @@ class _SettingsBody extends ConsumerWidget {
 
     final hero = _ProfileHero(business: b, onEdit: () => push(context, BusinessFormScreen(initial: b)));
     final left = [invoices, sharing];
-    final right = [appearance, stock, data, about];
+    final right = [?account, appearance, stock, data, about];
     Widget column(List<Widget> groups, int offset) => Column(children: [
           for (final (i, g) in groups.indexed) ...[
             if (i > 0) const SizedBox(height: Space.lg),
@@ -536,7 +607,7 @@ class _Group extends StatelessWidget {
 }
 
 class _TileRow extends StatelessWidget {
-  const _TileRow({required this.icon, required this.title, this.subtitle, this.onTap, this.trailing, this.iconColor});
+  const _TileRow({super.key, required this.icon, required this.title, this.subtitle, this.onTap, this.trailing, this.iconColor});
   final IconData icon;
   final String title;
   final String? subtitle;

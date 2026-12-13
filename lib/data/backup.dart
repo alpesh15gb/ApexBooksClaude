@@ -7,11 +7,17 @@ const backupVersion = 1;
 
 /// Serialises every table to a JSON string.
 Future<String> exportBackup(AppDatabase db) async {
-  final data = {
+  final data = {...await backupData(db), 'exportedAt': DateTime.now().toIso8601String()};
+  return const JsonEncoder.withIndent(' ').convert(data);
+}
+
+/// Every table, as a backup holds it, without the time it was made, so the
+/// same books always give the same data (sync compares them).
+Future<Map<String, dynamic>> backupData(AppDatabase db) async {
+  return {
     'format': backupFormat,
     'version': backupVersion,
     'schemaVersion': db.schemaVersion,
-    'exportedAt': DateTime.now().toIso8601String(),
     'parties': [for (final r in await db.select(db.parties).get()) r.toJson()],
     'items': [for (final r in await db.select(db.items).get()) r.toJson()],
     'accounts': [for (final r in await db.select(db.accounts).get()) r.toJson()],
@@ -20,7 +26,6 @@ Future<String> exportBackup(AppDatabase db) async {
     'stockAdjustments': [for (final r in await db.select(db.stockAdjustments).get()) r.toJson()],
     'settings': [for (final r in await db.select(db.appSettings).get()) r.toJson()],
   };
-  return const JsonEncoder.withIndent(' ').convert(data);
 }
 
 class BackupSummary {

@@ -1,0 +1,61 @@
+# ApexBooks sync server and its database.
+#
+#   cp .env.example .env    # then fill in the values (see README.md)
+#   docker compose up -d --build
+#
+# The API listens only on 127.0.0.1:${API_PORT}; nginx on the host proxies
+# https://apexbooks.in/api/ to it. The database has no published port.
+name: apexbooks-sync
+
+services:
+  api:
+    build: .
+    image: apexbooks-sync-api:${APEX_COMMIT:-local}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ADDR: ":8080"
+      DATABASE_URL: postgres://apexbooks:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/apexbooks?sslmode=disable
+      SIGNUP_MODE: ${SIGNUP_MODE:-first}
+      SIGNUP_CODE: ${SIGNUP_CODE:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://apexbooks.vercel.app}
+      TRUST_PROXY: "true"
+      MAX_SNAPSHOT_MB: ${MAX_SNAPSHOT_MB:-50}
+      KEEP_VERSIONS: ${KEEP_VERSIONS:-30}
+    ports:
+      - "127.0.0.1:${API_PORT:-8787}:8080"
+    networks: [apexbooks-sync]
+    mem_limit: 256m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: apexbooks
+      POSTGRES_DB: apexbooks
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - apexbooks-sync-db:/var/lib/postgresql/data
+    networks: [apexbooks-sync]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U apexbooks -d apexbooks"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  apexbooks-sync-db:
+
+networks:
+  apexbooks-sync:

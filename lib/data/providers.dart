@@ -5,6 +5,7 @@ import 'business.dart';
 import 'companies.dart';
 import 'db.dart';
 import 'repos.dart';
+import 'sync/sync_service.dart';
 
 /// Overridden in main() and in tests.
 final databaseProvider = Provider<AppDatabase>(
@@ -13,6 +14,10 @@ final databaseProvider = Provider<AppDatabase>(
 /// Every company and the open one. Set by the app's company host; null when
 /// the app runs on a single database (tests), which hides the switcher.
 final companyManagerProvider = Provider<CompanyManager?>((ref) => null);
+
+/// Sign-in and sync with the ApexBooks server. Set by the app's company
+/// host; null in tests that don't need it.
+final syncServiceProvider = Provider<SyncService?>((ref) => null);
 
 /// Ticks whenever any table changes, so derived data recomputes.
 final dbVersionProvider = StreamProvider<int>((ref) async* {

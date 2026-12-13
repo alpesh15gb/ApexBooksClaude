@@ -51,6 +51,12 @@ abstract class CompanyStore {
   Future<List<Company>> load();
   Future<String?> currentId();
   Future<void> save(List<Company> companies, String currentId);
+
+  /// Small values kept beside the list, such as the signed-in account and
+  /// which companies sync with it. Null removes the value.
+  Future<String?> getMeta(String key);
+  Future<void> setMeta(String key, String? value);
+
   Future<void> close() async {}
 }
 
@@ -70,6 +76,15 @@ class MemoryCompanyStore extends CompanyStore {
     this.companies = List.of(companies);
     current = currentId;
   }
+
+  final meta = <String, String>{};
+
+  @override
+  Future<String?> getMeta(String key) async => meta[key];
+
+  @override
+  Future<void> setMeta(String key, String? value) async =>
+      value == null ? meta.remove(key) : meta[key] = value;
 }
 
 /// Keeps the list in its own small database (`apexbooks_companies`), apart
@@ -123,6 +138,17 @@ class DriftCompanyStore extends CompanyStore {
         }
         await _db.customStatement("INSERT OR REPLACE INTO meta (key, value) VALUES ('current', ?)", [currentId]);
       });
+
+  @override
+  Future<String?> getMeta(String key) async {
+    final row = await _db.customSelect('SELECT value FROM meta WHERE key = ?', variables: [Variable(key)]).getSingleOrNull();
+    return row?.read<String>('value');
+  }
+
+  @override
+  Future<void> setMeta(String key, String? value) => value == null
+      ? _db.customStatement('DELETE FROM meta WHERE key = ?', [key])
+      : _db.customStatement('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [key, value]);
 
   @override
   Future<void> close() => _db.close();
@@ -202,6 +228,30 @@ class CompanyManager extends ChangeNotifier {
     await _activate(company);
     if (theme != null) await SettingsRepo(_db).set('app.theme', theme);
     return company;
+  }
+
+  /// Lists a company whose books are on the server but not yet on this
+  /// device. It isn't opened; its books arrive when it is.
+  Future<Company> addListed({String name = '', String gstin = '', DateTime? now}) async {
+    final at = now ?? DateTime.now();
+    final id = _newId(at);
+    final company = Company(id: id, dbName: '${defaultCompanyDb}_$id', name: name, gstin: gstin, createdAt: at);
+    _companies = [..._companies, company];
+    await _store.save(_companies, _current.id);
+    notifyListeners();
+    return company;
+  }
+
+  /// Updates the list's copy of a company's name and GSTIN (for example
+  /// from the server, for a company that isn't open).
+  Future<void> updateListing(String id, {required String name, required String gstin}) async {
+    final c = _companies.where((x) => x.id == id).firstOrNull;
+    if (c == null || (c.name == name && c.gstin == gstin)) return;
+    final updated = c.copyWith(name: name, gstin: gstin);
+    if (id == _current.id) _current = updated;
+    _companies = [for (final x in _companies) x.id == id ? updated : x];
+    await _store.save(_companies, _current.id);
+    notifyListeners();
   }
 
   /// Takes a company that was never set up off the list and goes back to

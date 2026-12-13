@@ -48,6 +48,8 @@ dependencies:
   path: ^1.9.1
   url_launcher: ^6.3.3
   archive: ^4.0.7
+  http: ^1.7.0
+  crypto: ^3.0.8
 dev_dependencies:
   flutter_test:
     sdk: flutter
