@@ -120,6 +120,13 @@ abstract class SyncApi {
   Future<SignInResult> signUp({required String email, required String password, String name = '', String code = ''});
   Future<SignInResult> signIn({required String email, required String password});
   Future<void> signOut(String token);
+
+  /// Sets a new password and signs the account out on every other device.
+  /// Returns how many other sign-ins ended.
+  Future<int> changePassword(String token, {required String current, required String password});
+
+  /// Signs the account out on every device but this one.
+  Future<int> signOutOthers(String token);
   Future<List<RemoteCompany>> companies(String token);
   Future<RemoteCompany> company(String token, String id);
   Future<RemoteCompany> createCompany(String token, {required String name, required String gstin});
@@ -233,6 +240,22 @@ class HttpSyncApi implements SyncApi {
   @override
   Future<void> signOut(String token) async {
     await _send(() => _client.post(_u('/auth/logout'), headers: _headers(token)));
+  }
+
+  @override
+  Future<int> changePassword(String token, {required String current, required String password}) async {
+    final j = _json(await _send(() => _client.post(
+          _u('/auth/password'),
+          headers: _headers(token, json: true),
+          body: jsonEncode({'current': current, 'password': password}),
+        )));
+    return (j['signedOut'] as num?)?.toInt() ?? 0;
+  }
+
+  @override
+  Future<int> signOutOthers(String token) async {
+    final j = _json(await _send(() => _client.post(_u('/auth/logout-others'), headers: _headers(token))));
+    return (j['signedOut'] as num?)?.toInt() ?? 0;
   }
 
   @override

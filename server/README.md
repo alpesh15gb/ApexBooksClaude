@@ -31,6 +31,8 @@ All under `/api`. Signed-in calls send `Authorization: Bearer <token>`.
 | `POST /api/auth/signup` | `{email, password, name, code}` → `{token, user}` |
 | `POST /api/auth/login` | `{email, password}` → `{token, user}` |
 | `POST /api/auth/logout` | ends this sign-in |
+| `POST /api/auth/logout-others` | ends every other sign-in of the account |
+| `POST /api/auth/password` | `{current, password}`: new password; other sign-ins end, this one stays |
 | `GET /api/me` | the signed-in user |
 | `GET /api/companies` | the user's companies with their versions |
 | `POST /api/companies` | `{name, gstin}` → a new, empty company |
@@ -172,4 +174,5 @@ cd server && sed -i "s/^APEX_COMMIT=.*/APEX_COMMIT=<new commit>/" .env
 docker compose up -d --build api
 ```
 
-Database changes apply by themselves when the API starts.
+Database changes apply by themselves when the API starts. Rebuild the web app
+on apexbooks.in from the same commit, so the app and the API match.

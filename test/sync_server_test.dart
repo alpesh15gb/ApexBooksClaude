@@ -93,6 +93,15 @@ void main() {
     expect(await names(winner.$1), await names(loser.$1));
     expect(await names(pcM), hasLength(4));
 
+    // A new password signs the other device out; the books stay there.
+    expect(await pc.changePassword(current: 'password123', password: 'new-password-1'), greaterThanOrEqualTo(1));
+    expect(pc.signedIn, isTrue);
+    await phone.syncNow(refreshList: true);
+    expect(phone.signedIn, isFalse);
+    expect(await names(phoneM), hasLength(4));
+    await phone.signIn(email: email, password: 'new-password-1');
+    expect(phone.state, SyncState.synced);
+
     await pc.signOut();
     for (final (m, s) in opened) {
       s.dispose();

@@ -320,3 +320,57 @@ func TestBadCompanyID(t *testing.T) {
 		t.Fatalf("want 404, got %d", r.status)
 	}
 }
+
+func TestChangePassword(t *testing.T) {
+	h := newHarness(t, nil)
+	laptop := h.signup("owner@example.com", "password123")
+	login := func(pw string) resp {
+		return h.do("POST", "/api/auth/login", "", map[string]string{"email": "owner@example.com", "password": pw})
+	}
+	phone := login("password123").json(t)["token"].(string)
+
+	change := func(tok, current, pw string) resp {
+		return h.do("POST", "/api/auth/password", tok, map[string]string{"current": current, "password": pw})
+	}
+	if r := change(laptop, "not-my-password", "new-password-1"); r.status != http.StatusForbidden {
+		t.Fatalf("wrong current password: want 403, got %d %s", r.status, r.body)
+	}
+	if r := change(laptop, "password123", "short"); r.status != http.StatusBadRequest {
+		t.Fatalf("short new password: want 400, got %d", r.status)
+	}
+	if r := change("", "password123", "new-password-1"); r.status != http.StatusUnauthorized {
+		t.Fatalf("not signed in: want 401, got %d", r.status)
+	}
+	r := change(laptop, "password123", "new-password-1")
+	if r.status != 200 || r.json(t)["signedOut"].(float64) != 1 {
+		t.Fatalf("change: %d %s", r.status, r.body)
+	}
+	if r := h.do("GET", "/api/me", laptop, nil); r.status != 200 {
+		t.Fatalf("this device should stay signed in: %d", r.status)
+	}
+	if r := h.do("GET", "/api/me", phone, nil); r.status != 401 {
+		t.Fatalf("other device should be signed out: %d", r.status)
+	}
+	if r := login("password123"); r.status != 401 {
+		t.Fatalf("old password still works: %d", r.status)
+	}
+	if r := login("new-password-1"); r.status != 200 {
+		t.Fatalf("new password: %d", r.status)
+	}
+}
+
+func TestLogoutOthers(t *testing.T) {
+	h := newHarness(t, nil)
+	laptop := h.signup("owner@example.com", "password123")
+	phone := h.do("POST", "/api/auth/login", "", map[string]string{"email": "owner@example.com", "password": "password123"}).json(t)["token"].(string)
+	r := h.do("POST", "/api/auth/logout-others", laptop, nil)
+	if r.status != 200 || r.json(t)["signedOut"].(float64) != 1 {
+		t.Fatalf("logout-others: %d %s", r.status, r.body)
+	}
+	if r := h.do("GET", "/api/me", laptop, nil); r.status != 200 {
+		t.Fatalf("this device: %d", r.status)
+	}
+	if r := h.do("GET", "/api/me", phone, nil); r.status != 401 {
+		t.Fatalf("other device: %d", r.status)
+	}
+}

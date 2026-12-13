@@ -13,6 +13,7 @@ import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/responsive.dart';
 import '../../data/sync/sync_service.dart';
+import '../account/account_menu.dart';
 import '../account/sign_in_screen.dart';
 import '../companies/company_switcher.dart';
 import '../nav.dart';
@@ -311,6 +312,13 @@ class _SettingsBody extends ConsumerWidget {
                       subtitle: sync.uploadable.map((c) => c.displayName).join(', '),
                       trailing: TextButton(onPressed: () => sync.upload(sync.uploadable), child: const Text('Add')),
                     ),
+                  _TileRow(
+                    key: const Key('settings-change-password'),
+                    icon: Icons.password_rounded,
+                    title: 'Change password',
+                    subtitle: 'Other browsers and devices are signed out',
+                    onTap: () => showChangePassword(context, sync),
+                  ),
                   _TileRow(
                     key: const Key('settings-sign-out'),
                     icon: Icons.logout_rounded,

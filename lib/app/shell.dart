@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/providers.dart';
 import '../data/txn_type.dart';
+import '../features/account/account_menu.dart';
 import '../features/companies/company_switcher.dart';
 import '../features/nav.dart';
 import '../ui/ui.dart';
@@ -241,6 +242,8 @@ class _Sidebar extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.all(Space.md),
             child: Column(children: [
+              AccountSidebarButton(extended: extended),
+              const SizedBox(height: Space.sm),
               item(AppSection.settings),
               const SizedBox(height: Space.xs),
               _NavButton(

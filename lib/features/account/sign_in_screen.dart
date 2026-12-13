@@ -10,8 +10,8 @@ import '../../ui/ui.dart';
 
 /// Opens the sign-in screen. True when the user signed in or made an
 /// account.
-Future<bool> openSignIn(BuildContext context, {bool create = false}) async =>
-    await Navigator.of(context)
+Future<bool> openSignIn(BuildContext context, {bool create = false, NavigatorState? navigator}) async =>
+    await (navigator ?? Navigator.of(context))
         .push<bool>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => SignInScreen(create: create))) ??
     false;
 

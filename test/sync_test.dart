@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 class FakeServer implements SyncApi {
   final users = <String, ({String id, String password})>{};
   final tokens = <String, String>{}; // token -> user id
+  final names = <String, String>{}; // email -> name
   final companiesById = <String, ({String owner, RemoteCompany info, Uint8List? data})>{};
   final conflictCopies = <String, List<Uint8List>>{};
   bool offline = false;
@@ -46,6 +47,7 @@ class FakeServer implements SyncApi {
     _check();
     if (users.containsKey(email)) throw ApiException(409, 'email_taken', 'An account with this email already exists.');
     users[email] = (id: 'u${++_n}', password: password);
+    names[email] = name;
     return signIn(email: email, password: password);
   }
 
@@ -58,11 +60,33 @@ class FakeServer implements SyncApi {
     }
     final token = 't${++_n}';
     tokens[token] = u.id;
-    return SignInResult(token, SyncUser(id: u.id, email: email));
+    return SignInResult(token, SyncUser(id: u.id, email: email, name: names[email] ?? ''));
   }
 
   @override
   Future<void> signOut(String token) async => tokens.remove(token);
+
+  @override
+  Future<int> changePassword(String token, {required String current, required String password}) async {
+    _check();
+    final id = _user(token);
+    final email = users.entries.firstWhere((e) => e.value.id == id).key;
+    if (users[email]!.password != current) {
+      throw ApiException(403, 'wrong_password', "Your current password isn't right.");
+    }
+    if (password.length < 8) throw ApiException(400, 'weak_password', 'Use a password of 8 to 72 characters.');
+    users[email] = (id: id, password: password);
+    return signOutOthers(token);
+  }
+
+  @override
+  Future<int> signOutOthers(String token) async {
+    _check();
+    final id = _user(token);
+    final others = [for (final e in tokens.entries) if (e.value == id && e.key != token) e.key];
+    others.forEach(tokens.remove);
+    return others.length;
+  }
 
   @override
   Future<List<RemoteCompany>> companies(String token) async {
@@ -415,6 +439,41 @@ void main() {
       throwsA(isA<ApiException>().having((e) => e.message, 'message', contains("don't match"))),
     );
     expect(a.sync.signedIn, isFalse);
+  });
+
+  test('changing the password signs out the other devices only', () async {
+    final a = await device('a');
+    await a.sync.signUp(email: 'a@example.com', password: 'password123');
+    final b = await device('b');
+    await b.sync.signIn(email: 'a@example.com', password: 'password123');
+
+    await expectLater(
+      a.sync.changePassword(current: 'wrong-one', password: 'new-password-1'),
+      throwsA(isA<ApiException>().having((e) => e.status, 'status', 403)),
+    );
+    expect(a.sync.signedIn, isTrue, reason: 'a wrong current password is not a dead sign-in');
+
+    expect(await a.sync.changePassword(current: 'password123', password: 'new-password-1'), 1);
+    expect(a.sync.signedIn, isTrue);
+
+    // The other device finds out on its next sync and asks to sign in again.
+    await b.sync.syncNow(refreshList: true);
+    expect(b.sync.signedIn, isFalse);
+    expect(b.sync.message, contains('signed out'));
+    await expectLater(b.sync.signIn(email: 'a@example.com', password: 'password123'), throwsA(isA<ApiException>()));
+    await b.sync.signIn(email: 'a@example.com', password: 'new-password-1');
+    expect(b.sync.signedIn, isTrue);
+  });
+
+  test('signing out other devices keeps this one', () async {
+    final a = await device('a');
+    await a.sync.signUp(email: 'a@example.com', password: 'password123');
+    final b = await device('b');
+    await b.sync.signIn(email: 'a@example.com', password: 'password123');
+    expect(await b.sync.signOutOtherDevices(), 1);
+    await a.sync.syncNow(refreshList: true);
+    expect(a.sync.signedIn, isFalse);
+    expect(b.sync.signedIn, isTrue);
   });
 }
 

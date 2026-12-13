@@ -242,6 +242,25 @@ class SyncService extends ChangeNotifier {
     }
   }
 
+  /// Sets a new password. Every other device is signed out; this one stays
+  /// signed in. Returns how many other sign-ins ended.
+  Future<int> changePassword({required String current, required String password}) =>
+      _withAccount((a) => api.changePassword(a.token, current: current, password: password));
+
+  /// Signs this account out on every other browser and device.
+  Future<int> signOutOtherDevices() => _withAccount((a) => api.signOutOthers(a.token));
+
+  Future<T> _withAccount<T>(Future<T> Function(SyncAccount a) call) async {
+    final a = _account;
+    if (a == null) throw ApiException(401, 'signed_out', 'Please sign in first.');
+    try {
+      return await call(a);
+    } on ApiException catch (e) {
+      if (e.status == 401 && identical(_account, a)) await _expired();
+      rethrow;
+    }
+  }
+
   Future<void> _expired() async {
     _account = null;
     _poll?.cancel();

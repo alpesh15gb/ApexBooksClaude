@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../data/books.dart';
+import '../account/account_menu.dart';
 import '../../data/insights.dart';
 import '../../data/providers.dart';
 import '../../data/txn_type.dart';
@@ -85,6 +86,8 @@ class DashboardHeader extends StatelessWidget {
               onPressed: onSearch,
               icon: const Icon(Icons.search_rounded),
             ),
+          const SizedBox(width: Space.sm),
+          const AccountAvatarButton(),
         ],
       ),
     );

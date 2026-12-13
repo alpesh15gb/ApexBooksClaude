@@ -165,6 +165,15 @@ func (s *Store) SetPassword(ctx context.Context, userID, passwordHash string) er
 	return err
 }
 
+func (s *Store) PasswordHash(ctx context.Context, userID string) (string, error) {
+	var hash string
+	err := s.pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", errNotFound
+	}
+	return hash, err
+}
+
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id, email, name, created_at FROM users ORDER BY created_at`)
 	if err != nil {
@@ -215,6 +224,12 @@ func (s *Store) DeleteSession(ctx context.Context, tokenHash []byte) error {
 func (s *Store) DeleteUserSessions(ctx context.Context, userID string) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
 	return err
+}
+
+// DeleteOtherSessions signs a user out everywhere except the session [keep].
+func (s *Store) DeleteOtherSessions(ctx context.Context, userID string, keep []byte) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2`, userID, keep)
+	return tag.RowsAffected(), err
 }
 
 func (s *Store) DeleteExpiredSessions(ctx context.Context) error {

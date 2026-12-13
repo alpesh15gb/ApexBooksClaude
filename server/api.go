@@ -53,6 +53,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/signup", s.signup)
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("POST /api/auth/logout", s.authed(s.logout))
+	mux.HandleFunc("POST /api/auth/password", s.authed(s.changePassword))
+	mux.HandleFunc("POST /api/auth/logout-others", s.authed(s.logoutOthers))
 	mux.HandleFunc("GET /api/me", s.authed(s.me))
 	mux.HandleFunc("GET /api/companies", s.authed(s.listCompanies))
 	mux.HandleFunc("POST /api/companies", s.authed(s.createCompany))
@@ -341,6 +343,63 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, a authInfo) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// changePassword sets a new password after checking the current one, and
+// signs the account out on every other device.
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, a authInfo) {
+	var body struct {
+		Current  string `json:"current"`
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if !s.limiter.allow("password:"+a.user.ID, 10, 15*time.Minute) {
+		writeErr(w, http.StatusTooManyRequests, "too_many", "Too many tries. Please wait 15 minutes and try again.")
+		return
+	}
+	if utf8.RuneCountInString(body.Password) < minPassword || len(body.Password) > 72 {
+		writeErr(w, http.StatusBadRequest, "weak_password", "Use a password of 8 to 72 characters.")
+		return
+	}
+	hash, err := s.store.PasswordHash(r.Context(), a.user.ID)
+	if err != nil {
+		s.serverErr(w, r, err)
+		return
+	}
+	// 403, not 401: the session is fine, only the typed password is wrong.
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(body.Current)) != nil {
+		writeErr(w, http.StatusForbidden, "wrong_password", "Your current password isn't right.")
+		return
+	}
+	newHash, err := bcrypt.GenerateFromPassword([]byte(body.Password), s.cfg.BcryptCost)
+	if err != nil {
+		s.serverErr(w, r, err)
+		return
+	}
+	if err := s.store.SetPassword(r.Context(), a.user.ID, string(newHash)); err != nil {
+		s.serverErr(w, r, err)
+		return
+	}
+	n, err := s.store.DeleteOtherSessions(r.Context(), a.user.ID, a.tokenHash)
+	if err != nil {
+		s.serverErr(w, r, err)
+		return
+	}
+	s.limiter.reset("password:" + a.user.ID)
+	log.Printf("password changed %s", a.user.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "signedOut": n})
+}
+
+// logoutOthers signs the account out on every device but this one.
+func (s *Server) logoutOthers(w http.ResponseWriter, r *http.Request, a authInfo) {
+	n, err := s.store.DeleteOtherSessions(r.Context(), a.user.ID, a.tokenHash)
+	if err != nil {
+		s.serverErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "signedOut": n})
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request, a authInfo) {
