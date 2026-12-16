@@ -366,7 +366,9 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
       _refNo.text = t.refNo;
       _placeOfSupply = t.placeOfSupply;
       _charges.text = t.additionalCharges == 0 ? '' : numInput(t.additionalCharges);
-      _roundOff = t.roundOff != 0 || _prefs.roundOff;
+      // Keep the document's own choice: a total with paise and no round-off
+      // was saved with round-off turned off.
+      _roundOff = t.roundOff != 0 || (_prefs.roundOff && (t.total - t.total.roundToDouble()).abs() < 0.005);
       _paid.text = t.paid == 0 ? '' : numInput(t.paid);
       _fullyPaid = t.paid > 0 && (t.paid - t.total).abs() < 0.01;
       _accountId = t.accountId ?? _accountId;
