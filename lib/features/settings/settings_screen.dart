@@ -17,6 +17,7 @@ import '../account/account_menu.dart';
 import '../account/sign_in_screen.dart';
 import '../companies/company_switcher.dart';
 import '../nav.dart';
+import '../sales/doc_preview_screen.dart';
 import '../onboarding/business_form_screen.dart';
 import '../sharing/messages.dart';
 import 'backup_screen.dart';
@@ -94,6 +95,7 @@ class _SettingsBody extends ConsumerWidget {
     final backup = backupStatus(last, DateTime.now());
     final companies = ref.watch(companyManagerProvider);
     final signature = (settings[signatureImageKey] ?? '').isEmpty ? null : settings[signatureImageKey];
+    final logo = (settings[logoImageKey] ?? '').isEmpty ? null : settings[logoImageKey];
 
     final invoices = _Group(
       title: 'Invoices',
@@ -103,17 +105,25 @@ class _SettingsBody extends ConsumerWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, Space.md),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Template', style: context.tt.labelLarge),
+            Text('Print format', style: context.tt.labelLarge),
             const SizedBox(height: 2),
-            Text(template.description, style: context.tt.bodySmall),
+            Text('${template.label}: ${template.description}. Used for invoices, estimates, challans, '
+                'bills and every other document you print or share.', style: context.tt.bodySmall),
             const SizedBox(height: Space.md),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
+              constraints: const BoxConstraints(maxWidth: 480),
               child: InvoiceTemplatePicker(
                 selected: template,
                 businessName: b.name,
                 onChanged: (t) => _set(ref, invoiceTemplateKey, t.name),
               ),
+            ),
+            const SizedBox(height: Space.sm),
+            TextButton.icon(
+              key: const Key('preview-formats'),
+              onPressed: () => push(context, const DocPreviewScreen()),
+              icon: const Icon(Icons.visibility_rounded),
+              label: const Text('Preview with your details'),
             ),
           ]),
         ),
@@ -146,11 +156,18 @@ class _SettingsBody extends ConsumerWidget {
           onTap: () => _showPrefixes(context, ref),
         ),
         _TileRow(
+          icon: Icons.image_rounded,
+          title: 'Logo',
+          subtitle: logo == null ? 'Add your business logo for printed documents' : 'Printed at the top of every format',
+          trailing: logo == null ? null : _SignaturePreview(logo),
+          onTap: () => _imageMenu(context, ref, _logoImage, logo != null),
+        ),
+        _TileRow(
           icon: Icons.draw_rounded,
           title: 'Signature',
           subtitle: signature == null ? 'Add an image of your signature for invoices' : 'Printed above the signatory name',
           trailing: signature == null ? null : _SignaturePreview(signature),
-          onTap: () => _signatureMenu(context, ref, signature != null),
+          onTap: () => _imageMenu(context, ref, _signatureImage, signature != null),
         ),
       ],
     );
@@ -479,8 +496,8 @@ class _SettingsBody extends ConsumerWidget {
     return value;
   }
 
-  Future<void> _signatureMenu(BuildContext context, WidgetRef ref, bool hasOne) async {
-    if (!hasOne) return _pickSignature(context, ref);
+  Future<void> _imageMenu(BuildContext context, WidgetRef ref, _StoredImage kind, bool hasOne) async {
+    if (!hasOne) return _pickImage(context, ref, kind);
     final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -494,22 +511,22 @@ class _SettingsBody extends ConsumerWidget {
           ),
           ListTile(
             leading: const Icon(Icons.delete_outline_rounded, color: AppColors.negative),
-            title: const Text('Remove signature'),
+            title: Text('Remove ${kind.name}'),
             onTap: () => Navigator.pop(ctx, 'remove'),
           ),
         ]),
       ),
     );
     if (!context.mounted) return;
-    if (choice == 'pick') await _pickSignature(context, ref);
+    if (choice == 'pick') await _pickImage(context, ref, kind);
     if (choice == 'remove') {
-      await _set(ref, signatureImageKey, '');
+      await _set(ref, kind.key, '');
     }
   }
 
-  Future<void> _pickSignature(BuildContext context, WidgetRef ref) async {
+  Future<void> _pickImage(BuildContext context, WidgetRef ref, _StoredImage kind) async {
     final files = await FilePicker.pickFiles(
-      dialogTitle: 'Choose a signature image',
+      dialogTitle: 'Choose a ${kind.name} image',
       type: FileType.custom,
       allowedExtensions: ['png', 'jpg', 'jpeg'],
     );
@@ -517,13 +534,28 @@ class _SettingsBody extends ConsumerWidget {
     final bytes = await files.first.readAsBytes();
     if (!context.mounted) return;
     if (bytes.length > maxSignatureBytes) {
-      showSnack(context, 'Choose an image under 400 KB. A cropped photo of your signature works best.');
+      showSnack(context, kind.tooBig);
       return;
     }
-    await _set(ref, signatureImageKey, base64Encode(bytes));
-    if (context.mounted) showSnack(context, 'Signature added');
+    await _set(ref, kind.key, base64Encode(bytes));
+    if (context.mounted) showSnack(context, '${kind.name[0].toUpperCase()}${kind.name.substring(1)} added');
   }
 }
+
+/// A picture kept in settings and printed on documents.
+typedef _StoredImage = ({String key, String name, String tooBig});
+
+const _StoredImage _signatureImage = (
+  key: signatureImageKey,
+  name: 'signature',
+  tooBig: 'Choose an image under 400 KB. A cropped photo of your signature works best.',
+);
+
+const _StoredImage _logoImage = (
+  key: logoImageKey,
+  name: 'logo',
+  tooBig: 'Choose an image under 400 KB. A PNG of your logo works best.',
+);
 
 // ------------------------------------------------------------------ pieces
 

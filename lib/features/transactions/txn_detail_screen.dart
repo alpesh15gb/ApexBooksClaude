@@ -16,6 +16,7 @@ import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../nav.dart';
 import '../sales/doc_actions.dart';
+import '../sales/doc_preview_screen.dart';
 import '../sales/sales_logic.dart';
 import '../sales/save_success_sheet.dart';
 
@@ -140,6 +141,8 @@ class _Detail extends ConsumerWidget {
             () => guarded(context, () => shareDocPdf(ref, doc))),
       if (type.hasItems)
         _Action(Icons.print_rounded, 'Print', AppColors.sky, () => guarded(context, () => printDoc(ref, doc))),
+      if (type.hasItems)
+        _Action(Icons.visibility_rounded, 'Preview', AppColors.violet, () => push(context, DocPreviewScreen(doc: doc))),
       if (canPay)
         _Action(Icons.payments_rounded, type == TxnType.purchaseBill ? 'Pay' : 'Record payment',
             AppColors.positive, () => recordPaymentFor(context, doc, due)),

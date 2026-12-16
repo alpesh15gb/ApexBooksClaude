@@ -139,9 +139,16 @@ void main() {
     expect(find.text('No backup yet'), findsOneWidget);
     expect(find.textContaining('Please find your invoice INV42'), findsOneWidget);
 
-    await tester.tap(find.bySemanticsLabel('Modern invoice template'));
+    await tester.tap(find.bySemanticsLabel('GST detailed invoice format'));
+    await tester.pumpAndSettle();
+    expect((await settingsOf(db))['invoice.template'], 'gstDetailed');
+    await tester.tap(find.bySemanticsLabel('Modern invoice format'));
     await tester.pumpAndSettle();
     expect((await settingsOf(db))['invoice.template'], 'modern');
+    for (final t in ['Classic', 'Minimal', 'Thermal 80 mm', 'Thermal 58 mm']) {
+      expect(find.bySemanticsLabel('$t invoice format'), findsOneWidget);
+    }
+    expect(find.text('Add your business logo for printed documents'), findsOneWidget);
 
     await tester.tap(find.bySemanticsLabel('Dark theme'));
     await tester.pumpAndSettle();
@@ -157,6 +164,20 @@ void main() {
     await tester.enterText(field('UPI ID'), 'shree@okhdfc');
     await tapText(tester, 'Save changes');
     expect((await settingsOf(db))['business.upiId'], 'shree@okhdfc');
+
+    // The preview shows a sample invoice and can change the default format.
+    await tester.scrollUntilVisible(find.byKey(const Key('preview-formats')), -300, scrollable: page);
+    await tester.tap(find.byKey(const Key('preview-formats')));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Document formats'), findsOneWidget);
+    expect(find.text('Modern (default)'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('format-minimal')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const Key('format-make-default')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect((await settingsOf(db))['invoice.template'], 'minimal');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Minimal (default)'), findsOneWidget);
     await db.close();
   });
 }
