@@ -19,6 +19,9 @@ class FakeServer implements SyncApi {
   final companiesById = <String, ({String owner, RemoteCompany info, Uint8List? data})>{};
   final conflictCopies = <String, List<Uint8List>>{};
   bool offline = false;
+
+  /// A server from before companies could be deleted.
+  bool oldServer = false;
   int _n = 0;
 
   void _check() {
@@ -106,6 +109,7 @@ class FakeServer implements SyncApi {
 
   @override
   Future<void> deleteCompany(String token, String id) async {
+    if (oldServer) throw ApiException(404, 'not_found', 'No such API.');
     await company(token, id);
     deletedBy[id] = companiesById.remove(id)!.owner;
     conflictCopies.remove(id);
@@ -408,6 +412,17 @@ void main() {
     expect(pc.manager.companies.map((c) => c.name), ['Second Co'], reason: 'not listed again from the server');
     await phone.sync.syncNow(refreshList: true);
     expect(phone.manager.companies.map((c) => c.name), ['Second Co']);
+  });
+
+  test('a server that can\'t delete yet keeps the company everywhere', () async {
+    final (pc, _) = await twoCompanies();
+    server.oldServer = true;
+    await expectLater(
+      pc.sync.deleteCompany(named(pc, 'First Co').id),
+      throwsA(isA<ApiException>().having((e) => e.message, 'message', contains('needs an update'))),
+    );
+    expect(pc.manager.companies, hasLength(2));
+    expect(server.companiesById, hasLength(2));
   });
 
   test('renaming a company reaches the server and the other devices', () async {

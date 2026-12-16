@@ -380,7 +380,9 @@ class SyncService extends ChangeNotifier {
           if (e.signedOut) {
             await _queueDelete(remoteId, a!.user.id);
             await _expired();
-          } else if (e.status != 404) {
+          } else if (e.code == 'not_found') {
+            throw ApiException(e.status, e.code, 'The ApexBooks server needs an update before it can delete companies.');
+          } else if (e.code != 'no_company') {
             rethrow;
           }
         }
@@ -404,7 +406,9 @@ class SyncService extends ChangeNotifier {
       try {
         await api.deleteCompany(a.token, rid);
       } on ApiException catch (e) {
-        if (e.status != 404) rethrow;
+        // An older server that can't delete yet: try again later.
+        if (e.code == 'not_found') return;
+        if (e.code != 'no_company') rethrow;
       }
       _pendingDeletes = {..._pendingDeletes}..remove(rid);
       await store.setMeta(pendingDeletesKey, jsonEncode(_pendingDeletes));
