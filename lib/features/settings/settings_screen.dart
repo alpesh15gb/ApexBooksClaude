@@ -259,6 +259,13 @@ class _SettingsBody extends ConsumerWidget {
           subtitle: 'Bring your business over from a Vyapar backup',
           onTap: () => push(context, const VyaparImportScreen()),
         ),
+        _TileRow(
+          icon: Icons.cloud_download_outlined,
+          iconColor: AppColors.brand,
+          title: 'Import from the old ApexBooks',
+          subtitle: 'Bring a company over from its .json data export',
+          onTap: () => push(context, const VyaparImportScreen(source: ImportSource.oldApexBooks)),
+        ),
       ],
     );
 

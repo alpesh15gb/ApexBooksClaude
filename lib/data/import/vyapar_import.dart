@@ -7,11 +7,13 @@ import 'package:drift/drift.dart';
 import '../../core/format.dart';
 import '../../core/gstin.dart';
 import '../../core/indian_states.dart';
-import '../books.dart';
 import '../business.dart';
 import '../db.dart';
 import '../txn_type.dart';
+import 'import_plan.dart';
 import 'sqlite_reader.dart';
+
+export 'import_plan.dart';
 
 /// Imports a Vyapar backup (.vyb, a zip holding one .vyp SQLite database, or
 /// the .vyp itself) into ApexBooks.
@@ -73,71 +75,8 @@ abstract final class VyaparAdj {
   static const cashDecrease = 20;
 }
 
-/// One comparison between Vyapar's stored figure and ApexBooks' result.
-class ImportCheck {
-  ImportCheck(this.label, this.expected, this.actual, {this.detail = ''});
-  final String label;
-  final double expected;
-  final double actual;
-  final String detail;
-  bool get ok => (expected - actual).abs() < 0.015;
-}
-
-/// A difference found for one party or item.
-class ImportMismatch {
-  ImportMismatch(this.name, this.expected, this.actual);
-  final String name;
-  final double expected;
-  final double actual;
-}
-
-class ImportReport {
-  ImportReport(this.checks, this.partyMismatches, this.stockMismatches);
-  final List<ImportCheck> checks;
-  final List<ImportMismatch> partyMismatches;
-  final List<ImportMismatch> stockMismatches;
-  bool get allOk => checks.every((c) => c.ok);
-}
-
-/// Everything that will be written, plus what Vyapar says the result should be.
-class VyaparImportPlan {
-  VyaparImportPlan._();
-
-  late BusinessProfile business;
-  String? invoicePrefix;
-  final accounts = <AccountsCompanion>[];
-  final parties = <PartiesCompanion>[];
-  final items = <ItemsCompanion>[];
-  final txns = <TxnsCompanion>[];
-  final lines = <TxnLinesCompanion>[];
-
-  /// Counts of imported documents by ApexBooks label.
-  final counts = <String, int>{};
-
-  /// Things left out or changed on the way in, in plain words.
-  final notes = <String>[];
-
-  /// Vyapar's own current balance per party (receivable positive), by new id.
-  final expectedPartyBalance = <int, double>{};
-
-  /// Vyapar's own stock per product, by new id.
-  final expectedStock = <int, double>{};
-
-  /// Sum of Vyapar totals per ApexBooks type, for the totals check.
-  final expectedTotals = <TxnType, double>{};
-
-  /// Payments made up for invoice money paid into a second account. Vyapar
-  /// counts them inside the invoice, so they stay out of the payment totals.
-  final splitPaymentIds = <int>{};
-
-  /// Output GST on sale invoices as Vyapar stored it.
-  double expectedSalesTax = 0;
-
-  String get businessName => business.name;
-  int get documentCount => txns.length;
-
-  void _count(String label) => counts[label] = (counts[label] ?? 0) + 1;
-}
+/// Everything a Vyapar import writes. Kept as a name for older callers.
+typedef VyaparImportPlan = ImportPlan;
 
 // ------------------------------------------------------------------ reading
 
@@ -239,7 +178,7 @@ class _Tax {
 class _Builder {
   _Builder(this.db);
   final SqliteReader db;
-  final plan = VyaparImportPlan._();
+  final plan = ImportPlan(source: 'Vyapar', settingKey: 'import.vyapar.at');
 
   final _taxes = <int, _Tax>{};
   final _units = <int, String>{};
@@ -592,7 +531,7 @@ class _Builder {
           _partyOpening[party] = (_partyOpening[party] ?? 0) + sign * vTotal;
           _partyOpeningDate[party] = date;
         }
-        plan._count(VyaparTxn.label(code));
+        plan.count(VyaparTxn.label(code));
         continue;
       }
 
@@ -820,7 +759,7 @@ class _Builder {
       plan.lines.addAll(newLines);
       _txnId[vid] = txnId;
       if (status == 'converted' && converted[vid] != null) pendingLinks[plan.txns.length - 1] = converted[vid]!;
-      plan._count(VyaparTxn.label(code));
+      plan.count(VyaparTxn.label(code));
       if (party != null) (_sides[party] ??= {}).add(type.side);
       if (!cancelled) {
         plan.expectedTotals[type] = round2(
@@ -857,7 +796,7 @@ class _Builder {
             updatedAt: Value(created),
           ),
         );
-        plan._count('Split payments');
+        plan.count('Split payments');
       }
     }
 
@@ -924,7 +863,7 @@ class _Builder {
           notes: Value(note),
         ),
       );
-      plan._count('Cash and bank transfers');
+      plan.count('Cash and bank transfers');
     }
 
     for (final r in db.rows('kb_cash_adjustments')) {
@@ -982,130 +921,8 @@ class _Builder {
 
 // ------------------------------------------------------------------ writing
 
-/// Replaces everything in the books with [plan], in one transaction. App
-/// preferences such as the theme are kept; the business profile, numbering
-/// and data are replaced.
-Future<void> applyVyaparImport(AppDatabase db, VyaparImportPlan plan) async {
-  await db.transaction(() async {
-    await db.delete(db.txnLines).go();
-    await db.delete(db.stockAdjustments).go();
-    await db.delete(db.txns).go();
-    await db.delete(db.items).go();
-    await db.delete(db.parties).go();
-    await db.delete(db.accounts).go();
-    await (db.delete(db.appSettings)..where((s) => s.key.like('prefix.%'))).go();
-    await db.batch((b) {
-      b.insertAll(db.accounts, plan.accounts);
-      b.insertAll(db.parties, plan.parties);
-      b.insertAll(db.items, plan.items);
-      b.insertAll(db.txns, plan.txns);
-      b.insertAll(db.txnLines, plan.lines);
-      final settings = {
-        ...plan.business.toMap(),
-        if (plan.business.signatureImage.isNotEmpty) 'invoice.signature': plan.business.signatureImage,
-        if ((plan.invoicePrefix ?? '').isNotEmpty) 'prefix.${TxnType.saleInvoice.name}': plan.invoicePrefix!,
-        'import.vyapar.at': DateTime.now().toIso8601String(),
-      };
-      for (final e in settings.entries) {
-        b.insert(
-          db.appSettings,
-          AppSettingsCompanion.insert(key: e.key, value: e.value),
-          mode: InsertMode.insertOrReplace,
-        );
-      }
-    });
-  });
-}
+/// Replaces everything in the books with [plan]. See [applyImport].
+Future<void> applyVyaparImport(AppDatabase db, ImportPlan plan) => applyImport(db, plan);
 
-/// Recomputes balances, stock and totals from what is now in the books and
-/// compares them with the figures stored in the Vyapar file.
-Future<ImportReport> checkVyaparImport(AppDatabase db, VyaparImportPlan plan) async {
-  final parties = await db.select(db.parties).get();
-  final items = await db.select(db.items).get();
-  final txns = await db.select(db.txns).get();
-  final lines = await db.select(db.txnLines).get();
-
-  final balances = partyBalances(parties, txns);
-  final partyMismatches = <ImportMismatch>[];
-  var expectedRecv = 0.0, actualRecv = 0.0, expectedPay = 0.0, actualPay = 0.0;
-  for (final p in parties) {
-    final exp = plan.expectedPartyBalance[p.id] ?? 0;
-    final act = balances[p.id] ?? 0;
-    if (exp > 0) {
-      expectedRecv += exp;
-    } else {
-      expectedPay -= exp;
-    }
-    if (act > 0) {
-      actualRecv += act;
-    } else {
-      actualPay -= act;
-    }
-    if ((exp - act).abs() >= 0.015) partyMismatches.add(ImportMismatch(p.name, exp, act));
-  }
-
-  final movements = <int, double>{};
-  final byId = {for (final t in txns) t.id: t};
-  for (final l in lines) {
-    final t = byId[l.txnId];
-    if (t == null || l.itemId == null || !isActive(t)) continue;
-    final sign = typeOf(t).stockSign;
-    if (sign != 0) movements[l.itemId!] = (movements[l.itemId!] ?? 0) + sign * l.qty;
-  }
-  final stock = stockLevels(items, movements, const {});
-  final stockMismatches = <ImportMismatch>[];
-  for (final i in items) {
-    final exp = plan.expectedStock[i.id];
-    if (exp == null) continue;
-    final act = round2(stock[i.id] ?? 0);
-    if ((exp - act).abs() >= 0.005) stockMismatches.add(ImportMismatch(i.name, exp, act));
-  }
-
-  double totalOf(TxnType type) =>
-      round2(txns.where((t) => t.type == type.name && t.status != 'cancelled').fold(0.0, (x, t) => x + t.total));
-  final salesTax = round2(
-    txns
-        .where((t) => t.type == TxnType.saleInvoice.name && t.status != 'cancelled')
-        .fold(0.0, (x, t) => x + t.cgst + t.sgst + t.igst),
-  );
-
-  final checks = <ImportCheck>[
-    ImportCheck('Documents brought in', plan.txns.length.toDouble(), txns.length.toDouble()),
-    ImportCheck('Total receivable from customers', round2(expectedRecv), round2(actualRecv)),
-    ImportCheck('Total payable to suppliers', round2(expectedPay), round2(actualPay)),
-    ImportCheck(
-      'Parties whose balance matches Vyapar',
-      parties.length.toDouble(),
-      (parties.length - partyMismatches.length).toDouble(),
-    ),
-    ImportCheck(
-      'Items whose stock matches Vyapar',
-      plan.expectedStock.length.toDouble(),
-      (plan.expectedStock.length - stockMismatches.length).toDouble(),
-    ),
-    for (final type in [
-      TxnType.saleInvoice,
-      TxnType.purchaseBill,
-      TxnType.saleReturn,
-      TxnType.purchaseReturn,
-      TxnType.paymentIn,
-      TxnType.paymentOut,
-      TxnType.expense,
-      TxnType.otherIncome,
-    ])
-      if (plan.expectedTotals.containsKey(type))
-        ImportCheck(
-          '${type.label} total',
-          plan.expectedTotals[type]!,
-          type.isPayment
-              ? round2(
-                  txns
-                      .where((t) => t.type == type.name && !plan.splitPaymentIds.contains(t.id))
-                      .fold(0.0, (x, t) => x + t.total),
-                )
-              : totalOf(type),
-        ),
-    if (plan.expectedSalesTax != 0) ImportCheck('GST on sale invoices', plan.expectedSalesTax, salesTax),
-  ];
-  return ImportReport(checks, partyMismatches, stockMismatches);
-}
+/// Compares the books with the figures stored in the Vyapar file. See [checkImport].
+Future<ImportReport> checkVyaparImport(AppDatabase db, ImportPlan plan) => checkImport(db, plan);

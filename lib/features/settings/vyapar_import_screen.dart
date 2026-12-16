@@ -7,19 +7,43 @@ import '../companies/company_switcher.dart';
 
 import '../../core/format.dart';
 import '../../core/indian_states.dart';
+import '../../data/import/legacy_apex_import.dart';
 import '../../data/import/vyapar_import.dart';
 import '../../data/providers.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import 'backup_screen.dart';
 
-/// Brings a business over from a Vyapar backup: choose the file, see what
-/// is in it, import, then see how the result compares with Vyapar.
+/// Where an import comes from.
+enum ImportSource {
+  vyapar,
+
+  /// A company exported from the old, server-based ApexBooks (.json).
+  oldApexBooks;
+
+  String get label => this == vyapar ? 'Vyapar' : 'the old ApexBooks';
+  String get title => this == vyapar ? 'Vyapar' : 'old ApexBooks';
+}
+
+/// Brings a business over from a Vyapar backup or an old ApexBooks export:
+/// choose the file, see what is in it, import, then see how the result
+/// compares with the figures in the file.
 class VyaparImportScreen extends ConsumerStatefulWidget {
-  const VyaparImportScreen({super.key, this.firstRun = false});
+  const VyaparImportScreen({
+    super.key,
+    this.firstRun = false,
+    this.source = ImportSource.vyapar,
+    this.initialBytes,
+    this.initialName = '',
+  });
 
   /// Opened from setup, when the books are still empty.
   final bool firstRun;
+  final ImportSource source;
+
+  /// A file already chosen elsewhere (for example in Restore), read at once.
+  final Uint8List? initialBytes;
+  final String initialName;
 
   @override
   ConsumerState<VyaparImportScreen> createState() => _VyaparImportScreenState();
@@ -34,41 +58,66 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
   String? _error;
   String _fileName = '';
 
+  bool get _vyapar => widget.source == ImportSource.vyapar;
+
+  @override
+  void initState() {
+    super.initState();
+    final bytes = widget.initialBytes;
+    if (bytes != null) {
+      _stage = _Stage.reading;
+      _fileName = widget.initialName;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _read(bytes));
+    }
+  }
+
   Future<void> _choose() async {
     setState(() => _error = null);
     try {
       final files = await FilePicker.pickFiles(
-        dialogTitle: 'Choose a Vyapar backup',
+        dialogTitle: _vyapar ? 'Choose a Vyapar backup' : 'Choose an old ApexBooks export',
         type: FileType.custom,
-        allowedExtensions: ['vyb', 'vyp'],
+        allowedExtensions: _vyapar ? ['vyb', 'vyp'] : ['json'],
       );
       if (files.isEmpty || !mounted) return;
       setState(() {
         _stage = _Stage.reading;
         _fileName = files.first.name;
       });
-      final bytes = await files.first.readAsBytes();
-      final plan = await compute(readVyaparBackup, bytes);
+      await _read(await files.first.readAsBytes());
+    } catch (e) {
+      _failed(e);
+    }
+  }
+
+  void _failed(Object e) {
+    if (!mounted) return;
+    if (e is FormatException) {
+      setState(() {
+        _error = e.message;
+        _stage = _Stage.pick;
+      });
+      return;
+    }
+    debugPrint('Import read failed: $e');
+    setState(() {
+      _error = _vyapar
+          ? "Couldn't read that file. Choose the .vyb backup that Vyapar saved and try again."
+          : "Couldn't read that file. Choose the .json export that the old ApexBooks saved and try again.";
+      _stage = _Stage.pick;
+    });
+  }
+
+  Future<void> _read(Uint8List bytes) async {
+    try {
+      final plan = await compute(_vyapar ? readVyaparBackup : readLegacyApexBackup, bytes);
       if (!mounted) return;
       setState(() {
         _plan = plan;
         _stage = _Stage.preview;
       });
-    } on FormatException catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.message;
-          _stage = _Stage.pick;
-        });
-      }
     } catch (e) {
-      debugPrint('Vyapar read failed: $e');
-      if (mounted) {
-        setState(() {
-          _error = "Couldn't read that file. Choose the .vyb backup that Vyapar saved and try again.";
-          _stage = _Stage.pick;
-        });
-      }
+      _failed(e);
     }
   }
 
@@ -83,7 +132,7 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
         title: 'Replace your ApexBooks data?',
         message: 'Everything currently in ${openBooksLabel(ref.read(companyManagerProvider))} will be replaced by '
             '${plan.businessName}\'s '
-            'data from Vyapar. This cannot be undone, so back up first if you might need it.',
+            'data from ${plan.source}. This cannot be undone, so back up first if you might need it.',
         confirm: 'Replace and import',
       );
       if (!ok || !mounted) return;
@@ -99,7 +148,7 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
         _stage = _Stage.done;
       });
     } catch (e) {
-      debugPrint('Vyapar import failed: $e');
+      debugPrint('Import failed: $e');
       if (mounted) {
         setState(() {
           _error = 'The import stopped and nothing was changed. Try again, and if it keeps failing, '
@@ -120,7 +169,7 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
       _Stage.done => _done(context, _plan!, _report!),
     };
     return AppPage(
-      title: 'Import from Vyapar',
+      title: 'Import from ${widget.source.title}',
       subtitle: 'Bring your business over in one step',
       maxWidth: 820,
       children: children,
@@ -152,9 +201,12 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
                 const SizedBox(width: Space.lg),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Choose your Vyapar backup', style: context.tt.titleLarge),
+                    Text(_vyapar ? 'Choose your Vyapar backup' : 'Choose your old ApexBooks export',
+                        style: context.tt.titleLarge),
                     const SizedBox(height: 4),
-                    Text('ApexBooks reads the .vyb file and shows you what it found before anything changes.',
+                    Text(
+                        'ApexBooks reads the ${_vyapar ? '.vyb' : '.json'} file and shows you what it found '
+                        'before anything changes.',
                         style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant)),
                   ]),
                 ),
@@ -175,13 +227,19 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
           child: Panel(
             elevated: false,
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Getting the file from Vyapar', style: context.tt.titleMedium),
+              Text('Getting the file from ${widget.source.label}', style: context.tt.titleMedium),
               const SizedBox(height: Space.sm),
-              for (final (i, text) in [
-                'In Vyapar, open the menu and go to Backup/Restore, then Backup to phone or computer.',
-                'Vyapar saves a file ending in .vyb. Send it to this device if you made it elsewhere.',
-                'Choose that file here. Your Vyapar data stays as it is.',
-              ].indexed)
+              for (final (i, text) in _vyapar
+                  ? [
+                      'In Vyapar, open the menu and go to Backup/Restore, then Backup to phone or computer.',
+                      'Vyapar saves a file ending in .vyb. Send it to this device if you made it elsewhere.',
+                      'Choose that file here. Your Vyapar data stays as it is.',
+                    ].indexed
+                  : [
+                      'In the old ApexBooks, open the company and download its data export.',
+                      'It saves a file ending in .json, one company per file. Send it to this device if you made it elsewhere.',
+                      'Choose that file here. The old ApexBooks stays as it is.',
+                    ].indexed)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -314,12 +372,9 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
 
   List<Widget> _done(BuildContext context, VyaparImportPlan plan, ImportReport report) {
     final ok = report.allOk;
-    String fmt(ImportCheck c) {
-      final whole = c.expected == c.expected.roundToDouble() && c.actual == c.actual.roundToDouble();
-      final money = !c.label.startsWith('Documents') && !c.label.contains('whose');
-      if (money) return inr(c.actual);
-      return whole ? '${c.actual.toInt()} of ${c.expected.toInt()}' : '${c.actual}';
-    }
+    final source = plan.source;
+    final sourceTitle = '${source[0].toUpperCase()}${source.substring(1)}';
+    String fmt(ImportCheck c) => c.isCount ? '${c.actual.toInt()} of ${c.expected.toInt()}' : inr(c.actual);
 
     return [
       FadeSlideIn(
@@ -336,8 +391,8 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
                   const SizedBox(height: 4),
                   Text(
                     ok
-                        ? 'Every balance and total below matches what Vyapar had.'
-                        : 'Most figures match Vyapar. The ones marked below differ, so check them before you rely on them.',
+                        ? 'Every balance and total below matches what $source had.'
+                        : 'Most figures match $source. The ones marked below differ, so check them before you rely on them.',
                     style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant),
                   ),
                 ]),
@@ -351,20 +406,20 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
         index: 1,
         child: Panel(
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('Checked against Vyapar', style: context.tt.titleMedium),
+            Text('Checked against $source', style: context.tt.titleMedium),
             const SizedBox(height: Space.sm),
             for (final c in report.checks)
               InfoRow(
                 c.label,
-                c.ok ? fmt(c) : '${fmt(c)} (Vyapar ${c.label.contains('whose') || c.label.startsWith('Documents') ? c.expected.toInt() : inr(c.expected)})',
+                c.ok ? fmt(c) : '${fmt(c)} ($sourceTitle ${c.isCount ? c.expected.toInt() : inr(c.expected)})',
                 color: c.ok ? null : AppColors.negative,
                 leading: Icon(c.ok ? Icons.check_circle_rounded : Icons.error_rounded,
                     size: 18, color: c.ok ? AppColors.positive : AppColors.negative),
               ),
-            for (final m in report.partyMismatches.take(5))
-              Text('${m.name}: Vyapar ${inr(m.expected)}, ApexBooks ${inr(m.actual)}', style: context.tt.bodySmall),
+            for (final m in [...report.partyMismatches.take(5), ...report.accountMismatches.take(5)])
+              Text('${m.name}: $sourceTitle ${inr(m.expected)}, ApexBooks ${inr(m.actual)}', style: context.tt.bodySmall),
             for (final m in report.stockMismatches.take(5))
-              Text('${m.name}: Vyapar ${m.expected}, ApexBooks ${m.actual}', style: context.tt.bodySmall),
+              Text('${m.name}: $sourceTitle ${m.expected}, ApexBooks ${m.actual}', style: context.tt.bodySmall),
           ]),
         ),
       ),

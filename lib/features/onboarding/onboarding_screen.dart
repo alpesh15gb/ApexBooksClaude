@@ -210,6 +210,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   void _vyapar() => push(context, const VyaparImportScreen(firstRun: true));
 
+  void _oldApex() =>
+      push(context, const VyaparImportScreen(firstRun: true, source: ImportSource.oldApexBooks));
+
   // ---------------------------------------------------------------- layout
 
   @override
@@ -470,6 +473,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             onPressed: _vyapar,
             icon: const Icon(Icons.move_down_rounded, size: 18),
             label: const Text('Moving from Vyapar? Import your data'),
+          ),
+        ),
+        Center(
+          child: TextButton.icon(
+            onPressed: _oldApex,
+            icon: const Icon(Icons.cloud_download_outlined, size: 18),
+            label: const Text('Used the old ApexBooks? Import its export'),
           ),
         ),
       ],

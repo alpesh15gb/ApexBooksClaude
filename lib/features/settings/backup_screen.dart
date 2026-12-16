@@ -1,9 +1,12 @@
+import 'dart:convert';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../data/backup.dart';
+import '../../data/import/legacy_apex_import.dart';
 import '../../data/providers.dart';
 import '../../pdf/pdf_actions.dart';
 import '../../ui/ui.dart';
@@ -43,7 +46,21 @@ Future<bool> runRestore(BuildContext context, WidgetRef ref, {bool firstRun = fa
       allowedExtensions: ['json'],
     );
     if (files.isEmpty || !context.mounted) return false;
-    final json = String.fromCharCodes(await files.first.readAsBytes());
+    final bytes = await files.first.readAsBytes();
+    final json = utf8.decode(bytes, allowMalformed: true);
+    if (isLegacyApexBackup(json)) {
+      // A company exported from the old ApexBooks: bring it in with the
+      // importer, which shows what it found and checks the figures.
+      if (context.mounted) {
+        push(context, VyaparImportScreen(
+          firstRun: firstRun,
+          source: ImportSource.oldApexBooks,
+          initialBytes: bytes,
+          initialName: files.first.name,
+        ));
+      }
+      return false;
+    }
     final s = inspectBackup(json);
     if (!context.mounted) return false;
     final ok = await confirmDialog(
@@ -242,8 +259,28 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
       ),
     );
 
-    final tips = FadeSlideIn(
+    final oldApex = FadeSlideIn(
       index: 4,
+      child: Panel(
+        onTap: () => push(context, const VyaparImportScreen(source: ImportSource.oldApexBooks)),
+        child: Row(children: [
+          const IconBadge(Icons.cloud_download_outlined, color: AppColors.brand),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Import from the old ApexBooks', style: context.tt.titleMedium),
+              const SizedBox(height: 2),
+              Text('Bring a company over from its .json data export, with balances checked.',
+                  style: context.tt.bodySmall),
+            ]),
+          ),
+          Icon(Icons.chevron_right_rounded, color: context.cs.onSurfaceVariant),
+        ]),
+      ),
+    );
+
+    final tips = FadeSlideIn(
+      index: 5,
       child: Panel(
         elevated: false,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -281,6 +318,8 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
               const SizedBox(height: Space.lg),
               vyapar,
               const SizedBox(height: Space.lg),
+              oldApex,
+              const SizedBox(height: Space.lg),
               tips,
             ])),
           ])
@@ -292,6 +331,8 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
           restore,
           const SizedBox(height: Space.lg),
           vyapar,
+          const SizedBox(height: Space.lg),
+          oldApex,
           const SizedBox(height: Space.lg),
           tips,
         ],
