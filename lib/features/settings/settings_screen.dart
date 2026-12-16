@@ -37,6 +37,13 @@ const numberedTypes = [
   TxnType.otherIncome,
 ];
 
+/// The number each numbered document type gets next.
+final nextNumbersProvider = FutureProvider<Map<TxnType, int>>((ref) async {
+  ref.watch(dbVersionProvider);
+  final repo = ref.watch(txnRepoProvider);
+  return {for (final t in numberedTypes) t: await repo.nextNumber(t)};
+});
+
 /// Largest signature image accepted, in bytes.
 const maxSignatureBytes = 400 * 1024;
 
@@ -134,7 +141,8 @@ class _SettingsBody extends ConsumerWidget {
         _TileRow(
           icon: Icons.tag_rounded,
           title: 'Document numbering',
-          subtitle: 'Next invoice starts with ${prefs.prefixFor(TxnType.saleInvoice)}',
+          subtitle: 'Next invoice: ${prefs.prefixFor(TxnType.saleInvoice)}'
+              '${ref.watch(nextNumbersProvider).value?[TxnType.saleInvoice] ?? 1}',
           onTap: () => _showPrefixes(context, ref),
         ),
         _TileRow(
@@ -406,6 +414,7 @@ class _SettingsBody extends ConsumerWidget {
         constraints: const BoxConstraints(maxWidth: 560),
         builder: (ctx) => Consumer(builder: (ctx, ref, _) {
           final p = ref.watch(prefsProvider).value ?? prefs;
+          final next = ref.watch(nextNumbersProvider).value ?? const <TxnType, int>{};
           return SafeArea(
             child: ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: Space.lg), children: [
               Padding(
@@ -413,7 +422,8 @@ class _SettingsBody extends ConsumerWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Document numbering', style: ctx.tt.titleLarge),
                   const SizedBox(height: 2),
-                  Text('The prefix prints before the number. Numbers keep counting up.', style: ctx.tt.bodySmall),
+                  Text('The prefix prints before the number. Numbers keep counting up from your last document.',
+                      style: ctx.tt.bodySmall),
                 ]),
               ),
               for (final t in numberedTypes)
@@ -421,7 +431,8 @@ class _SettingsBody extends ConsumerWidget {
                   dense: true,
                   leading: IconBadge(iconFor(t), color: colorFor(t), size: 34),
                   title: t.label,
-                  trailing: Badge2('${p.prefixFor(t)}1', color: colorFor(t)),
+                  subtitle: 'Next: ${p.prefixFor(t)}${next[t] ?? 1}',
+                  trailing: Icon(Icons.edit_rounded, size: 18, color: ctx.cs.onSurfaceVariant),
                   onTap: () => _editPrefix(ctx, ref, t, p.prefixFor(t)),
                 ),
             ]),
@@ -560,37 +571,46 @@ class _ProfileHero extends StatelessWidget {
               style: TextStyle(color: Colors.white.withValues(alpha: 0.8)),
             ),
             const SizedBox(height: Space.md),
-            Row(children: [
-              SizedBox(
-                width: 120,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(Radii.pill),
-                  child: LinearProgressIndicator(
-                    value: done / total,
-                    minHeight: 6,
-                    color: Colors.white,
-                    backgroundColor: Colors.white.withValues(alpha: 0.2),
-                  ),
+            Text(done == total ? 'Profile complete' : 'Profile $done of $total complete',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 12)),
+            const SizedBox(height: Space.xs),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 160),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(Radii.pill),
+                child: LinearProgressIndicator(
+                  value: done / total,
+                  minHeight: 6,
+                  color: Colors.white,
+                  backgroundColor: Colors.white.withValues(alpha: 0.2),
                 ),
               ),
-              const SizedBox(width: Space.sm),
-              Flexible(
-                child: Text(done == total ? 'Profile complete' : 'Profile $done of $total complete',
-                    style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 12)),
-              ),
-            ]),
+            ),
           ]),
         ),
         const SizedBox(width: Space.md),
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: Colors.white,
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.5)),
+        if (MediaQuery.sizeOf(context).width < 600)
+          IconButton.outlined(
+            tooltip: 'Edit business profile',
+            style: IconButton.styleFrom(
+              foregroundColor: Colors.white,
+              side: BorderSide(color: Colors.white.withValues(alpha: 0.5)),
+            ),
+            onPressed: onEdit,
+            icon: const Icon(Icons.edit_rounded, size: 18),
+          )
+        else
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.white,
+              side: BorderSide(color: Colors.white.withValues(alpha: 0.5)),
+            ),
+            onPressed: onEdit,
+            icon: const Icon(Icons.edit_rounded, size: 16),
+            label: const Text('Edit'),
           ),
-          onPressed: onEdit,
-          icon: const Icon(Icons.edit_rounded, size: 16),
-          label: const Text('Edit'),
-        ),
       ]),
     );
   }
