@@ -378,7 +378,11 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                                   controller: _desc,
                                   minLines: 1,
                                   maxLines: 3,
-                                  decoration: const InputDecoration(labelText: 'Description'),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Description',
+                                    helperText: 'Shows under the item on invoices and bills. You can change it on each line.',
+                                    helperMaxLines: 2,
+                                  ),
                                 ),
                               ]),
                             ),

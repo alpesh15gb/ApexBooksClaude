@@ -18,7 +18,6 @@ String money2(double v) => round2(v).toStringAsFixed(2);
 
 enum GridColumn {
   hsn('HSN / SAC'),
-  description('Description'),
   unit('Unit'),
   discount('Discount'),
   tax('Tax');
@@ -278,13 +277,11 @@ class _LinesEditorState extends State<LinesEditor> {
 
   static const double _wNo = 44, _wQty = 84, _wUnit = 96, _wPrice = 128, _wDiscPct = 72, _wDiscAmt = 104;
   static const double _wTaxPct = 104, _wTaxAmt = 104, _wAmount = 132, _wHsn = 104, _wDel = 44, _wItemMin = 220;
-  static const double _wDescMin = 160;
 
   bool get _unit => _cols.contains(GridColumn.unit);
   bool get _disc => _cols.contains(GridColumn.discount);
   bool get _tax => _cols.contains(GridColumn.tax);
   bool get _hsn => _cols.contains(GridColumn.hsn);
-  bool get _desc => _cols.contains(GridColumn.description);
 
   double get _fixedWidth =>
       _wNo +
@@ -298,7 +295,7 @@ class _LinesEditorState extends State<LinesEditor> {
       (_hsn ? _wHsn : 0);
 
   Widget _grid(BuildContext context, double available) {
-    final minWidth = _fixedWidth + _wItemMin + (_desc ? _wDescMin : 0);
+    final minWidth = _fixedWidth + _wItemMin;
     final width = available < minWidth ? minWidth : available;
     final table = SizedBox(
       width: width,
@@ -395,7 +392,6 @@ class _LinesEditorState extends State<LinesEditor> {
           _hCell(context, _wNo, '#'),
           _hCell(context, null, widget.useItems ? 'Item' : 'Particulars'),
           if (_hsn) _hCell(context, _wHsn, 'HSN / SAC'),
-          if (_desc) _hCell(context, null, 'Description'),
           _hCell(context, _wQty, 'Qty', align: TextAlign.right),
           if (_unit) _hCell(context, _wUnit, 'Unit'),
           _hCell(
@@ -456,12 +452,13 @@ class _LinesEditorState extends State<LinesEditor> {
         onChanged: onChanged,
       );
 
-  InputDecoration _cellInput(BuildContext context, {String? hint}) => InputDecoration(
+  InputDecoration _cellInput(BuildContext context, {String? hint, TextStyle? hintStyle, EdgeInsets? padding}) =>
+      InputDecoration(
         isDense: true,
         filled: false,
         hintText: hint,
-        hintStyle: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant.withValues(alpha: 0.6)),
-        contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 14),
+        hintStyle: hintStyle ?? context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant.withValues(alpha: 0.6)),
+        contentPadding: padding ?? const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 14),
         border: InputBorder.none,
         enabledBorder: InputBorder.none,
         focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: context.cs.primary, width: 2)),
@@ -485,11 +482,12 @@ class _LinesEditorState extends State<LinesEditor> {
       _changed();
     }
 
+    // The row grows when the description under the item name runs long.
     return Container(
       key: ObjectKey(l),
-      height: 52,
+      constraints: const BoxConstraints(minHeight: 52),
       decoration: BoxDecoration(color: zebra, border: Border(bottom: BorderSide(color: context.line))),
-      child: Row(
+      child: IntrinsicHeight(child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _cell(
@@ -510,20 +508,6 @@ class _LinesEditorState extends State<LinesEditor> {
                 decoration: _cellInput(context),
                 onChanged: (v) {
                   l.hsn = v.trim();
-                  widget.onChanged();
-                },
-              ),
-            ),
-          if (_desc)
-            _cell(
-              context,
-              null,
-              TextField(
-                controller: c.desc,
-                style: context.tt.bodyMedium,
-                decoration: _cellInput(context, hint: 'Optional'),
-                onChanged: (v) {
-                  l.description = v;
                   widget.onChanged();
                 },
               ),
@@ -673,7 +657,7 @@ class _LinesEditorState extends State<LinesEditor> {
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -685,7 +669,43 @@ class _LinesEditorState extends State<LinesEditor> {
     }
   }
 
+  /// The item name, with the line's description under it once the row has
+  /// something in it (as on the printed invoice).
   Widget _itemCell(BuildContext context, LineDraft l, _RowCtl c, int i) {
+    final withDesc = widget.useItems && (!l.isBlank || l.description.isNotEmpty);
+    final small = context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant);
+    // One layout for every row, so the item search keeps its focus and
+    // suggestions when the description box appears under it.
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _nameField(context, l, c, i, compact: withDesc),
+        if (withDesc)
+          TextField(
+            key: ValueKey('desc-$i'),
+            controller: c.desc,
+            style: small,
+            minLines: 1,
+            maxLines: 4,
+            textInputAction: TextInputAction.next,
+            decoration: _cellInput(
+              context,
+              hint: 'Add description',
+              hintStyle: small?.copyWith(color: context.cs.onSurfaceVariant.withValues(alpha: 0.55)),
+              padding: const EdgeInsets.fromLTRB(Space.sm, 0, Space.sm, 10),
+            ),
+            onSubmitted: (_) => c.qtyFocus.requestFocus(),
+            onChanged: (v) {
+              l.description = v;
+              widget.onChanged();
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _nameField(BuildContext context, LineDraft l, _RowCtl c, int i, {required bool compact}) {
     return RawAutocomplete<_Opt>(
       textEditingController: c.name,
       focusNode: c.nameFocus,
@@ -723,7 +743,11 @@ class _LinesEditorState extends State<LinesEditor> {
         focusNode: focusNode,
         style: context.tt.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
         textInputAction: TextInputAction.next,
-        decoration: _cellInput(context, hint: i == 0 && l.isBlank ? 'Type to search items' : null),
+        decoration: _cellInput(
+          context,
+          hint: i == 0 && l.isBlank ? 'Type to search items' : null,
+          padding: compact ? const EdgeInsets.fromLTRB(Space.sm, 10, Space.sm, 2) : null,
+        ),
         onSubmitted: (_) => onSubmit(),
         onChanged: (v) {
           if (l.itemId != null && v != l.name) l.itemId = null;
@@ -794,7 +818,6 @@ class _LinesEditorState extends State<LinesEditor> {
             ),
           ),
           if (_hsn) SizedBox(width: _wHsn, child: Container(decoration: _cellBorder(context))),
-          if (_desc) Expanded(child: Container(decoration: _cellBorder(context))),
           num(_wQty, qtyFmt(qty)),
           if (_unit) SizedBox(width: _wUnit, child: Container(decoration: _cellBorder(context))),
           SizedBox(width: _wPrice, child: Container(decoration: _cellBorder(context))),
@@ -1110,6 +1133,8 @@ class _LineCard extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                    if (line.description.trim().isNotEmpty)
+                      Text(line.description.trim(), maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
                     const SizedBox(height: 2),
                     Text(
                       [

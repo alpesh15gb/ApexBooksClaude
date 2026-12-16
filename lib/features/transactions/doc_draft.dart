@@ -57,6 +57,7 @@ class LineDraft {
   factory LineDraft.fromItem(Item i, {required bool salePrice, double qty = 1}) => LineDraft(
         itemId: i.id,
         name: i.name,
+        description: i.description,
         hsn: i.hsn,
         unit: i.unit,
         qty: qty,
@@ -76,7 +77,12 @@ class LineDraft {
 
   /// Fills this line from [i] (keeping its quantity), converting the price
   /// when the item stores it the other way round (with or without tax).
+  ///
+  /// The item's own description fills the line's description. A line that
+  /// moves to another item loses the old item's description, but a note
+  /// typed before any item was picked is kept when the item has none.
   void applyItem(Item i, {required bool salePrice, required bool includesTax}) {
+    if (i.description.isNotEmpty || (itemId != null && itemId != i.id)) description = i.description;
     itemId = i.id;
     name = i.name;
     hsn = i.hsn;
