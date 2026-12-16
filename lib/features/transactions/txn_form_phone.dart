@@ -1,0 +1,617 @@
+part of 'txn_form_screen.dart';
+
+/// Phone layout of the document form (below [docWideBreakpoint]).
+///
+/// One column, top to bottom: customer, details, items, summary, payment,
+/// more details; Save stays in a bar at the bottom. It reuses all of
+/// [_TxnFormState]'s fields and its save, so both layouts save the same
+/// document.
+extension _PhoneDocForm on _TxnFormState {
+  Widget _phoneForm(
+    BuildContext context, {
+    required BooksSnapshot? snap,
+    required List<Item> items,
+    required DocTotals totals,
+    required double paid,
+    required String? badge,
+  }) {
+    final due = round2(totals.total - paid);
+    final count = _realLines.length;
+    final caption = !_hasPayment || count == 0
+        ? '$count ${count == 1 ? 'item' : 'items'}'
+        : due > 0.009
+            ? 'Balance ${inr(due)}'
+            : 'Fully ${type.paidLabel.toLowerCase()}';
+    return PhoneFormScaffold(
+      title: spec.editId != null ? 'Edit ${formTitle(type).toLowerCase()}' : 'New ${formTitle(type).toLowerCase()}',
+      subtitle: badge ?? '$_prefix$_number',
+      accent: colorFor(type),
+      confirmClose: () => _dirty,
+      bottomBar: PhoneActionBar(
+        amount: inr(totals.total),
+        caption: caption,
+        captionColor: _hasPayment && count > 0 && due > 0.009 ? AppColors.negative : null,
+        busy: _saving,
+        secondary: BarButton('Save and share', () => _save(share: true),
+            icon: Icons.share_outlined, key: const Key('save-share')),
+        primary: BarButton('Save', () => _save(), key: const Key('save')),
+        more: spec.editId == null
+            ? [SheetAction(Icons.add_rounded, 'Save and start a new one', () => _save(andNew: true))]
+            : null,
+      ),
+      children: [
+        _phoneParty(context, snap),
+        _phoneDetails(context),
+        _phoneItems(context, items),
+        _phoneSummary(context, totals, paid),
+        if (_hasPayment) _phonePayment(context, snap, totals, paid),
+        _phoneMore(context),
+      ],
+    );
+  }
+
+  // ------------------------------------------------------------ customer
+
+  Future<void> _phonePickParty() async {
+    final pick = await showPartyPicker(context, type: type);
+    if (pick == null || !mounted) return;
+    if (pick.cashSale) {
+      _update(() {
+        _party = null;
+        _partyText.clear();
+        _phone.clear();
+        _placeOfSupply = _business.stateCode;
+        _cash = true;
+        _fullyPaid = false;
+      });
+      return;
+    }
+    if (pick.partyId == null) return;
+    _update(() {
+      // A party replaces a cash sale; it stays fully received.
+      if (_cash && type == TxnType.saleInvoice) {
+        _cash = false;
+        _fullyPaid = true;
+      }
+    });
+    await _usePartyId(pick.partyId!);
+  }
+
+  Widget _phoneParty(BuildContext context, BooksSnapshot? snap) {
+    final role = type.partyRole;
+    final p = _party;
+    if (p != null) {
+      final balance = snap?.partyBalance[p.id];
+      final info = [
+        p.gstin.isNotEmpty ? 'GSTIN ${p.gstin}' : 'Unregistered',
+        if (p.phone.isNotEmpty) p.phone,
+      ].join(' · ');
+      return FormSection(title: role, children: [
+        InkWell(
+          key: const Key('pick-party'),
+          onTap: _phonePickParty,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(kPhonePad, 12, Space.sm, 12),
+            child: Row(children: [
+              InitialsAvatar(p.name, radius: 20),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(p.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.tt.titleSmall?.copyWith(fontSize: 15.5, fontWeight: FontWeight.w700)),
+                  Text(info,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
+                  if (balance != null && balance.abs() > 0.009) BalanceText(balance, showLabel: true),
+                ]),
+              ),
+              TextButton(onPressed: _phonePickParty, child: const Text('Change')),
+            ]),
+          ),
+        ),
+      ]);
+    }
+    if (_cash && type == TxnType.saleInvoice) {
+      return FormSection(title: role, children: [
+        FieldTile(
+          key: const Key('pick-party'),
+          label: 'Cash sale',
+          value: 'Walk-in customer',
+          caption: 'Paid in full, no customer account needed',
+          leading: IconBadge(Icons.storefront_rounded, color: AppColors.positive, size: 40),
+          trailing: TextButton(onPressed: _phonePickParty, child: const Text('Change')),
+          onTap: _phonePickParty,
+        ),
+        PhoneTextField(
+          label: 'Billing name (optional)',
+          controller: _partyText,
+          fieldKey: const Key('party-field'),
+          textCapitalization: TextCapitalization.words,
+          onChanged: _partyTyped,
+        ),
+        PhoneTextField(
+          label: 'Phone (optional)',
+          controller: _phone,
+          fieldKey: const Key('party-phone'),
+          keyboardType: TextInputType.phone,
+        ),
+      ]);
+    }
+    return FormSection(title: role, children: [
+      FieldTile(
+        key: const Key('pick-party'),
+        label: '$role *',
+        placeholder: 'Select ${role.toLowerCase()}${type == TxnType.saleInvoice ? ' or cash sale' : ''}',
+        leading: IconBadge(Icons.person_add_alt_1_rounded, color: AppColors.brand, size: 40),
+        onTap: _phonePickParty,
+      ),
+    ]);
+  }
+
+  // ------------------------------------------------------------ details
+
+  Future<void> _phoneEditNumber() async {
+    final prefix = TextEditingController(text: _prefix);
+    final number = TextEditingController(text: '$_number');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(_numberLabel.replaceAll('.', '')),
+        content: Row(children: [
+          Expanded(
+            child: TextField(
+              controller: prefix,
+              decoration: const InputDecoration(labelText: 'Prefix'),
+            ),
+          ),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: TextField(
+              key: const Key('doc-number-phone'),
+              controller: number,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Number'),
+            ),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Done')),
+        ],
+      ),
+    );
+    final n = int.tryParse(number.text.trim());
+    if (ok == true && n != null && n > 0 && mounted) {
+      _update(() {
+        _prefix = prefix.text.trim();
+        _number = n;
+      });
+    }
+    prefix.dispose();
+    number.dispose();
+  }
+
+  Future<void> _phonePickDate() async {
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _date,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (d == null || !mounted) return;
+    _update(() {
+      final old = _date;
+      _date = d;
+      if (_dueDate != null) _dueDate = _dueDate!.add(_date.difference(old));
+    });
+  }
+
+  Future<void> _phonePickDue() async {
+    final days = _dueDate?.difference(_date).inDays;
+    final estimate = type == TxnType.estimate;
+    final choice = await showChoiceSheet<int>(
+      context,
+      title: estimate ? 'Valid till' : 'Due date',
+      selected: days == null ? -1 : (const [0, 7, 15, 30, 45].contains(days) ? days : -2),
+      options: [
+        const ChoiceOption(-1, 'No due date'),
+        if (!estimate) const ChoiceOption(0, 'Due on receipt'),
+        for (final n in const [7, 15, 30, 45])
+          ChoiceOption(n, estimate ? '$n days' : 'Net $n', subtitle: dateFmt(_date.add(Duration(days: n)))),
+        const ChoiceOption(-2, 'Pick a date', icon: Icons.event_rounded),
+      ],
+    );
+    if (choice == null || !mounted) return;
+    if (choice == -1) return _update(() => _dueDate = null);
+    if (choice >= 0) return _update(() => _dueDate = _date.add(Duration(days: choice)));
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _dueDate ?? _date.add(const Duration(days: 15)),
+      firstDate: _date,
+      lastDate: DateTime(2100),
+    );
+    if (d != null && mounted) _update(() => _dueDate = d);
+  }
+
+  Widget _phoneDetails(BuildContext context) {
+    final state = stateName(_placeOfSupply);
+    final dueDays = _dueDate?.difference(_date).inDays;
+    return FormSection(title: 'Details', children: [
+      Row(children: [
+        Expanded(
+          child: FieldTile(
+            key: const Key('doc-number'),
+            label: _numberLabel.replaceAll('.', ''),
+            value: '$_prefix$_number',
+            icon: Icons.edit_outlined,
+            onTap: _phoneEditNumber,
+          ),
+        ),
+        Expanded(
+          child: FieldTile(
+            key: const Key('doc-date'),
+            label: 'Date',
+            value: dateFmt(_date),
+            icon: Icons.calendar_today_outlined,
+            onTap: _phonePickDate,
+          ),
+        ),
+      ]),
+      if (_hasDueDate)
+        FieldTile(
+          key: const Key('due-date'),
+          label: type == TxnType.estimate ? 'Valid till' : 'Due date',
+          value: _dueDate == null ? null : dateFmt(_dueDate!),
+          placeholder: 'None',
+          caption: dueDays == null
+              ? null
+              : dueDays <= 0
+                  ? 'Due on receipt'
+                  : 'In $dueDays ${dueDays == 1 ? 'day' : 'days'}',
+          onTap: _phonePickDue,
+        ),
+      if (type != TxnType.estimate)
+        PhoneTextField(
+          label: _refLabel.replaceAll('.', ''),
+          hint: 'Optional',
+          controller: _refNo,
+          fieldKey: const Key('ref-no'),
+        ),
+      FieldTile(
+        key: const Key('place-of-supply'),
+        label: 'Place of supply',
+        value: state.isEmpty ? null : state,
+        caption: state.isEmpty ? null : (_inter ? 'Other state: IGST applies' : 'Same state: CGST + SGST apply'),
+        onTap: () async {
+          final s = await pickState(context, current: _placeOfSupply);
+          if (s != null) _update(() => _placeOfSupply = s.code);
+        },
+      ),
+    ]);
+  }
+
+  // ------------------------------------------------------------ items
+
+  Future<void> _phoneAddItems(List<Item> items) async {
+    final picked = await showItemPicker(context, type: type);
+    if (picked == null || picked.isEmpty || !mounted) return;
+    _update(() {
+      _lines.removeWhere((l) => l.isBlank);
+      for (final p in picked) {
+        if (p.itemId != null) {
+          final item = items.where((i) => i.id == p.itemId).firstOrNull;
+          if (item != null) p.applyItem(item, salePrice: type.usesSalePrice, includesTax: _priceIncl);
+        }
+        p.priceIncludesTax = _priceIncl;
+        final same =
+            p.itemId == null ? null : _lines.where((x) => x.itemId == p.itemId && x.rate == p.rate).firstOrNull;
+        if (same != null) {
+          same.qty += p.qty;
+        } else {
+          _lines.add(p);
+        }
+      }
+    });
+    if (picked.length == 1 && picked.first.itemId == null) await _phoneEditLine(picked.first);
+  }
+
+  Future<void> _phoneAddCustom() async {
+    final res = await showLineEditor(context, LineDraft(name: '', priceIncludesTax: _priceIncl), interState: _inter);
+    if (res?.line == null || res!.deleted || !mounted) return;
+    _update(() {
+      _lines.removeWhere((l) => l.isBlank);
+      _lines.add(res.line!);
+    });
+  }
+
+  Future<void> _phoneEditLine(LineDraft line) async {
+    final res = await showLineEditor(context, line, interState: _inter);
+    if (res == null || !mounted) return;
+    final i = _lines.indexOf(line);
+    if (i < 0) return;
+    _update(() {
+      if (res.deleted) {
+        _lines.removeAt(i);
+      } else if (res.line != null) {
+        _lines[i] = res.line!;
+      }
+    });
+  }
+
+  Widget _phoneItems(BuildContext context, List<Item> items) {
+    final lines = _realLines;
+    var qty = 0.0;
+    for (final l in lines) {
+      qty += l.qty;
+    }
+    final accent = context.cs.primary;
+    return FormSection(
+      title: 'Items',
+      trailing: TextButton.icon(
+        key: const Key('price-mode'),
+        onPressed: () async {
+          final v = await showChoiceSheet<bool>(context,
+              title: 'Item prices',
+              selected: _priceIncl,
+              options: const [
+                ChoiceOption(false, 'Prices without GST', subtitle: 'GST is added on top'),
+                ChoiceOption(true, 'Prices include GST', subtitle: 'GST is taken out of the price'),
+              ]);
+          if (v != null) _setPriceMode(v);
+        },
+        iconAlignment: IconAlignment.end,
+        icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+        label: Text(_priceIncl ? 'Incl. GST' : 'Excl. GST'),
+      ),
+      children: [
+        for (final l in lines)
+          LineItemCard(
+            line: l,
+            interState: _inter,
+            onTap: () => _phoneEditLine(l),
+            onQty: (q) => _update(() => l.qty = q),
+            onRemove: () => _update(() => _lines.remove(l)),
+          ),
+        if (lines.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(kPhonePad, Space.lg, kPhonePad, Space.sm),
+            child: Text('No items yet. Add what you are billing.',
+                style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant)),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Space.sm, Space.xs, Space.sm, Space.xs),
+          child: Row(children: [
+            Expanded(
+              child: TextButton.icon(
+                key: const Key('add-items'),
+                onPressed: () => _phoneAddItems(items),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, kTapTarget),
+                  alignment: Alignment.centerLeft,
+                  textStyle: context.tt.labelLarge?.copyWith(fontWeight: FontWeight.w700, fontSize: 15),
+                ),
+                icon: Icon(Icons.add_circle_rounded, color: accent),
+                label: const Text('Add item'),
+              ),
+            ),
+            TextButton(
+              key: const Key('add-custom-line'),
+              onPressed: _phoneAddCustom,
+              style: TextButton.styleFrom(minimumSize: const Size(0, kTapTarget)),
+              child: const Text('New line'),
+            ),
+          ]),
+        ),
+        if (lines.isNotEmpty)
+          AmountLine(
+            '${lines.length} ${lines.length == 1 ? 'item' : 'items'} · Qty ${qtyFmt(qty)}',
+            inr(round2(lines.fold(0.0, (s, l) => s + l.calc(_inter).total))),
+          ),
+      ],
+    );
+  }
+
+  // ------------------------------------------------------------ summary
+
+  Widget _phoneSummary(BuildContext context, DocTotals totals, double paid) {
+    final due = round2(totals.total - paid);
+    return FormSection(title: 'Summary', dividers: false, children: [
+      const SizedBox(height: Space.xs),
+      AmountLine('Taxable amount', inr(totals.taxable)),
+      if (totals.discount > 0) AmountLine('Discount', '− ${inr(totals.discount)}'),
+      if (_inter)
+        AmountLine('IGST', inr(totals.igst))
+      else ...[
+        AmountLine('CGST', inr(totals.cgst)),
+        AmountLine('SGST', inr(totals.sgst)),
+      ],
+      AmountLine(
+        'Additional charges',
+        '',
+        trailing: SizedBox(
+          width: 120,
+          child: TextField(
+            key: const Key('charges'),
+            controller: _charges,
+            textAlign: TextAlign.right,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: amountFormatters,
+            style: context.tt.bodyMedium?.copyWith(fontFeatures: tabular, fontWeight: FontWeight.w600),
+            decoration: const InputDecoration(
+                hintText: '0', isDense: true, prefixText: '₹ ', contentPadding: EdgeInsets.symmetric(vertical: 8)),
+            onChanged: (_) => _update(() {}),
+          ),
+        ),
+      ),
+      SwitchTile(
+        title: 'Round off',
+        subtitle: totals.roundOff == 0 ? null : '${totals.roundOff > 0 ? '+' : ''}${numInput(totals.roundOff)}',
+        value: _roundOff,
+        switchKey: const Key('round-off'),
+        onChanged: (v) => _update(() => _roundOff = v),
+      ),
+      Divider(height: 1, indent: kPhonePad, endIndent: kPhonePad, color: context.line),
+      AmountLine('Total', inr(totals.total), strong: true),
+      if (_hasPayment && paid > 0)
+        AmountLine('Balance due', inr(due), color: due > 0.009 ? AppColors.negative : AppColors.positive),
+    ]);
+  }
+
+  // ------------------------------------------------------------ payment
+
+  Widget _phonePayment(BuildContext context, BooksSnapshot? snap, DocTotals totals, double paid) {
+    final accounts = snap?.accounts ?? const <Account>[];
+    final account = accounts.where((a) => a.id == _accountId).firstOrNull ?? accounts.firstOrNull;
+    final on = _cash || _fullyPaid || parseAmount(_paid.text) > 0 || _phonePaidOpen;
+    final verb = type.paidLabel.toLowerCase();
+    return FormSection(title: 'Payment', children: [
+      SwitchTile(
+        title: 'Payment $verb',
+        subtitle: _cash && type == TxnType.saleInvoice
+            ? 'Cash sales are paid in full'
+            : on
+                ? null
+                : 'Turn on if the ${type.partyRole.toLowerCase()} has paid now',
+        value: on,
+        switchKey: const Key('paid-switch'),
+        onChanged: _cash && type == TxnType.saleInvoice
+            ? null
+            : (v) => _update(() {
+                  _cash = false;
+                  _phonePaidOpen = v;
+                  _fullyPaid = v;
+                  _paid.text = v ? numInput(totals.total) : '';
+                }),
+      ),
+      if (on) ...[
+        if (_cash || _fullyPaid)
+          FieldTile(
+            key: const Key('paid-full'),
+            label: 'Amount $verb',
+            value: inr(paid),
+            caption: 'Full amount',
+            trailing: _cash
+                ? null
+                : TextButton(
+                    onPressed: () => _update(() {
+                      _fullyPaid = false;
+                      _phonePaidOpen = true;
+                      _paid.text = numInput(totals.total);
+                    }),
+                    child: const Text('Part payment'),
+                  ),
+            icon: null,
+          )
+        else
+          PhoneTextField(
+            label: 'Amount $verb',
+            controller: _paid,
+            fieldKey: const Key('paid-amount'),
+            prefixText: '₹ ',
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: amountFormatters,
+            onChanged: (_) => _update(() {}),
+            suffix: TextButton(
+              onPressed: () => _update(() => _fullyPaid = true),
+              child: const Text('Full amount'),
+            ),
+          ),
+        if (accounts.isNotEmpty)
+          FieldTile(
+            key: const Key('payment-account'),
+            label: type.cashSign > 0 ? 'Received in' : 'Paid from',
+            value: account == null ? null : '${account.name}${account.kind == 'cash' ? '' : ' · $_mode'}',
+            onTap: () async {
+              final id = await showChoiceSheet<int>(context,
+                  title: type.cashSign > 0 ? 'Received in' : 'Paid from',
+                  selected: account?.id,
+                  options: [
+                    for (final a in accounts)
+                      ChoiceOption(a.id, a.name,
+                          icon: a.kind == 'cash' ? Icons.payments_outlined : Icons.account_balance_outlined),
+                  ]);
+              if (id == null || !context.mounted) return;
+              final a = accounts.firstWhere((a) => a.id == id);
+              String mode = a.kind == 'cash' ? 'Cash' : (_mode == 'Cash' ? 'UPI' : _mode);
+              if (a.kind != 'cash' && context.mounted) {
+                final m = await showChoiceSheet<String>(context,
+                    title: 'How was it paid?',
+                    selected: mode,
+                    options: [for (final m in paymentModes) if (m != 'Cash') ChoiceOption(m, m)]);
+                if (m != null) mode = m;
+              }
+              _update(() {
+                _accountId = id;
+                _mode = mode;
+              });
+            },
+          ),
+      ],
+    ]);
+  }
+
+  // ------------------------------------------------------------ more
+
+  Widget _phoneMore(BuildContext context) {
+    final kept = _oldFiles.where((f) => !_dropFiles.contains(f)).toList();
+    Widget add(String label, IconData icon, VoidCallback onTap, {Key? key}) => ListTile(
+          key: key,
+          minTileHeight: kTapTarget + 4,
+          leading: Icon(icon, color: context.cs.primary),
+          title: Text(label, style: TextStyle(color: context.cs.primary, fontWeight: FontWeight.w600)),
+          onTap: onTap,
+        );
+    return FormSection(title: 'More details', children: [
+      if (_showNotes)
+        PhoneTextField(
+          label: 'Note for the ${type.partyRole.toLowerCase()} (printed)',
+          controller: _notes,
+          fieldKey: const Key('doc-notes'),
+          minLines: 2,
+          maxLines: 5,
+          textCapitalization: TextCapitalization.sentences,
+        )
+      else
+        add('Add a note', Icons.notes_rounded, () => _update(() => _showNotes = true), key: const Key('add-note')),
+      if (_showTerms)
+        PhoneTextField(
+          label: 'Terms and conditions',
+          controller: _terms,
+          minLines: 2,
+          maxLines: 6,
+          textCapitalization: TextCapitalization.sentences,
+        )
+      else
+        add('Add terms and conditions', Icons.format_list_bulleted_rounded, () => _update(() => _showTerms = true)),
+      if (BillAttachments.supported) ...[
+        add('Attach a photo', Icons.add_a_photo_outlined, () => _pickFiles(images: true)),
+        add('Attach a file', Icons.attach_file_rounded, () => _pickFiles(images: false)),
+      ],
+      if (_newFiles.isNotEmpty || kept.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(kPhonePad, Space.sm, kPhonePad, Space.md),
+          child: Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
+            for (final f in kept)
+              InputChip(
+                avatar: Icon(BillAttachments.isImage(f) ? Icons.image_outlined : Icons.picture_as_pdf_outlined,
+                    size: 18),
+                label: Text(BillAttachments.displayName(f)),
+                onDeleted: () => _update(() => _dropFiles.add(f)),
+              ),
+            for (final f in _newFiles)
+              InputChip(
+                avatar: Icon(
+                    f.name.toLowerCase().endsWith('.pdf') ? Icons.picture_as_pdf_outlined : Icons.image_outlined,
+                    size: 18),
+                label: Text(f.name),
+                onDeleted: () => _update(() => _newFiles.remove(f)),
+              ),
+          ]),
+        ),
+    ]);
+  }
+}

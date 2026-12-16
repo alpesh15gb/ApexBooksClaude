@@ -17,6 +17,7 @@ Future<LineEditResult?> showLineEditor(BuildContext context, LineDraft line, {re
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
+      useSafeArea: true,
       builder: (_) => _LineEditor(line: line.copy(), interState: interState),
     );
 
@@ -77,12 +78,14 @@ class _LineEditorState extends State<_LineEditor> {
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Flexible(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Edit item', style: Theme.of(context).textTheme.titleMedium),
+              Text(widget.line.name.isEmpty ? 'New line' : 'Edit item', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 12),
               TextField(
                 controller: _name,
@@ -221,14 +224,22 @@ class _LineEditorState extends State<_LineEditor> {
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
-              Row(
+            ],
+          ),
+        ),
+        ),
+        // Buttons stay in view above the keyboard while the fields scroll.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Row(
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
-                      icon: const Icon(Icons.delete_outline),
-                      label: const Text('Remove'),
-                      onPressed: () => Navigator.pop(context, LineEditResult(null, deleted: true)),
+                      icon: Icon(widget.line.name.isEmpty ? Icons.close_rounded : Icons.delete_outline),
+                      label: Text(widget.line.name.isEmpty ? 'Cancel' : 'Remove'),
+                      onPressed: () => widget.line.name.isEmpty
+                          ? Navigator.pop(context)
+                          : Navigator.pop(context, LineEditResult(null, deleted: true)),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -247,9 +258,8 @@ class _LineEditorState extends State<_LineEditor> {
                   ),
                 ],
               ),
-            ],
-          ),
         ),
+        ]),
       ),
     );
   }

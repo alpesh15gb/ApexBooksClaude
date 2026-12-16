@@ -117,21 +117,28 @@ class _AppShellState extends ConsumerState<AppShell> {
     final tabs = AppSection.mobileTabs;
     final current = tabs.contains(section) ? section : AppSection.home;
     _built.add(current);
-    return CallbackShortcuts(
-      bindings: _shortcuts,
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          extendBody: false,
-          body: IndexedStack(
-            index: tabs.indexOf(current),
-            children: [for (final s in tabs) _built.contains(s) ? s.build() : const SizedBox.shrink()],
-          ),
-          bottomNavigationBar: _BottomBar(
-            key: const Key('bottom-bar'),
-            current: current,
-            onSelect: _go,
-            onCreate: _create,
+    // Android back on a tab other than Home goes to Home first, then leaves.
+    return PopScope(
+      canPop: current == AppSection.home,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _go(AppSection.home);
+      },
+      child: CallbackShortcuts(
+        bindings: _shortcuts,
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            extendBody: false,
+            body: IndexedStack(
+              index: tabs.indexOf(current),
+              children: [for (final s in tabs) _built.contains(s) ? s.build() : const SizedBox.shrink()],
+            ),
+            bottomNavigationBar: _BottomBar(
+              key: const Key('bottom-bar'),
+              current: current,
+              onSelect: _go,
+              onCreate: _create,
+            ),
           ),
         ),
       ),

@@ -50,15 +50,36 @@ class AppPage extends StatelessWidget {
     final wide = isWide(context);
     final canPop = Navigator.of(context).canPop();
     final content = <Widget>[
-      SliverAppBar(
-        pinned: true,
-        floating: false,
-        expandedHeight: subtitle == null ? 104 : 120,
-        leading: leading,
-        automaticallyImplyLeading: canPop,
-        actions: [...actions, const SizedBox(width: Space.sm)],
-        flexibleSpace: _CollapsingTitle(title: title, subtitle: subtitle, indent: canPop || leading != null),
-      ),
+      if (wide)
+        SliverAppBar(
+          pinned: true,
+          floating: false,
+          expandedHeight: subtitle == null ? 104 : 120,
+          leading: leading,
+          automaticallyImplyLeading: canPop,
+          actions: [...actions, const SizedBox(width: Space.sm)],
+          flexibleSpace: _CollapsingTitle(title: title, subtitle: subtitle, indent: canPop || leading != null),
+        )
+      else
+        // Phones: a compact standard bar, so the list starts near the top.
+        SliverAppBar(
+          pinned: true,
+          leading: leading,
+          automaticallyImplyLeading: canPop,
+          titleSpacing: canPop || leading != null ? 0 : Space.lg,
+          actions: [...actions, const SizedBox(width: Space.xs)],
+          title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w800, fontSize: 20, letterSpacing: -0.3)),
+            if (subtitle != null)
+              Text(subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant, fontSize: 12)),
+          ]),
+        ),
       if (toolbar != null)
         SliverPersistentHeader(
           pinned: true,

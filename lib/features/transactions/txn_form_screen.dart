@@ -21,8 +21,13 @@ import '../sales/sales_logic.dart';
 import 'doc_draft.dart';
 import 'doc_form/doc_frame.dart';
 import 'doc_form/line_grid.dart';
+import 'doc_form/line_item_card.dart';
 import 'doc_form/party_field.dart';
+import 'line_editor_sheet.dart';
+import 'pickers.dart' show showItemPicker, showPartyPicker;
 import 'txn_detail_screen.dart';
+
+part 'txn_form_phone.dart';
 
 /// Create or edit any document with item lines: invoices, estimates,
 /// challans, credit/debit notes, purchase bills and orders.
@@ -303,6 +308,9 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
   final _terms = TextEditingController();
   bool _showNotes = false;
   bool _showTerms = false;
+
+  /// Phone layout: the payment switch is on with no amount typed yet.
+  bool _phonePaidOpen = false;
   final List<PendingFile> _newFiles = [];
   List<File> _oldFiles = const [];
   final List<File> _dropFiles = [];
@@ -339,6 +347,9 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
     }
     super.dispose();
   }
+
+  /// [setState] for the phone layout, which lives in an extension.
+  void _update(VoidCallback f) => setState(f);
 
   LineDraft _blank() => LineDraft(name: '', qty: 0, priceIncludesTax: _priceIncl);
 
@@ -668,6 +679,10 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
                 : spec.convertFromIdForCopy != null
                     ? 'Copy of $_sourceLabel'
                     : null;
+
+    if (MediaQuery.sizeOf(context).width < docWideBreakpoint) {
+      return _phoneForm(context, snap: snap, items: items, totals: totals, paid: paid, badge: badge);
+    }
 
     final due = round2(totals.total - paid);
     final count = _realLines.length;
