@@ -1,9 +1,7 @@
 import '../../core/format.dart';
 import '../../data/books.dart';
-import '../../data/business.dart';
 import '../../data/db.dart';
 import '../../data/txn_type.dart';
-import '../../pdf/invoice_pdf.dart' show upiLink;
 
 // Pure logic behind the sales hub, the document lists and the invoice
 // form (area 1). No widgets here, so everything is easy to test.
@@ -300,26 +298,3 @@ String dueSentence(Txn t, double due, {DateTime? today}) {
   return 'Due in $left ${left == 1 ? 'day' : 'days'}';
 }
 
-/// WhatsApp message for a document. Area 5 owns the final message
-/// templates in lib/features/sharing/; until those land, area 1 uses this.
-String docMessage(BusinessProfile b, Txn t, double due) {
-  final type = typeOf(t);
-  final name = t.partyName.isEmpty ? 'there' : t.partyName;
-  final number = docNumber(t);
-  final buf = StringBuffer('Hello $name,\n\n');
-  buf.write('${type.shortLabel} $number dated ${dateFmt(t.date)} for ${inr(t.total)}');
-  if (hasDue(type) && type == TxnType.saleInvoice) {
-    if (due > 0.009) {
-      buf.write('. Balance due: ${inr(due)}');
-      if (t.dueDate != null) buf.write(' by ${dateFmt(t.dueDate!)}');
-    } else {
-      buf.write(' is fully paid. Thank you!');
-    }
-  }
-  buf.write('.');
-  if (type == TxnType.saleInvoice && due > 0.009 && b.upiId.isNotEmpty) {
-    buf.write('\n\nPay by UPI: ${upiLink(upiId: b.upiId, payee: b.name, amount: due, note: 'Invoice $number')}');
-  }
-  buf.write('\n\nThank you,\n${b.name}');
-  return buf.toString().replaceAll('..', '.').replaceAll('!.', '!');
-}

@@ -15,7 +15,6 @@ import '../nav.dart';
 import '../sharing/share_actions.dart';
 import '../transactions/payment_form_screen.dart';
 import '../transactions/txn_form_screen.dart';
-import 'sales_logic.dart';
 
 // Actions on one document (area 1): PDF in the chosen template, print,
 // WhatsApp, record payment, convert, duplicate, return.
@@ -48,15 +47,20 @@ Future<void> printDoc(WidgetRef ref, TxnWithLines doc) async {
 
 /// Opens WhatsApp with a ready message and the PDF. Nothing is sent until
 /// the user presses Send in WhatsApp.
+///
+/// Follows Settings > WhatsApp sharing: the message is the one previewed
+/// there (with the closing line), and the PDF goes along only when
+/// "Attach the PDF" is on.
 Future<void> whatsAppDoc(BuildContext context, WidgetRef ref, TxnWithLines doc) async {
   final b = await ref.read(businessProvider.future);
+  final settings = await ref.read(settingsMapProvider.future);
   final snap = await ref.read(snapshotProvider.future);
-  final bytes = await _pdf(ref, doc);
+  final bytes = shareAttachPdf(settings) && doc.type.hasItems ? await _pdf(ref, doc) : null;
   if (!context.mounted) return;
   await shareOnWhatsApp(
     context,
     phone: doc.txn.partyPhone,
-    message: docMessage(b, doc.txn, snap.dueOf(doc.txn)),
+    message: invoiceMessage(b, doc.txn, balanceDue: snap.dueOf(doc.txn), footer: shareFooter(settings)),
     pdfBytes: bytes,
     filename: documentFileName(doc),
   );
