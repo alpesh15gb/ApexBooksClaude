@@ -14,6 +14,9 @@ import '../data/db.dart';
 import '../data/repos.dart';
 import '../data/txn_type.dart';
 
+part 'invoice_pdf_gst.dart';
+part 'invoice_pdf_minimal.dart';
+
 /// Fonts that include the ₹ sign.
 class PdfFonts {
   PdfFonts(this.regular, this.bold);
@@ -25,14 +28,26 @@ class PdfFonts {
   pw.ThemeData get theme => pw.ThemeData.withFont(base: regular, bold: bold);
 }
 
-/// Visual layout used for invoices and other documents.
-enum InvoiceTemplate {
-  classic('Classic'),
-  modern('Modern'),
-  compact('Compact');
+/// Setting key holding the chosen layout.
+const invoiceTemplateKey = 'invoice.template';
 
-  const InvoiceTemplate(this.label);
+/// Visual layout used for invoices and other documents. The order here is
+/// the order of the picker in Settings; the stored value is [name], so the
+/// order can change without touching saved settings.
+enum InvoiceTemplate {
+  classic('Classic', 'Traditional GST layout with ruled tables'),
+  gstDetailed('GST detailed', 'Boxed layout with CGST and SGST columns and an HSN summary'),
+  modern('Modern', 'Brand colour band and bold totals'),
+  minimal('Minimal', 'Plain black and white, prints cleanly on any printer'),
+  compact('Thermal 80 mm', 'Receipt for 3 inch thermal roll printers'),
+  thermal58('Thermal 58 mm', 'Receipt for 2 inch thermal roll printers');
+
+  const InvoiceTemplate(this.label, this.description);
   final String label;
+  final String description;
+
+  /// True for the receipt layouts made for roll printers.
+  bool get isThermal => this == compact || this == thermal58;
 
   /// Reads the `invoice.template` setting value; unknown or empty -> classic.
   ///
@@ -41,10 +56,12 @@ enum InvoiceTemplate {
   static InvoiceTemplate parse(String? v) {
     final key = v?.trim().toLowerCase() ?? '';
     for (final t in InvoiceTemplate.values) {
-      if (t.name == key) return t;
+      if (t.name.toLowerCase() == key) return t;
     }
     return InvoiceTemplate.classic;
   }
+
+  static InvoiceTemplate fromSettings(Map<String, String> settings) => parse(settings[invoiceTemplateKey]);
 }
 
 // Palette: brand indigo with slate greys.
@@ -77,28 +94,52 @@ String upiLink({required String upiId, required String payee, required double am
   return 'upi://pay?${params.entries.map((e) => '${e.key}=${Uri.encodeComponent(e.value)}').join('&')}';
 }
 
-/// Everything the templates show, read from the stored document. No GST maths
-/// happens here beyond adding up the stored per-line values by rate.
-/// The saved signature picture, or blank space to sign by hand.
-pw.Widget _signature(BusinessProfile b, double height) {
-  if (b.signatureImage.isNotEmpty) {
-    try {
-      final bytes = base64Decode(b.signatureImage);
-      final png = bytes.length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50;
-      final jpg = bytes.length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8;
-      if (!png && !jpg) return pw.SizedBox(height: height);
-      final img = pw.MemoryImage(bytes);
-      return pw.Padding(
-        padding: const pw.EdgeInsets.symmetric(vertical: 4),
-        child: pw.SizedBox(height: height + 8, width: 140, child: pw.Image(img, fit: pw.BoxFit.contain)),
-      );
-    } catch (_) {
-      // A damaged picture falls back to the blank line.
-    }
+/// A stored picture (base64 PNG or JPEG), or null when it is missing or
+/// damaged, so a bad picture never stops a document from printing.
+pw.MemoryImage? _storedImage(String base64) {
+  if (base64.isEmpty) return null;
+  try {
+    final bytes = base64Decode(base64);
+    final png = bytes.length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50;
+    final jpg = bytes.length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+    if (!png && !jpg) return null;
+    return pw.MemoryImage(bytes);
+  } catch (_) {
+    return null;
   }
-  return pw.SizedBox(height: height);
 }
 
+/// The saved signature picture, or blank space to sign by hand.
+pw.Widget _signature(BusinessProfile b, double height) {
+  final img = _storedImage(b.signatureImage);
+  if (img == null) return pw.SizedBox(height: height);
+  return pw.Padding(
+    padding: const pw.EdgeInsets.symmetric(vertical: 4),
+    child: pw.SizedBox(height: height + 8, width: 140, child: pw.Image(img, fit: pw.BoxFit.contain)),
+  );
+}
+
+/// The company logo fitted in a box, or null when there is none.
+pw.Widget? _logo(BusinessProfile b, {required double height, double? width}) {
+  final img = _storedImage(b.logoImage);
+  if (img == null) return null;
+  return pw.SizedBox(
+    height: height,
+    width: width ?? height * 2.4,
+    child: pw.Image(img, fit: pw.BoxFit.contain, alignment: pw.Alignment.centerLeft),
+  );
+}
+
+/// One row of the HSN/SAC-wise tax summary.
+class _HsnRow {
+  _HsnRow(this.hsn, this.rate);
+  final String hsn;
+  final double rate;
+  final TaxBucket tax = TaxBucket();
+}
+
+/// Everything the templates show, read from the stored document. No GST maths
+/// happens here beyond adding up the stored per-line values by rate.
 class _DocData {
   _DocData(this.b, this.doc) {
     for (final l in doc.lines) {
@@ -115,6 +156,28 @@ class _DocData {
   final TxnWithLines doc;
   final byRate = <double, TaxBucket>{};
   late final List<double> rates;
+
+  /// Tax grouped by HSN/SAC code and rate, in the order the codes appear.
+  List<_HsnRow> get hsnRows {
+    final rows = <String, _HsnRow>{};
+    for (final l in lines) {
+      final row = rows.putIfAbsent('${l.hsn}|${l.taxRate}', () => _HsnRow(l.hsn, l.taxRate));
+      row.tax.taxable = round2(row.tax.taxable + l.taxable);
+      row.tax.cgst = round2(row.tax.cgst + l.cgst);
+      row.tax.sgst = round2(row.tax.sgst + l.sgst);
+      row.tax.igst = round2(row.tax.igst + l.igst);
+    }
+    return rows.values.toList();
+  }
+
+  /// False when no line carries any tax, so tax columns can be left out.
+  bool get hasTax => t.cgst + t.sgst + t.igst != 0 || lines.any((l) => l.taxRate != 0);
+  bool get hasLineDiscount => lines.any((l) => l.discount != 0);
+  /// Place of supply as "Maharashtra (27)", the way GST returns write it.
+  String get placeOfSupplyWithCode {
+    final st = stateByCode(t.placeOfSupply);
+    return st == null ? t.placeOfSupply : '${st.name} (${t.placeOfSupply})';
+  }
 
   Txn get t => doc.txn;
   TxnType get type => doc.type;
@@ -226,7 +289,10 @@ Future<Uint8List> buildDocumentPdf(
   pdf.addPage(switch (template) {
     InvoiceTemplate.classic => _classicPage(d, fonts, format),
     InvoiceTemplate.modern => _modernPage(d, fonts, format),
-    InvoiceTemplate.compact => _compactPage(d, fonts, format),
+    InvoiceTemplate.gstDetailed => _gstDetailedPage(d, fonts, format),
+    InvoiceTemplate.minimal => _minimalPage(d, fonts, format),
+    InvoiceTemplate.compact => _compactPage(d, fonts, format, rollWidth: PdfPageFormat.roll80.width),
+    InvoiceTemplate.thermal58 => _compactPage(d, fonts, format, rollWidth: PdfPageFormat.roll57.width),
   });
   return pdf.save();
 }
@@ -306,6 +372,7 @@ pw.Page _classicPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
       pw.Row(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
+          if (_logo(b, height: 52, width: 110) case final logo?) ...[logo, pw.SizedBox(width: 12)],
           pw.Expanded(
             child: pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -661,6 +728,14 @@ pw.Page _modernPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
         child: pw.Row(
           crossAxisAlignment: pw.CrossAxisAlignment.center,
           children: [
+            if (_logo(b, height: 46, width: 96) case final logo?) ...[
+              pw.Container(
+                padding: const pw.EdgeInsets.all(6),
+                decoration: pw.BoxDecoration(color: PdfColors.white, borderRadius: pw.BorderRadius.circular(8)),
+                child: logo,
+              ),
+              pw.SizedBox(width: 14),
+            ],
             pw.Expanded(
               child: pw.Column(
                 mainAxisSize: pw.MainAxisSize.min,
@@ -1004,12 +1079,14 @@ pw.Page _modernPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
 /// one continuous page, which keeps the page within PDF size limits.
 const _compactContinuousMaxLines = 250;
 
-pw.Page _compactPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
+pw.Page _compactPage(_DocData d, PdfFonts fonts, PdfPageFormat format, {required double rollWidth}) {
   final b = d.b;
   final t = d.t;
   final type = d.type;
   const mm = PdfPageFormat.mm;
-  final width = format.width <= 250 ? format.width : PdfPageFormat.roll80.width;
+  // A printer's own narrow paper wins; on A4 or Letter the roll width is used.
+  final width = format.width <= 250 ? format.width : rollWidth;
+  final narrow = width < 180;
   final margin = pw.EdgeInsets.symmetric(horizontal: width < 180 ? 3 * mm : 4 * mm, vertical: 4 * mm);
   // A narrow format with a real height (from a printer) is honoured; otherwise
   // the receipt is one continuous page sized to its content.
@@ -1054,7 +1131,9 @@ pw.Page _compactPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
     ],
   );
 
+  final logo = _logo(b, height: narrow ? 26 : 32, width: narrow ? 90 : 120);
   final children = <pw.Widget>[
+    if (logo != null) ...[pw.Center(child: logo), pw.SizedBox(height: 3)],
     centred(b.name, pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: _ink)),
     if (b.address.isNotEmpty) centred(b.address, body),
     if (b.phone.isNotEmpty) centred('Phone: ${b.phone}', body),
@@ -1107,7 +1186,7 @@ pw.Page _compactPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
                 pw.Expanded(
                   child: pw.Text(
                     '${qtyFmt(d.lines[i].qty)} ${d.lines[i].unit} x ${inrPlain(d.lines[i].rate)}'
-                    ' = ${inrPlain(round2(d.lines[i].qty * d.lines[i].rate))}',
+                    '${narrow ? '' : ' = ${inrPlain(round2(d.lines[i].qty * d.lines[i].rate))}'}',
                     style: body,
                   ),
                 ),
@@ -1130,18 +1209,37 @@ pw.Page _compactPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
     dash(),
     pw.Text('Tax summary', style: bold),
     pw.SizedBox(height: 2),
-    pw.TableHelper.fromTextArray(
-      headers: d.taxHeaders,
-      data: d.taxRows,
-      headerStyle: pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold, color: _ink),
-      cellStyle: const pw.TextStyle(fontSize: 6, color: _ink),
-      headerDecoration: const pw.BoxDecoration(color: _shade),
-      cellPadding: const pw.EdgeInsets.symmetric(horizontal: 1.5, vertical: 1.5),
-      headerPadding: const pw.EdgeInsets.symmetric(horizontal: 1.5, vertical: 1.5),
-      border: const pw.TableBorder(horizontalInside: pw.BorderSide(color: _line, width: 0.4)),
-      cellAlignment: pw.Alignment.centerRight,
-      headerAlignment: pw.Alignment.centerRight,
-    ),
+    // Five columns do not fit a 2 inch roll, so each rate gets its own lines.
+    if (narrow)
+      for (final r in d.rates)
+        pw.Padding(
+          padding: const pw.EdgeInsets.only(bottom: 2),
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              kv('GST ${rateLabel(r)} on ${inrPlain(d.byRate[r]!.taxable)}', inrPlain(d.byRate[r]!.tax), style: small),
+              pw.Text(
+                t.interState
+                    ? 'IGST ${inrPlain(d.byRate[r]!.igst)}'
+                    : 'CGST ${inrPlain(d.byRate[r]!.cgst)} · SGST ${inrPlain(d.byRate[r]!.sgst)}',
+                style: small,
+              ),
+            ],
+          ),
+        )
+    else
+      pw.TableHelper.fromTextArray(
+        headers: d.taxHeaders,
+        data: d.taxRows,
+        headerStyle: pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold, color: _ink),
+        cellStyle: const pw.TextStyle(fontSize: 6, color: _ink),
+        headerDecoration: const pw.BoxDecoration(color: _shade),
+        cellPadding: const pw.EdgeInsets.symmetric(horizontal: 1.5, vertical: 1.5),
+        headerPadding: const pw.EdgeInsets.symmetric(horizontal: 1.5, vertical: 1.5),
+        border: const pw.TableBorder(horizontalInside: pw.BorderSide(color: _line, width: 0.4)),
+        cellAlignment: pw.Alignment.centerRight,
+        headerAlignment: pw.Alignment.centerRight,
+      ),
     dash(),
     for (final r in d.subtotalRows) kv(r.$1, r.$2),
     pw.SizedBox(height: 2),

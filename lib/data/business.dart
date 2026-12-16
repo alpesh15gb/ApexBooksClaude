@@ -24,6 +24,7 @@ class BusinessProfile {
     this.showUpiQr = true,
     this.showBankDetails = true,
     this.signatureImage = '',
+    this.logoImage = '',
   });
 
   final String name;
@@ -47,6 +48,10 @@ class BusinessProfile {
   /// Signature picture as base64, set in Settings > Invoice. Stored under
   /// `invoice.signature`, so it is not part of [toMap].
   final String signatureImage;
+
+  /// Company logo as base64 PNG or JPEG, set in Settings > Invoices. Stored
+  /// under `invoice.logo`, so it is not part of [toMap] either.
+  final String logoImage;
 
   bool get isSetUp => name.trim().isNotEmpty && stateCode.isNotEmpty;
   bool get isGstRegistered => gstin.trim().isNotEmpty;
@@ -96,6 +101,7 @@ class BusinessProfile {
       showUpiQr: g('showUpiQr', '1') == '1',
       showBankDetails: g('showBankDetails', '1') == '1',
       signatureImage: m['invoice.signature'] ?? '',
+      logoImage: m['invoice.logo'] ?? '',
     );
   }
 
@@ -118,6 +124,7 @@ class BusinessProfile {
     bool? showUpiQr,
     bool? showBankDetails,
     String? signatureImage,
+    String? logoImage,
   }) =>
       BusinessProfile(
         name: name ?? this.name,
@@ -138,6 +145,7 @@ class BusinessProfile {
         showUpiQr: showUpiQr ?? this.showUpiQr,
         showBankDetails: showBankDetails ?? this.showBankDetails,
         signatureImage: signatureImage ?? this.signatureImage,
+        logoImage: logoImage ?? this.logoImage,
       );
 }
 

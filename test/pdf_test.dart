@@ -6,6 +6,7 @@ import 'package:apexbooks/data/business.dart';
 import 'package:apexbooks/data/db.dart';
 import 'package:apexbooks/data/repos.dart';
 import 'package:apexbooks/pdf/invoice_pdf.dart';
+import 'package:apexbooks/pdf/sample_document.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf/pdf.dart';
 
@@ -149,6 +150,11 @@ void main() {
       expect(InvoiceTemplate.parse('compact'), InvoiceTemplate.compact);
       expect(InvoiceTemplate.parse('COMPACT'), InvoiceTemplate.compact);
       expect(InvoiceTemplate.parse(' Modern '), InvoiceTemplate.modern);
+      expect(InvoiceTemplate.parse('gstDetailed'), InvoiceTemplate.gstDetailed);
+      expect(InvoiceTemplate.parse('GSTDETAILED'), InvoiceTemplate.gstDetailed);
+      expect(InvoiceTemplate.parse('minimal'), InvoiceTemplate.minimal);
+      expect(InvoiceTemplate.parse('thermal58'), InvoiceTemplate.thermal58);
+      expect(InvoiceTemplate.fromSettings({invoiceTemplateKey: 'minimal'}), InvoiceTemplate.minimal);
     });
 
     test('falls back to classic', () {
@@ -158,7 +164,15 @@ void main() {
     });
 
     test('labels', () {
-      expect(InvoiceTemplate.values.map((t) => t.label), ['Classic', 'Modern', 'Compact']);
+      expect(InvoiceTemplate.values.map((t) => t.label), [
+        'Classic',
+        'GST detailed',
+        'Modern',
+        'Minimal',
+        'Thermal 80 mm',
+        'Thermal 58 mm',
+      ]);
+      expect(InvoiceTemplate.values.where((t) => t.isThermal), [InvoiceTemplate.compact, InvoiceTemplate.thermal58]);
     });
   });
 
@@ -225,6 +239,35 @@ void main() {
         expect(isPdf(bytes), isTrue);
       });
 
+      test('prints the company logo, and skips a damaged one', () async {
+        // 1x1 transparent PNG.
+        const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+        final plain = await buildDocumentPdf(business, TxnWithLines(txn(), [line]), fonts, template: template);
+        final withLogo = await buildDocumentPdf(
+            business.copyWith(logoImage: png), TxnWithLines(txn(), [line]), fonts,
+            template: template);
+        expect(isPdf(withLogo), isTrue);
+        expect(String.fromCharCodes(withLogo), contains('/Image'));
+        expect(String.fromCharCodes(plain).contains('/Subtype /Image'), isFalse);
+        final damaged = await buildDocumentPdf(
+            business.copyWith(logoImage: 'bm90IGFuIGltYWdl'), TxnWithLines(txn(), [line]), fonts,
+            template: template);
+        expect(isPdf(damaged), isTrue);
+      });
+
+      test('document with no tax and a line discount', () async {
+        final bytes = await buildDocumentPdf(
+          const BusinessProfile(name: 'Small Shop', stateCode: '27'),
+          TxnWithLines(
+            txn().copyWith(cgst: 0, sgst: 0, taxable: 900, total: 900),
+            [line.copyWith(taxRate: 0, cgst: 0, sgst: 0, discount: 100, taxable: 900, total: 900, hsn: '')],
+          ),
+          fonts,
+          template: template,
+        );
+        expect(isPdf(bytes), isTrue);
+      });
+
       test('builds with a letter page format', () async {
         final bytes = await buildDocumentPdf(
           business,
@@ -237,6 +280,44 @@ void main() {
       });
     });
   }
+
+  group('Thermal page widths', () {
+    double firstPageWidth(Uint8List bytes) {
+      final m = RegExp(r'/MediaBox\s*\[\s*0\s+0\s+([\d.]+)').firstMatch(String.fromCharCodes(bytes))!;
+      return double.parse(m.group(1)!);
+    }
+
+    test('80 mm and 58 mm receipts use their roll widths on A4', () async {
+      final doc = TxnWithLines(txn(), [line]);
+      final w80 = firstPageWidth(await buildDocumentPdf(business, doc, fonts, template: InvoiceTemplate.compact));
+      final w58 = firstPageWidth(await buildDocumentPdf(business, doc, fonts, template: InvoiceTemplate.thermal58));
+      expect(w80, closeTo(PdfPageFormat.roll80.width, 0.5));
+      expect(w58, closeTo(PdfPageFormat.roll57.width, 0.5));
+    });
+
+    test('a 58 mm receipt follows the printer paper when it is narrow', () async {
+      final bytes = await buildDocumentPdf(
+        business,
+        TxnWithLines(txn(), List.filled(40, line)),
+        fonts,
+        format: PdfPageFormat.roll80.copyWith(height: 150 * PdfPageFormat.mm),
+        template: InvoiceTemplate.thermal58,
+      );
+      expect(firstPageWidth(bytes), closeTo(PdfPageFormat.roll80.width, 0.5));
+    });
+  });
+
+  test('sample invoice adds up and prints in every format', () async {
+    final doc = sampleDocument(business);
+    final t = doc.txn;
+    expect(t.taxable, doc.lines.fold<double>(0, (a, l) => a + l.taxable));
+    expect(t.total, closeTo(t.taxable + t.cgst + t.sgst, 0.001));
+    expect(t.placeOfSupply, business.stateCode);
+    expect(doc.lines.any((l) => l.description.isNotEmpty), isTrue);
+    for (final template in InvoiceTemplate.values) {
+      expect(isPdf(await buildDocumentPdf(business, doc, fonts, template: template)), isTrue);
+    }
+  });
 
   group('Compact template page size', () {
     test('uses one continuous 80 mm page for long receipts', () async {
