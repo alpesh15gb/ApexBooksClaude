@@ -412,7 +412,8 @@ class ListRow extends StatelessWidget {
                 ),
             ]),
           ),
-          if (tr != null || trailingSub != null)
+          if (tr != null || trailingSub != null) ...[
+            const SizedBox(width: Space.sm),
             Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               if (tr is String)
                 Text(tr,
@@ -422,6 +423,7 @@ class ListRow extends StatelessWidget {
                 tr,
               if (trailingSub != null) Padding(padding: const EdgeInsets.only(top: 3), child: trailingSub),
             ]),
+          ],
         ]),
       ),
       ),

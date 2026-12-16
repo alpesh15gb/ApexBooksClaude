@@ -410,10 +410,9 @@ class _DueRow extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(docNumber(t), style: context.tt.titleSmall),
               const SizedBox(height: 2),
-              Row(children: [
+              Wrap(spacing: Space.sm, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 Text(dateFmt(t.date), style: context.tt.bodySmall),
                 if (t.dueDate != null) ...[
-                  const SizedBox(width: Space.sm),
                   Badge2(
                     dueText(t.dueDate, today),
                     color: overdue

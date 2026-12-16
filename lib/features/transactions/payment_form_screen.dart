@@ -426,6 +426,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
     );
     final phone = InputDecorator(
       decoration: boxDecoration(context, 'Phone No.'),
+      isEmpty: (party?.phone ?? '').isEmpty,
       child: Text(party?.phone ?? '', style: context.tt.bodyLarge),
     );
     return LayoutBuilder(builder: (context, c) {
