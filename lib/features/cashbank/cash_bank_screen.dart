@@ -699,6 +699,7 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
             : form,
         bottomNavigationBar: StickyActionBar(
           child: Center(
+            heightFactor: 1,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 640),
               child: GradientButton(

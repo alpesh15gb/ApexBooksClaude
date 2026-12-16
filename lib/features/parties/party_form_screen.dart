@@ -158,6 +158,7 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
             : body,
         bottomNavigationBar: StickyActionBar(
           child: Center(
+            heightFactor: 1,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
               child: Row(children: [
