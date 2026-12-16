@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/companies.dart';
+import '../../data/sync/sync_service.dart';
 import '../../data/providers.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
@@ -14,7 +15,8 @@ String companyCount(int n) => n == 1 ? '1 company' : '$n companies';
 String openBooksLabel(CompanyManager? m) =>
     m != null && m.companies.length > 1 ? m.current.displayName : 'ApexBooks on this device';
 
-/// Lists every company, marks the open one, and offers Add company.
+/// Lists every company, marks the open one, and offers Add company, and
+/// Rename and Delete for each company.
 /// Does nothing when the app runs without companies (tests).
 Future<void> showCompanySwitcher(BuildContext context, WidgetRef ref) async {
   final manager = ref.read(companyManagerProvider);
@@ -27,22 +29,200 @@ Future<void> showCompanySwitcher(BuildContext context, WidgetRef ref) async {
     constraints: const BoxConstraints(maxWidth: 560),
     builder: (ctx) => CompanySwitcherSheet(manager: manager),
   );
-  if (action == null) return;
-  // Switching rebuilds the whole app around the other company's books.
-  if (action.add) {
-    await manager.add();
-  } else if (action.id != null) {
-    await manager.switchTo(action.id!);
+  if (action == null || !context.mounted) return;
+  final sync = ref.read(syncServiceProvider);
+  switch (action.kind) {
+    // Switching rebuilds the whole app around the other company's books.
+    case _Kind.add:
+      await manager.add();
+    case _Kind.open:
+      await manager.switchTo(action.id!);
+    case _Kind.rename:
+      await renameCompanyFlow(context, manager, sync, action.id!);
+    case _Kind.delete:
+      await deleteCompanyFlow(context, manager, sync, action.id!);
   }
 }
 
+enum _Kind { open, add, rename, delete }
+
 class _SwitcherAction {
-  const _SwitcherAction.open(this.id) : add = false;
-  const _SwitcherAction.add()
-      : id = null,
-        add = true;
+  const _SwitcherAction(this.kind, [this.id]);
+  final _Kind kind;
   final String? id;
-  final bool add;
+}
+
+String _errorText(Object e) => e is StateError ? e.message : e.toString();
+
+/// Asks for a new name and renames the company.
+Future<void> renameCompanyFlow(BuildContext context, CompanyManager manager, SyncService? sync, String id) async {
+  final company = manager.companies.firstWhere((c) => c.id == id);
+  final name = await showDialog<String>(
+    context: context,
+    builder: (ctx) => _RenameDialog(initial: company.name),
+  );
+  if (name == null || name.trim() == company.name.trim()) return;
+  try {
+    if (sync != null) {
+      await sync.renameCompany(id, name);
+    } else {
+      await manager.rename(id, name);
+    }
+  } catch (e) {
+    if (context.mounted) showSnack(context, "Couldn't rename the company. ${_errorText(e)}");
+  }
+}
+
+/// Explains what deleting erases, asks for the company's name to be typed,
+/// then deletes it. The open company is replaced by another one.
+Future<void> deleteCompanyFlow(BuildContext context, CompanyManager manager, SyncService? sync, String id) async {
+  if (manager.companies.length < 2) {
+    showSnack(context, "This is your only company, so it can't be deleted.");
+    return;
+  }
+  final company = manager.companies.firstWhere((c) => c.id == id);
+  final isOpen = id == manager.current.id;
+  final next = isOpen ? (manager.previous ?? manager.companies.firstWhere((c) => c.id != id)) : null;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) =>
+        _DeleteDialog(company: company, onServer: sync?.isSynced(company) ?? false, opensNext: next?.displayName),
+  );
+  if (ok != true) return;
+  final name = company.displayName;
+  try {
+    if (sync != null) {
+      await sync.deleteCompany(id);
+    } else {
+      await manager.remove(id);
+    }
+    if (context.mounted) showSnack(context, 'Deleted $name.');
+  } catch (e) {
+    if (context.mounted) showSnack(context, "Couldn't delete $name. ${_errorText(e)}");
+  }
+}
+
+class _RenameDialog extends StatefulWidget {
+  const _RenameDialog({required this.initial});
+  final String initial;
+
+  @override
+  State<_RenameDialog> createState() => _RenameDialogState();
+}
+
+class _RenameDialogState extends State<_RenameDialog> {
+  late final _c = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    if (_c.text.trim().isEmpty) return;
+    Navigator.pop(context, _c.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Rename company'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            key: const Key('rename-company-field'),
+            controller: _c,
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(labelText: 'Business name'),
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _save(),
+          ),
+          const SizedBox(height: Space.sm),
+          Text('The new name shows on invoices and reports from now on.', style: context.tt.bodySmall),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          key: const Key('rename-company-save'),
+          onPressed: _c.text.trim().isEmpty ? null : _save,
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DeleteDialog extends StatefulWidget {
+  const _DeleteDialog({required this.company, required this.onServer, this.opensNext});
+  final Company company;
+  final bool onServer;
+  final String? opensNext;
+
+  @override
+  State<_DeleteDialog> createState() => _DeleteDialogState();
+}
+
+class _DeleteDialogState extends State<_DeleteDialog> {
+  final _c = TextEditingController();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  bool get _matches => _c.text.trim().toLowerCase() == widget.company.displayName.toLowerCase();
+
+  @override
+  Widget build(BuildContext context) {
+    final name = widget.company.displayName;
+    return AlertDialog(
+      title: Text('Delete $name?'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              "This erases all of $name's parties, items, invoices, payments and settings on this device. "
+              "It can't be undone.",
+            ),
+            if (widget.onServer) ...[
+              const SizedBox(height: Space.sm),
+              const Text('It is also deleted from your ApexBooks account, so it disappears from your other devices.'),
+            ],
+            const SizedBox(height: Space.sm),
+            const Text('If you might need these books later, make a backup first.'),
+            if (widget.opensNext != null) ...[
+              const SizedBox(height: Space.sm),
+              Text('${widget.opensNext} opens after this one is deleted.'),
+            ],
+            const SizedBox(height: Space.md),
+            TextField(
+              key: const Key('delete-company-field'),
+              controller: _c,
+              decoration: InputDecoration(labelText: 'Type $name to confirm'),
+              onChanged: (_) => setState(() {}),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        FilledButton(
+          key: const Key('delete-company-confirm'),
+          style: FilledButton.styleFrom(backgroundColor: AppColors.negative),
+          onPressed: _matches ? () => Navigator.pop(context, true) : null,
+          child: const Text('Delete company'),
+        ),
+      ],
+    );
+  }
 }
 
 class CompanySwitcherSheet extends StatelessWidget {
@@ -56,46 +236,90 @@ class CompanySwitcherSheet extends StatelessWidget {
       builder: (context, _) {
         final current = manager.current;
         return SafeArea(
-          child: ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: Space.lg), children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Space.xl, 0, Space.xl, Space.md),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Companies', style: context.tt.titleLarge),
-                const SizedBox(height: 2),
-                Text('Each company keeps its own books, settings, invoice numbers and backups.',
-                    style: context.tt.bodySmall),
-              ]),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-              child: Column(children: [
-                for (final c in manager.companies)
-                  ListRow(
-                    key: ValueKey('company-${c.id}'),
-                    leading: InitialsAvatar(c.displayName, radius: 20),
-                    title: c.displayName,
-                    subtitle: c.name.trim().isEmpty
-                        ? 'Not set up yet'
-                        : (c.gstin.isNotEmpty ? 'GSTIN ${c.gstin}' : 'Not GST registered'),
-                    trailing: c.id == current.id
-                        ? const Badge2('Open', color: AppColors.positive, icon: Icons.check_rounded)
-                        : Icon(Icons.chevron_right_rounded, color: context.cs.onSurfaceVariant),
-                    onTap: () => Navigator.pop(context, c.id == current.id ? null : _SwitcherAction.open(c.id)),
-                  ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.xs),
-                  child: Divider(),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.only(bottom: Space.lg),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Space.xl, 0, Space.xl, Space.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Companies', style: context.tt.titleLarge),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Each company keeps its own books, settings, invoice numbers and backups.',
+                      style: context.tt.bodySmall,
+                    ),
+                  ],
                 ),
-                ListRow(
-                  key: const ValueKey('add-company'),
-                  leading: const IconBadge(Icons.add_business_rounded, color: AppColors.brand, size: 40),
-                  title: 'Add company',
-                  subtitle: 'Start separate books for another business',
-                  onTap: () => Navigator.pop(context, const _SwitcherAction.add()),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+                child: Column(
+                  children: [
+                    for (final c in manager.companies)
+                      ListRow(
+                        key: ValueKey('company-${c.id}'),
+                        leading: InitialsAvatar(c.displayName, radius: 20),
+                        title: c.displayName,
+                        subtitle: c.name.trim().isEmpty
+                            ? 'Not set up yet'
+                            : (c.gstin.isNotEmpty ? 'GSTIN ${c.gstin}' : 'Not GST registered'),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (c.id == current.id)
+                              const Badge2('Open', color: AppColors.positive, icon: Icons.check_rounded),
+                            PopupMenuButton<_Kind>(
+                              key: ValueKey('company-menu-${c.id}'),
+                              tooltip: 'Rename or delete',
+                              icon: Icon(Icons.more_vert_rounded, color: context.cs.onSurfaceVariant),
+                              onSelected: (k) => Navigator.pop(context, _SwitcherAction(k, c.id)),
+                              itemBuilder: (_) => [
+                                const PopupMenuItem(
+                                  value: _Kind.rename,
+                                  child: ListTile(
+                                    leading: Icon(Icons.edit_outlined),
+                                    title: Text('Rename'),
+                                    contentPadding: EdgeInsets.zero,
+                                  ),
+                                ),
+                                PopupMenuItem(
+                                  value: _Kind.delete,
+                                  enabled: manager.companies.length > 1,
+                                  child: ListTile(
+                                    leading: const Icon(Icons.delete_outline_rounded, color: AppColors.negative),
+                                    title: const Text('Delete'),
+                                    subtitle: manager.companies.length > 1
+                                        ? null
+                                        : const Text("Your only company can't be deleted"),
+                                    contentPadding: EdgeInsets.zero,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        onTap: () =>
+                            Navigator.pop(context, c.id == current.id ? null : _SwitcherAction(_Kind.open, c.id)),
+                      ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.xs),
+                      child: Divider(),
+                    ),
+                    ListRow(
+                      key: const ValueKey('add-company'),
+                      leading: const IconBadge(Icons.add_business_rounded, color: AppColors.brand, size: 40),
+                      title: 'Add company',
+                      subtitle: 'Start separate books for another business',
+                      onTap: () => Navigator.pop(context, const _SwitcherAction(_Kind.add)),
+                    ),
+                  ],
                 ),
-              ]),
-            ),
-          ]),
+              ),
+            ],
+          ),
         );
       },
     );
@@ -118,11 +342,14 @@ class CompanyNameButton extends ConsumerWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(Radii.sm),
         onTap: () => showCompanySwitcher(context, ref),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Flexible(child: child),
-          const SizedBox(width: 2),
-          Icon(Icons.unfold_more_rounded, size: 16, color: context.cs.onSurfaceVariant),
-        ]),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: child),
+            const SizedBox(width: 2),
+            Icon(Icons.unfold_more_rounded, size: 16, color: context.cs.onSurfaceVariant),
+          ],
+        ),
       ),
     );
   }

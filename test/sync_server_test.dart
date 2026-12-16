@@ -102,6 +102,27 @@ void main() {
     await phone.signIn(email: email, password: 'new-password-1');
     expect(phone.state, SyncState.synced);
 
+    // A second company: renamed on one device, then deleted there, and it
+    // leaves the other device too and doesn't come back.
+    await pcM.add();
+    await SettingsRepo(pcM.db).saveBusiness(const BusinessProfile(name: 'Apex Integrations', stateCode: '29'));
+    await pcM.syncProfile(await SettingsRepo(pcM.db).business());
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    await pc.syncNow();
+    await phone.syncNow(refreshList: true);
+    expect(phoneM.companies.map((c) => c.name), ['Shree Traders', 'Apex Integrations']);
+    final apexOnPc = pcM.current.id;
+    await pc.renameCompany(pcM.companies.first.id, 'Shree Traders & Co');
+    await phone.syncNow(refreshList: true);
+    expect(phoneM.current.name, 'Shree Traders & Co');
+    await pc.deleteCompany(apexOnPc);
+    expect(pcM.companies.map((c) => c.name), ['Shree Traders & Co']);
+    await phone.syncNow(refreshList: true);
+    expect(phoneM.companies.map((c) => c.name), ['Shree Traders & Co']);
+    await pc.syncNow(refreshList: true);
+    expect(pcM.companies, hasLength(1));
+    expect(pc.uploadOffer, isEmpty);
+
     await pc.signOut();
     for (final (m, s) in opened) {
       s.dispose();

@@ -127,6 +127,69 @@ void main() {
       m.dispose();
     });
 
+    test('renaming changes the business name, open or not', () async {
+      await seedOriginalBooks(dir);
+      final store = MemoryCompanyStore();
+      final m = await CompanyManager.load(store, fileOpener(dir));
+      await m.syncProfile(await SettingsRepo(m.db).business());
+      final first = m.current;
+      await m.add();
+      await SettingsRepo(m.db).saveBusiness(const BusinessProfile(name: 'Apex Integrations', stateCode: '29'));
+      await m.syncProfile(await SettingsRepo(m.db).business());
+
+      await m.rename(m.current.id, '  Apex Integrations Pvt Ltd ');
+      expect((await SettingsRepo(m.db).business()).name, 'Apex Integrations Pvt Ltd');
+      expect(m.current.name, 'Apex Integrations Pvt Ltd');
+
+      await m.rename(first.id, 'Shree Traders & Co');
+      expect(store.companies.firstWhere((c) => c.id == first.id).name, 'Shree Traders & Co');
+      await m.switchTo(first.id);
+      expect((await SettingsRepo(m.db).business()).name, 'Shree Traders & Co');
+      expect(await partyNames(m.db), ['Ravi Kumar']);
+      await expectLater(m.rename(first.id, '  '), throwsArgumentError);
+      m.dispose();
+    });
+
+    test('deleting a company erases its books; the last one stays', () async {
+      await seedOriginalBooks(dir);
+      final store = MemoryCompanyStore();
+      final m = await CompanyManager.load(store, fileOpener(dir));
+      final first = m.current;
+      await expectLater(m.remove(first.id), throwsStateError);
+
+      final second = await m.add();
+      await SettingsRepo(m.db).saveBusiness(const BusinessProfile(name: 'Apex', stateCode: '29'));
+      await m.db.into(m.db.parties).insert(PartiesCompanion.insert(name: 'Apex customer'));
+      final third = await m.add();
+      await SettingsRepo(m.db).saveBusiness(const BusinessProfile(name: 'Third', stateCode: '29'));
+
+      // Deleting another company leaves the open one open.
+      await m.remove(second.id);
+      expect(m.companies.map((c) => c.id), [first.id, third.id]);
+      expect(m.current.id, third.id);
+      final erased = fileOpener(dir)(second);
+      expect(await partyNames(erased), isEmpty);
+      expect(await SettingsRepo(erased).all(), isEmpty);
+      await erased.close();
+
+      // Deleting the open company opens the one used before it.
+      await m.switchTo(first.id);
+      await m.switchTo(third.id);
+      await m.remove(third.id);
+      expect(m.current.id, first.id);
+      expect(await partyNames(m.db), ['Ravi Kumar']);
+      expect(store.companies.map((c) => c.id), [first.id]);
+      expect(store.current, first.id);
+      await expectLater(m.remove(first.id), throwsStateError);
+
+      // The original books can be deleted too, once another company exists.
+      final fourth = await m.add();
+      await m.remove(first.id);
+      expect(m.current.id, fourth.id);
+      expect(m.companies, hasLength(1));
+      m.dispose();
+    });
+
     test('the on-device list survives reopening', () async {
       final file = File('${dir.path}/apexbooks_companies.sqlite');
       final store = DriftCompanyStore(NativeDatabase(file));
@@ -182,6 +245,73 @@ void main() {
     expect(store.current, 'c1');
 
     // Unmount so the open database closes before the files are removed.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('rename and delete companies from the switcher', (tester) async {
+    FadeSlideIn.enabled = false;
+    await tester.runAsync(() async {
+      await seedOriginalBooks(dir);
+      final db = AppDatabase(NativeDatabase(File('${dir.path}/apexbooks_c2.sqlite')));
+      await SettingsRepo(db).saveBusiness(const BusinessProfile(name: 'Apex', stateCode: '29'));
+      await db.close();
+    });
+    final store = MemoryCompanyStore()
+      ..companies = [
+        Company(id: 'c1', dbName: defaultCompanyDb, name: 'Shree Traders', createdAt: DateTime(2026)),
+        Company(id: 'c2', dbName: 'apexbooks_c2', name: 'Apex', createdAt: DateTime(2026, 2)),
+      ]
+      ..current = 'c1';
+    await tester.pumpWidget(CompanyHost(store: store, openDb: fileOpener(dir)));
+    await tester.pumpAndSettle();
+
+    Future<void> openMenu(String id) async {
+      final bar = find.byKey(const Key('bottom-bar'));
+      await tester.tap(find.descendant(of: bar, matching: find.text('More')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Switch company'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('company-menu-$id')));
+      await tester.pumpAndSettle();
+    }
+
+    // Rename the company that isn't open.
+    await openMenu('c2');
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('rename-company-field')), 'Apex Integrations');
+    await tester.tap(find.byKey(const Key('rename-company-save')));
+    await tester.pumpAndSettle();
+    expect(store.companies.map((c) => c.name), ['Shree Traders', 'Apex Integrations']);
+
+    // Delete the open one: it asks for the name before deleting.
+    await openMenu('c1');
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Shree Traders?'), findsOneWidget);
+    expect(find.textContaining("can't be undone"), findsOneWidget);
+    expect(find.text('Apex Integrations opens after this one is deleted.'), findsOneWidget);
+    final confirm = find.byKey(const Key('delete-company-confirm'));
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+    await tester.enterText(find.byKey(const Key('delete-company-field')), 'Shree');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+    await tester.enterText(find.byKey(const Key('delete-company-field')), 'shree traders');
+    await tester.pump();
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(store.companies.map((c) => c.id), ['c2']);
+    expect(store.current, 'c2');
+    expect(find.byKey(const Key('bottom-bar')), findsOneWidget);
+
+    // The last company can't be deleted.
+    await openMenu('c2');
+    final delete = tester.widget<PopupMenuItem<Object?>>(
+        find.ancestor(of: find.text('Delete'), matching: find.byWidgetPredicate((w) => w is PopupMenuItem)));
+    expect(delete.enabled, isFalse);
+    expect(find.text("Your only company can't be deleted"), findsOneWidget);
+
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
   });

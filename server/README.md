@@ -34,9 +34,11 @@ All under `/api`. Signed-in calls send `Authorization: Bearer <token>`.
 | `POST /api/auth/logout-others` | ends every other sign-in of the account |
 | `POST /api/auth/password` | `{current, password}`: new password; other sign-ins end, this one stays |
 | `GET /api/me` | the signed-in user |
-| `GET /api/companies` | the user's companies with their versions |
+| `GET /api/companies` | the user's companies with their versions, and `deleted`: ids of companies deleted from the account |
 | `POST /api/companies` | `{name, gstin}` → a new, empty company |
 | `GET /api/companies/{id}` | one company |
+| `PATCH /api/companies/{id}` | `{name}` → renames the company |
+| `DELETE /api/companies/{id}` | deletes the company's books and every kept copy; other devices then drop it |
 | `GET /api/companies/{id}/snapshot` | the current books (`X-Version` header); 204 when none yet |
 | `PUT /api/companies/{id}/snapshot?base=N[&force=1]&name=..&gstin=..` | upload books as version N+1; 409 `{version}` if the server is past N |
 | `POST /api/companies/{id}/conflict-copy` | keep a device's books that lost a clash |

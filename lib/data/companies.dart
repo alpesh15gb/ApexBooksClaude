@@ -3,6 +3,7 @@ import 'package:drift_flutter/drift_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'backup.dart';
 import 'business.dart';
 import 'db.dart';
 
@@ -252,6 +253,49 @@ class CompanyManager extends ChangeNotifier {
     _companies = [for (final x in _companies) x.id == id ? updated : x];
     await _store.save(_companies, _current.id);
     notifyListeners();
+  }
+
+  /// Renames a company. The name lives in the company's business details,
+  /// so it changes on its invoices too. [db] is the company's database when
+  /// the caller already has it open.
+  Future<void> rename(String id, String name, {AppDatabase? db}) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) throw ArgumentError('A company needs a name.');
+    final c = _companies.firstWhere((x) => x.id == id);
+    if (id == _current.id) {
+      await SettingsRepo(_db).set('business.name', trimmed);
+    } else if (db != null) {
+      await SettingsRepo(db).set('business.name', trimmed);
+    } else {
+      final opened = _open(c);
+      try {
+        await SettingsRepo(opened).set('business.name', trimmed);
+      } finally {
+        await opened.close();
+      }
+    }
+    await updateListing(id, name: trimmed, gstin: c.gstin);
+  }
+
+  /// Deletes a company from this device: it leaves the list and its books
+  /// are erased. When it is the open company, the one opened before it (or
+  /// the first) opens in its place. The last company can't be deleted.
+  Future<void> remove(String id) async {
+    if (_companies.length < 2) throw StateError("The last company can't be deleted.");
+    final c = _companies.firstWhere((x) => x.id == id);
+    _companies = _companies.where((x) => x.id != id).toList();
+    if (id == _current.id) {
+      await _activate(previous ?? _companies.first);
+    } else {
+      await _store.save(_companies, _current.id);
+      notifyListeners();
+    }
+    final db = _open(c);
+    try {
+      await eraseBooks(db);
+    } finally {
+      await db.close();
+    }
   }
 
   /// Takes a company that was never set up off the list and goes back to

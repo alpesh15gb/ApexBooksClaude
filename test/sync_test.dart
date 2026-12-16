@@ -89,13 +89,26 @@ class FakeServer implements SyncApi {
   }
 
   @override
-  Future<List<RemoteCompany>> companies(String token) async {
+  Future<CompanyList> companies(String token) async {
     _check();
     final u = _user(token);
-    return [
+    return CompanyList([
       for (final c in companiesById.values)
         if (c.owner == u) c.info,
-    ];
+    ], {
+      for (final e in deletedBy.entries)
+        if (e.value == u) e.key,
+    });
+  }
+
+  /// Deleted company id -> owner.
+  final deletedBy = <String, String>{};
+
+  @override
+  Future<void> deleteCompany(String token, String id) async {
+    await company(token, id);
+    deletedBy[id] = companiesById.remove(id)!.owner;
+    conflictCopies.remove(id);
   }
 
   @override
@@ -320,6 +333,102 @@ void main() {
     final second = phone.manager.companies.firstWhere((c) => c.name == 'Second Co');
     await phone.manager.switchTo(second.id);
     await phone.sync.syncNow();
+    expect(await phone.parties(), ['Second Co customer']);
+  });
+
+  /// A computer with two companies on the account, and a phone signed in.
+  Future<(Device, Device)> twoCompanies() async {
+    final pc = await device('pc');
+    await pc.sync.signUp(email: 'a@example.com', password: 'password123');
+    await pc.setUpBusiness('First Co');
+    await pc.settle();
+    await pc.manager.add();
+    await pc.setUpBusiness('Second Co');
+    await pc.addParty('Second Co customer');
+    await pc.settle();
+    final phone = await device('phone');
+    await phone.sync.signIn(email: 'a@example.com', password: 'password123');
+    expect(phone.manager.companies.map((c) => c.name), ['First Co', 'Second Co']);
+    return (pc, phone);
+  }
+
+  Company named(Device d, String name) => d.manager.companies.firstWhere((c) => c.name == name);
+
+  test('a deleted company leaves the account and the other devices for good', () async {
+    final (pc, phone) = await twoCompanies();
+    final second = named(pc, 'Second Co');
+    expect(pc.manager.current.id, second.id);
+
+    await pc.sync.deleteCompany(second.id);
+    expect(pc.manager.companies.map((c) => c.name), ['First Co']);
+    expect(pc.manager.current.name, 'First Co');
+    expect(server.companiesById.values.map((c) => c.info.name), ['First Co']);
+    expect(server.deletedBy, hasLength(1));
+
+    await phone.sync.syncNow(refreshList: true);
+    expect(phone.manager.companies.map((c) => c.name), ['First Co']);
+
+    // Nothing brings it back: not the next sync, not an upload offer.
+    await pc.settle();
+    await pc.sync.syncNow(refreshList: true);
+    await phone.sync.syncNow(refreshList: true);
+    expect(server.companiesById, hasLength(1));
+    expect(pc.manager.companies, hasLength(1));
+    expect(phone.manager.companies, hasLength(1));
+    expect(pc.sync.uploadOffer, isEmpty);
+    expect(pc.sync.state, SyncState.synced);
+
+    // The last company can't be deleted.
+    await expectLater(pc.sync.deleteCompany(pc.manager.current.id), throwsStateError);
+  });
+
+  test('the open company deleted on another device closes there too', () async {
+    final (pc, phone) = await twoCompanies();
+    await phone.manager.switchTo(named(phone, 'Second Co').id);
+    await phone.sync.syncNow();
+    expect(await phone.parties(), ['Second Co customer']);
+
+    await pc.sync.deleteCompany(named(pc, 'Second Co').id);
+    await phone.sync.syncNow();
+    expect(phone.manager.companies.map((c) => c.name), ['First Co']);
+    expect(phone.manager.current.name, 'First Co');
+    expect(phone.sync.state, SyncState.synced);
+  });
+
+  test('a company deleted offline is deleted on the server when back online', () async {
+    final (pc, phone) = await twoCompanies();
+    server.offline = true;
+    await pc.sync.deleteCompany(named(pc, 'First Co').id);
+    expect(pc.manager.companies.map((c) => c.name), ['Second Co']);
+    expect(server.companiesById, hasLength(2));
+
+    server.offline = false;
+    await pc.sync.syncNow(refreshList: true);
+    expect(server.companiesById.values.map((c) => c.info.name), ['Second Co']);
+    expect(pc.manager.companies.map((c) => c.name), ['Second Co'], reason: 'not listed again from the server');
+    await phone.sync.syncNow(refreshList: true);
+    expect(phone.manager.companies.map((c) => c.name), ['Second Co']);
+  });
+
+  test('renaming a company reaches the server and the other devices', () async {
+    final (pc, phone) = await twoCompanies();
+    // Not the open one: its books are updated and uploaded.
+    final first = named(pc, 'First Co');
+    final versionBefore = server.companiesById.values.firstWhere((c) => c.info.name == 'First Co').info.version;
+    await pc.sync.renameCompany(first.id, 'First Company Ltd');
+    final onServer = server.companiesById.values.firstWhere((c) => c.info.name == 'First Company Ltd');
+    expect(onServer.info.version, versionBefore + 1);
+
+    // The open one: through the normal sync.
+    await pc.sync.renameCompany(pc.manager.current.id, 'Second Company Ltd');
+    await pc.settle();
+    expect(server.companiesById.values.map((c) => c.info.name), unorderedEquals(['First Company Ltd', 'Second Company Ltd']));
+
+    await phone.sync.syncNow(refreshList: true);
+    expect(phone.manager.companies.map((c) => c.name), ['First Company Ltd', 'Second Company Ltd']);
+    await phone.manager.switchTo(named(phone, 'Second Company Ltd').id);
+    await phone.sync.syncNow();
+    expect((await SettingsRepo(phone.db).business()).name, 'Second Company Ltd');
     expect(await phone.parties(), ['Second Co customer']);
   });
 

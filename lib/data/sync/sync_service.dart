@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../backup.dart';
+import '../business.dart';
 import '../companies.dart';
 import '../db.dart';
 import 'sync_api.dart';
@@ -119,10 +120,15 @@ class SyncService extends ChangeNotifier {
   static const linksKey = 'sync.links';
   static const lastEmailKey = 'sync.lastEmail';
   static const dismissedKey = 'sync.dismissedUpload';
+  static const pendingDeletesKey = 'sync.pendingDeletes';
 
   SyncAccount? _account;
   Map<String, SyncLink> _links = {};
   Set<String> _dismissed = {};
+
+  /// Companies deleted on this device while the server couldn't be reached:
+  /// server id -> account. They are deleted there at the next sync.
+  Map<String, String> _pendingDeletes = {};
   String? _lastEmail;
   SyncState _state = SyncState.signedOut;
   String? _message;
@@ -185,6 +191,10 @@ class SyncService extends ChangeNotifier {
       } catch (_) {}
     }
     _dismissed = {...?((jsonDecode(await store.getMeta(dismissedKey) ?? '[]') as List?)?.cast<String>())};
+    try {
+      _pendingDeletes = (jsonDecode(await store.getMeta(pendingDeletesKey) ?? '{}') as Map<String, dynamic>)
+          .cast<String, String>();
+    } catch (_) {}
     _knownIds = {for (final c in manager.companies) c.id};
     manager.addListener(_onCompanies);
     _attach();
@@ -306,6 +316,122 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Renames a company on this device and, when it is kept on the server,
+  /// for the account's other devices too.
+  Future<void> renameCompany(String id, String name) async {
+    final a = _account;
+    final link = _links[id];
+    final onServer = a != null && link != null && link.userId == a.user.id && link.remoteId != null;
+    // The open company's change is uploaded by the normal sync.
+    if (id == manager.current.id || !onServer) return manager.rename(id, name);
+    await _exclusive(() async {
+      final company = manager.companies.firstWhere((c) => c.id == id);
+      final db = openDb(company);
+      var renamed = false;
+      try {
+        var l = _links[id]!;
+        final remote = await api.company(a.token, l.remoteId!);
+        final changedHere = (await booksPayload(db)).hash != l.hash;
+        // Bring the books up to date first, so renaming doesn't send old books.
+        if (remote.version > l.version && (!changedHere || l.version == 0)) {
+          final got = await api.download(a.token, l.remoteId!);
+          if (got != null) {
+            await restoreBackup(db, booksFromPayload(got.$2));
+            l = l.copyWith(version: got.$1, hash: (await booksPayload(db)).hash);
+            _links[id] = l;
+            await _saveLinks();
+          }
+        }
+        await manager.rename(id, name, db: db);
+        renamed = true;
+        if (l.version >= remote.version && l.hash != null) {
+          final p = await booksPayload(db);
+          final listed = manager.companies.firstWhere((c) => c.id == id);
+          final r = await api.upload(a.token, l.remoteId!, base: l.version, data: p.data, name: listed.name, gstin: listed.gstin);
+          if (r.company != null) {
+            _links[id] = l.copyWith(version: r.company!.version, hash: p.hash);
+            await _saveLinks();
+          }
+        }
+      } on OfflineException {
+        // Renamed here; the new name goes up when the company is next opened.
+        if (!renamed) await manager.rename(id, name, db: db);
+      } finally {
+        await db.close();
+      }
+    });
+  }
+
+  /// Deletes a company from this device and, when it is kept on the
+  /// server, from the account, so it is removed from the account's other
+  /// devices too. The last company can't be deleted.
+  Future<void> deleteCompany(String id) async {
+    if (manager.companies.length < 2) throw StateError("The last company can't be deleted.");
+    await _exclusive(() async {
+      final a = _account;
+      final link = _links[id];
+      final remoteId = a != null && link?.userId == a.user.id ? link?.remoteId : null;
+      if (remoteId != null) {
+        try {
+          await api.deleteCompany(a!.token, remoteId);
+        } on OfflineException {
+          await _queueDelete(remoteId, a!.user.id);
+        } on ApiException catch (e) {
+          if (e.signedOut) {
+            await _queueDelete(remoteId, a!.user.id);
+            await _expired();
+          } else if (e.status != 404) {
+            rethrow;
+          }
+        }
+      }
+      _links.remove(id);
+      await _saveLinks();
+      await manager.remove(id);
+    });
+  }
+
+  Future<void> _queueDelete(String remoteId, String userId) async {
+    _pendingDeletes = {..._pendingDeletes, remoteId: userId};
+    await store.setMeta(pendingDeletesKey, jsonEncode(_pendingDeletes));
+  }
+
+  /// Deletes on the server what was deleted here while offline.
+  Future<void> _sendPendingDeletes(SyncAccount a) async {
+    final mine = [for (final e in _pendingDeletes.entries) if (e.value == a.user.id) e.key];
+    if (mine.isEmpty) return;
+    for (final rid in mine) {
+      try {
+        await api.deleteCompany(a.token, rid);
+      } on ApiException catch (e) {
+        if (e.status != 404) rethrow;
+      }
+      _pendingDeletes = {..._pendingDeletes}..remove(rid);
+      await store.setMeta(pendingDeletesKey, jsonEncode(_pendingDeletes));
+    }
+  }
+
+  /// Runs [act] while no sync is running, and keeps syncs out until it ends.
+  Future<void> _exclusive(Future<void> Function() act) async {
+    while (_run != null) {
+      await _run;
+    }
+    final done = Completer<void>();
+    _run = done.future;
+    try {
+      await act();
+    } finally {
+      _run = null;
+      done.complete();
+    }
+    // Catch up on syncs asked for meanwhile (for example by a switch).
+    final again = _again;
+    final refresh = _refreshAgain;
+    _again = false;
+    _refreshAgain = false;
+    if (again && signedIn) unawaited(syncNow(refreshList: refresh));
+  }
+
   void _onCompanies() {
     final ids = {for (final c in manager.companies) c.id};
     // A company added on this device while signed in is kept on the server
@@ -398,6 +524,10 @@ class SyncService extends ChangeNotifier {
     } on ApiException catch (e) {
       if (e.signedOut) {
         await _expired();
+      } else if (e.code == 'no_company' && !refreshList) {
+        // Probably deleted on another device: look at the list again.
+        _again = true;
+        _refreshAgain = true;
       } else {
         _message = e.message;
         _set(SyncState.error);
@@ -412,13 +542,33 @@ class SyncService extends ChangeNotifier {
   /// Lists the account's companies on this device and links a fresh
   /// device's empty first company to the first of them.
   Future<void> _refreshCompanies(SyncAccount a) async {
-    final remote = await api.companies(a.token);
+    await _sendPendingDeletes(a);
+    final list = await api.companies(a.token);
+    final remote = [
+      for (final r in list.companies)
+        if (!_pendingDeletes.containsKey(r.id)) r,
+    ];
+    var changed = false;
+
+    // Companies deleted on another device are deleted here too, unless it
+    // is the only company left, which stays here without syncing.
+    for (final e in _links.entries.toList()) {
+      final rid = e.value.remoteId;
+      if (e.value.userId != a.user.id || rid == null || !list.deleted.contains(rid)) continue;
+      _links.remove(e.key);
+      changed = true;
+      if (manager.companies.length > 1 && manager.companies.any((c) => c.id == e.key)) {
+        _knownIds.remove(e.key);
+        await _saveLinks();
+        await manager.remove(e.key);
+      }
+    }
+
     final byRemote = {
       for (final e in _links.entries)
         if (e.value.remoteId != null) e.value.remoteId!: e.key,
     };
     final remoteIds = {for (final r in remote) r.id};
-    var changed = false;
 
     // Companies deleted on the server stop syncing; their books stay here.
     for (final e in _links.entries.toList()) {
@@ -550,6 +700,8 @@ class SyncService extends ChangeNotifier {
     final hash = await _localHash(db);
     _links[company.id] = link.copyWith(version: version, hash: hash);
     await _saveLinks();
+    // The name may have changed on the other device.
+    if (_stillOpen(company)) await manager.syncProfile(await SettingsRepo(db).business());
   }
 
   /// Uploads the open books. False when another device uploaded first.

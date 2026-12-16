@@ -374,3 +374,62 @@ func TestLogoutOthers(t *testing.T) {
 		t.Fatalf("other device: %d", r.status)
 	}
 }
+
+func TestDeleteCompany(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.SignupMode = "open" })
+	tok := h.signup("owner@example.com", "password123")
+	keep := h.newCompany(tok, "Keep")
+	gone := h.newCompany(tok, "Gone")
+	h.do("PUT", "/api/companies/"+gone+"/snapshot?base=0", tok, []byte("books"))
+
+	other := h.signup("other@example.com", "password123")
+	if r := h.do("DELETE", "/api/companies/"+gone, other, nil); r.status != 404 {
+		t.Fatalf("delete as another user: want 404, got %d", r.status)
+	}
+	if r := h.do("DELETE", "/api/companies/"+gone, tok, nil); r.status != 200 {
+		t.Fatalf("delete: %d %s", r.status, r.body)
+	}
+	m := h.do("GET", "/api/companies", tok, nil).json(t)
+	list := m["companies"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["id"] != keep {
+		t.Fatalf("listed after delete: %v", list)
+	}
+	if d := m["deleted"].([]any); len(d) != 1 || d[0] != gone {
+		t.Fatalf("deleted: %v", d)
+	}
+	for _, p := range []string{"/api/companies/" + gone, "/api/companies/" + gone + "/snapshot", "/api/companies/" + gone + "/history"} {
+		if r := h.do("GET", p, tok, nil); r.status != 404 {
+			t.Fatalf("%s after delete: want 404, got %d", p, r.status)
+		}
+	}
+	if r := h.do("PUT", "/api/companies/"+gone+"/snapshot?base=1&force=1", tok, []byte("again")); r.status != 404 {
+		t.Fatalf("upload after delete: want 404, got %d", r.status)
+	}
+	if r := h.do("DELETE", "/api/companies/"+gone, tok, nil); r.status != 404 {
+		t.Fatalf("second delete: want 404, got %d", r.status)
+	}
+	var n int
+	if err := h.srv.store.pool.QueryRow(context.Background(), `SELECT count(*) FROM snapshots WHERE company_id = $1`, gone).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("snapshots left: %d %v", n, err)
+	}
+	// A deleted company no longer counts toward the limit.
+	h.newCompany(tok, "B")
+	h.newCompany(tok, "C")
+}
+
+func TestRenameCompany(t *testing.T) {
+	h := newHarness(t, nil)
+	tok := h.signup("owner@example.com", "password123")
+	id := h.newCompany(tok, "Old name")
+	r := h.do("PATCH", "/api/companies/"+id, tok, map[string]string{"name": "  New name  "})
+	if r.status != 200 || r.json(t)["company"].(map[string]any)["name"] != "New name" {
+		t.Fatalf("rename: %d %s", r.status, r.body)
+	}
+	if r := h.do("PATCH", "/api/companies/"+id, tok, map[string]string{"name": " "}); r.status != 400 {
+		t.Fatalf("empty name: want 400, got %d", r.status)
+	}
+	h.do("DELETE", "/api/companies/"+id, tok, nil)
+	if r := h.do("PATCH", "/api/companies/"+id, tok, map[string]string{"name": "x"}); r.status != 404 {
+		t.Fatalf("rename deleted: want 404, got %d", r.status)
+	}
+}

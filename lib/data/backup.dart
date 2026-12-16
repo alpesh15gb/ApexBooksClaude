@@ -71,13 +71,7 @@ List<Map<String, dynamic>> _rows(Map<String, dynamic> m, String key) =>
 Future<void> restoreBackup(AppDatabase db, String json) async {
   final m = _decode(json);
   await db.transaction(() async {
-    await db.delete(db.txnLines).go();
-    await db.delete(db.stockAdjustments).go();
-    await db.delete(db.txns).go();
-    await db.delete(db.items).go();
-    await db.delete(db.parties).go();
-    await db.delete(db.accounts).go();
-    await db.delete(db.appSettings).go();
+    await _clear(db);
     await db.batch((b) {
       b.insertAll(db.parties, [for (final r in _rows(m, 'parties')) Party.fromJson(r)]);
       b.insertAll(db.items, [for (final r in _rows(m, 'items')) Item.fromJson(r)]);
@@ -88,6 +82,20 @@ Future<void> restoreBackup(AppDatabase db, String json) async {
       b.insertAll(db.appSettings, [for (final r in _rows(m, 'settings')) AppSetting.fromJson(r)]);
     });
   });
+}
+
+/// Erases every party, item, account, document and setting in [db]
+/// (used when a company is deleted).
+Future<void> eraseBooks(AppDatabase db) => db.transaction(() => _clear(db));
+
+Future<void> _clear(AppDatabase db) async {
+  await db.delete(db.txnLines).go();
+  await db.delete(db.stockAdjustments).go();
+  await db.delete(db.txns).go();
+  await db.delete(db.items).go();
+  await db.delete(db.parties).go();
+  await db.delete(db.accounts).go();
+  await db.delete(db.appSettings).go();
 }
 
 /// Setting key holding when the last backup was made (ISO 8601).

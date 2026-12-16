@@ -92,6 +92,14 @@ class RemoteCompany {
   );
 }
 
+/// The account's companies, and the ids of those deleted from it (so a
+/// device still holding one removes it instead of uploading it again).
+class CompanyList {
+  const CompanyList(this.companies, [this.deleted = const {}]);
+  final List<RemoteCompany> companies;
+  final Set<String> deleted;
+}
+
 class SignInResult {
   const SignInResult(this.token, this.user);
   final String token;
@@ -127,9 +135,12 @@ abstract class SyncApi {
 
   /// Signs the account out on every device but this one.
   Future<int> signOutOthers(String token);
-  Future<List<RemoteCompany>> companies(String token);
+  Future<CompanyList> companies(String token);
   Future<RemoteCompany> company(String token, String id);
   Future<RemoteCompany> createCompany(String token, {required String name, required String gstin});
+
+  /// Deletes the company and every copy of its books from the server.
+  Future<void> deleteCompany(String token, String id);
 
   /// Null when the company has no books on the server yet.
   Future<(int, Uint8List)?> download(String token, String id);
@@ -259,9 +270,17 @@ class HttpSyncApi implements SyncApi {
   }
 
   @override
-  Future<List<RemoteCompany>> companies(String token) async {
+  Future<CompanyList> companies(String token) async {
     final j = _json(await _send(() => _client.get(_u('/companies'), headers: _headers(token))));
-    return [for (final c in j['companies'] as List) RemoteCompany.fromJson(c as Map<String, dynamic>)];
+    return CompanyList(
+      [for (final c in j['companies'] as List) RemoteCompany.fromJson(c as Map<String, dynamic>)],
+      {for (final id in (j['deleted'] as List?) ?? const []) id as String},
+    );
+  }
+
+  @override
+  Future<void> deleteCompany(String token, String id) async {
+    await _send(() => _client.delete(_u('/companies/$id'), headers: _headers(token)));
   }
 
   @override

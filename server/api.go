@@ -59,6 +59,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/companies", s.authed(s.listCompanies))
 	mux.HandleFunc("POST /api/companies", s.authed(s.createCompany))
 	mux.HandleFunc("GET /api/companies/{id}", s.authed(s.getCompany))
+	mux.HandleFunc("PATCH /api/companies/{id}", s.authed(s.renameCompany))
+	mux.HandleFunc("DELETE /api/companies/{id}", s.authed(s.deleteCompany))
 	mux.HandleFunc("GET /api/companies/{id}/snapshot", s.authed(s.getSnapshot))
 	mux.HandleFunc("PUT /api/companies/{id}/snapshot", s.authed(s.putSnapshot))
 	mux.HandleFunc("POST /api/companies/{id}/conflict-copy", s.authed(s.putConflictCopy))
@@ -151,7 +153,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 			h := w.Header()
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Add("Vary", "Origin")
-			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Device")
 			h.Set("Access-Control-Expose-Headers", "X-Version, X-Company-Name")
 			h.Set("Access-Control-Max-Age", "600")
@@ -417,7 +419,15 @@ func (s *Server) listCompanies(w http.ResponseWriter, r *http.Request, a authInf
 	if cs == nil {
 		cs = []Company{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"companies": cs})
+	deleted, err := s.store.DeletedCompanies(r.Context(), a.user.ID)
+	if err != nil {
+		s.serverErr(w, r, err)
+		return
+	}
+	if deleted == nil {
+		deleted = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"companies": cs, "deleted": deleted})
 }
 
 func clip(s string, n int) string {
@@ -493,6 +503,55 @@ func (s *Server) getCompany(w http.ResponseWriter, r *http.Request, a authInfo) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"company": c})
+}
+
+// renameCompany: PATCH /api/companies/{id} with {"name": ...}.
+func (s *Server) renameCompany(w http.ResponseWriter, r *http.Request, a authInfo) {
+	id, ok := s.companyID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	name := clip(body.Name, 200)
+	if name == "" {
+		writeErr(w, http.StatusBadRequest, "bad_request", "A company needs a name.")
+		return
+	}
+	c, err := s.store.RenameCompany(r.Context(), a.user.ID, id, name)
+	if errors.Is(err, errNotFound) {
+		writeErr(w, http.StatusNotFound, "no_company", "That company isn't in this account.")
+		return
+	}
+	if err != nil {
+		s.serverErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"company": c})
+}
+
+// deleteCompany: DELETE /api/companies/{id}. The books and every kept copy
+// are removed; the company is then listed under "deleted" so other devices
+// drop it too.
+func (s *Server) deleteCompany(w http.ResponseWriter, r *http.Request, a authInfo) {
+	id, ok := s.companyID(w, r)
+	if !ok {
+		return
+	}
+	err := s.store.DeleteCompany(r.Context(), a.user.ID, id, deviceName(r))
+	if errors.Is(err, errNotFound) {
+		writeErr(w, http.StatusNotFound, "no_company", "That company isn't in this account.")
+		return
+	}
+	if err != nil {
+		s.serverErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func writeBlob(w http.ResponseWriter, version int, data []byte) {

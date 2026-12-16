@@ -259,7 +259,7 @@ func scanCompany(r pgx.Row) (Company, error) {
 }
 
 func (s *Store) ListCompanies(ctx context.Context, userID string) ([]Company, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+companyCols+` FROM companies WHERE user_id = $1 ORDER BY created_at`, userID)
+	rows, err := s.pool.Query(ctx, `SELECT `+companyCols+` FROM companies WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +268,7 @@ func (s *Store) ListCompanies(ctx context.Context, userID string) ([]Company, er
 
 func (s *Store) CountCompanies(ctx context.Context, userID string) (int, error) {
 	var n int
-	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM companies WHERE user_id = $1`, userID).Scan(&n)
+	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM companies WHERE user_id = $1 AND deleted_at IS NULL`, userID).Scan(&n)
 	return n, err
 }
 
@@ -279,7 +279,44 @@ func (s *Store) CreateCompany(ctx context.Context, userID, name, gstin, device s
 }
 
 func (s *Store) GetCompany(ctx context.Context, userID, id string) (Company, error) {
-	c, err := scanCompany(s.pool.QueryRow(ctx, `SELECT `+companyCols+` FROM companies WHERE id = $1 AND user_id = $2`, id, userID))
+	c, err := scanCompany(s.pool.QueryRow(ctx, `SELECT `+companyCols+` FROM companies WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, id, userID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Company{}, errNotFound
+	}
+	return c, err
+}
+
+// DeletedCompanies lists the ids of the user's deleted companies, so devices
+// that still hold one remove it instead of uploading it again.
+func (s *Store) DeletedCompanies(ctx context.Context, userID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM companies WHERE user_id = $1 AND deleted_at IS NOT NULL ORDER BY deleted_at`, userID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// DeleteCompany removes a company's books and every kept copy of them,
+// leaving only a marker that it was deleted.
+func (s *Store) DeleteCompany(ctx context.Context, userID, id, device string) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE companies SET deleted_at = now(), name = '', gstin = '', size = 0,
+			updated_at = now(), updated_by = $3 WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, id, userID, device)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM snapshots WHERE company_id = $1`, id)
+		return err
+	})
+}
+
+// RenameCompany changes the name shown for a company on every device.
+func (s *Store) RenameCompany(ctx context.Context, userID, id, name string) (Company, error) {
+	c, err := scanCompany(s.pool.QueryRow(ctx, `UPDATE companies SET name = $3, updated_at = now()
+		WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING `+companyCols, id, userID, name))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Company{}, errNotFound
 	}
@@ -307,7 +344,7 @@ func (s *Store) PutSnapshot(ctx context.Context, userID, id string, base int, fo
 	var out Company
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var current int
-		err := tx.QueryRow(ctx, `SELECT version FROM companies WHERE id = $1 AND user_id = $2 FOR UPDATE`, id, userID).Scan(&current)
+		err := tx.QueryRow(ctx, `SELECT version FROM companies WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL FOR UPDATE`, id, userID).Scan(&current)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
@@ -344,7 +381,7 @@ func (s *Store) PutSnapshot(ctx context.Context, userID, id string, base int, fo
 func (s *Store) PutConflictCopy(ctx context.Context, userID, id string, data []byte, device string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var version int
-		err := tx.QueryRow(ctx, `SELECT version FROM companies WHERE id = $1 AND user_id = $2`, id, userID).Scan(&version)
+		err := tx.QueryRow(ctx, `SELECT version FROM companies WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, id, userID).Scan(&version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
@@ -390,7 +427,7 @@ func (s *Store) History(ctx context.Context, userID, id string) ([]SnapshotInfo,
 func (s *Store) OldSnapshot(ctx context.Context, userID, id string, snapID int64) ([]byte, error) {
 	var data []byte
 	err := s.pool.QueryRow(ctx, `SELECT s.data FROM snapshots s JOIN companies c ON c.id = s.company_id
-		WHERE s.id = $1 AND c.id = $2 AND c.user_id = $3`, snapID, id, userID).Scan(&data)
+		WHERE s.id = $1 AND c.id = $2 AND c.user_id = $3 AND c.deleted_at IS NULL`, snapID, id, userID).Scan(&data)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errNotFound
 	}
