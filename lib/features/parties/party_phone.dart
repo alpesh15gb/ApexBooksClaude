@@ -127,7 +127,9 @@ List<Widget> ledgerByMonth(BuildContext context, List<LedgerEntry> newestFirst, 
   final out = <Widget>[];
   String? month;
   for (final e in newestFirst) {
-    final m = monthYear(e.date);
+    // The opening balance has no document; it gets its own heading so a
+    // later opening date does not split a month in two.
+    final m = e.txn == null ? 'Opening balance' : monthYear(e.date);
     if (m != month) {
       month = m;
       out.add(PhoneGroupHeader(
