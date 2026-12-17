@@ -4,9 +4,14 @@ import 'package:apexbooks/app/company_host.dart';
 import 'package:apexbooks/data/business.dart';
 import 'package:apexbooks/data/companies.dart';
 import 'package:apexbooks/data/db.dart';
+import 'package:apexbooks/data/providers.dart';
+import 'package:apexbooks/data/sync/sync_service.dart';
+import 'package:apexbooks/features/account/sync_banner.dart';
+import 'package:apexbooks/features/companies/company_switcher.dart';
 import 'package:apexbooks/ui/motion.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -115,6 +120,55 @@ void main() {
     await tester.tap(find.byKey(const Key('signin-submit')));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('the upload offer is about the open company only, and the list marks where books are', (tester) async {
+    FadeSlideIn.enabled = false;
+    final server = FakeServer();
+    final store = MemoryCompanyStore()
+      ..companies = [
+        Company(id: 'c1', dbName: 'one', name: 'Ace', createdAt: DateTime(2026)),
+        Company(id: 'c2', dbName: 'two', name: 'Ace', createdAt: DateTime(2026)),
+      ]
+      ..current = 'c1';
+    late CompanyManager manager;
+    late SyncService sync;
+    await tester.runAsync(() async {
+      await server.signUp(email: 'alpesh@example.com', password: 'password123');
+      manager = await CompanyManager.load(store, (_) => AppDatabase(NativeDatabase.memory()));
+      sync = SyncService(manager: manager, store: store, api: server, openDb: (_) => AppDatabase(NativeDatabase.memory()));
+      await sync.init();
+      await sync.signIn(email: 'alpesh@example.com', password: 'password123');
+    });
+    Future<void> show(Widget child) async {
+      await tester.pumpWidget(ProviderScope(
+        overrides: [syncServiceProvider.overrideWithValue(sync)],
+        child: MaterialApp(home: Scaffold(body: child)),
+      ));
+      await tester.pump();
+    }
+
+    Widget banner() => SyncBanner(navigatorKey: GlobalKey<NavigatorState>(), child: const SizedBox());
+    final offer = find.byKey(const Key('sync-upload-offer'));
+    await show(banner());
+    expect(offer, findsOneWidget);
+    await show(CompanySwitcherSheet(manager: manager, sync: sync));
+    expect(find.text('This device only'), findsNWidgets(2));
+
+    // The open company goes to the account; the other one no longer nags.
+    await tester.runAsync(() => sync.upload([manager.current]));
+    await show(CompanySwitcherSheet(manager: manager, sync: sync));
+    expect(find.text('Synced'), findsOneWidget);
+    expect(find.text('This device only'), findsOneWidget);
+    expect(sync.uploadOffer.map((c) => c.id), ['c2']);
+    await show(banner());
+    expect(offer, findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() async {
+      sync.dispose();
+      await manager.db.close();
+    });
+  });
 
   testWidgets('phone: the account button signs in, changes the password and signs out', (tester) async {
     FadeSlideIn.enabled = false;

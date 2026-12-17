@@ -68,8 +68,8 @@ extension _PhoneDocForm on _TxnFormState {
     }
     if (pick.partyId == null) return;
     _update(() {
-      // A party replaces a cash sale; it stays fully received.
-      if (_cash && type == TxnType.saleInvoice) {
+      // A party replaces a cash document; it stays fully paid.
+      if (_partyOptional) {
         _cash = false;
         _fullyPaid = true;
       }
@@ -114,19 +114,19 @@ extension _PhoneDocForm on _TxnFormState {
         ),
       ]);
     }
-    if (_cash && type == TxnType.saleInvoice) {
+    if (_partyOptional) {
       return FormSection(title: role, children: [
         FieldTile(
           key: const Key('pick-party'),
-          label: 'Cash sale',
-          value: 'Walk-in customer',
-          caption: 'Paid in full, no customer account needed',
+          label: type.cashName,
+          value: type.side == TxnSide.sale ? 'Walk-in customer' : 'No supplier account',
+          caption: 'Paid in full, no ${role.toLowerCase()} account needed',
           leading: IconBadge(Icons.storefront_rounded, color: AppColors.positive, size: 40),
           trailing: TextButton(onPressed: _phonePickParty, child: const Text('Change')),
           onTap: _phonePickParty,
         ),
         PhoneTextField(
-          label: 'Billing name (optional)',
+          label: type.side == TxnSide.sale ? 'Billing name (optional)' : 'Supplier name (optional)',
           controller: _partyText,
           fieldKey: const Key('party-field'),
           textCapitalization: TextCapitalization.words,
@@ -144,7 +144,7 @@ extension _PhoneDocForm on _TxnFormState {
       FieldTile(
         key: const Key('pick-party'),
         label: '$role *',
-        placeholder: 'Select ${role.toLowerCase()}${type == TxnType.saleInvoice ? ' or cash sale' : ''}',
+        placeholder: 'Select ${role.toLowerCase()}${_canBeCash ? ' or ${type.cashName.toLowerCase()}' : ''}',
         leading: IconBadge(Icons.person_add_alt_1_rounded, color: AppColors.brand, size: 40),
         onTap: _phonePickParty,
       ),
@@ -476,14 +476,14 @@ extension _PhoneDocForm on _TxnFormState {
     return FormSection(title: 'Payment', children: [
       SwitchTile(
         title: 'Payment $verb',
-        subtitle: _cash && type == TxnType.saleInvoice
-            ? 'Cash sales are paid in full'
+        subtitle: _partyOptional
+            ? '${type.cashName}s are paid in full'
             : on
                 ? null
                 : 'Turn on if the ${type.partyRole.toLowerCase()} has paid now',
         value: on,
         switchKey: const Key('paid-switch'),
-        onChanged: _cash && type == TxnType.saleInvoice
+        onChanged: _partyOptional
             ? null
             : (v) => _update(() {
                   _cash = false;

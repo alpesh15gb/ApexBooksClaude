@@ -293,6 +293,20 @@ class _SettingsBody extends ConsumerWidget {
               onTap: () => showCompanySwitcher(context, ref),
             ),
           ),
+        if (companies != null)
+          ListenableBuilder(
+            listenable: companies,
+            builder: (context, _) => _TileRow(
+              key: const Key('settings-delete-company'),
+              icon: Icons.delete_outline_rounded,
+              iconColor: AppColors.negative,
+              title: 'Delete ${companies.current.displayName}',
+              subtitle: companies.companies.length > 1
+                  ? 'Erases this company\'s books. Asks you to confirm first'
+                  : "Your only company can't be deleted",
+              onTap: () => deleteCompanyFlow(context, companies, ref.read(syncServiceProvider), companies.current.id),
+            ),
+          ),
         _TileRow(
           icon: backup.icon,
           iconColor: backup.color,

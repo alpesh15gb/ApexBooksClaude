@@ -211,6 +211,11 @@ class CompanyManager extends ChangeNotifier {
     return CompanyManager._(store, open, companies, current, open(current));
   }
 
+  /// A preference of this device, shared by all companies and kept out of
+  /// their books, so changing it is never synced or backed up.
+  Future<String?> devicePref(String key) => _store.getMeta(key);
+  Future<void> setDevicePref(String key, String? value) => _store.setMeta(key, value);
+
   /// Opens another company's books.
   Future<void> switchTo(String id) async {
     if (id == _current.id) return;

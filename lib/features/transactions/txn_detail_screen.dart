@@ -477,7 +477,7 @@ class _PartyCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final partyId = txn.partyId;
     final balance = partyId == null ? null : snapshot.partyBalance[partyId];
-    final name = txn.partyName.isEmpty ? 'Cash sale' : txn.partyName;
+    final name = txn.partyName.isEmpty ? typeOf(txn).cashName : txn.partyName;
     return Panel(
       onTap: partyId == null ? null : () => openParty(context, partyId),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -836,7 +836,7 @@ class _PhoneDetail extends ConsumerWidget {
       }, destructive: true),
     ];
 
-    final party = t.partyName.isEmpty ? (type.hasItems ? 'Cash sale' : '') : t.partyName;
+    final party = t.partyName.isEmpty ? (type.hasItems ? type.cashName : '') : t.partyName;
     final balance = t.partyId == null ? null : snapshot.partyBalance[t.partyId];
     return Scaffold(
       appBar: AppBar(
