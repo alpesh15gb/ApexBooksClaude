@@ -35,7 +35,9 @@ List<(DateTime, double)> _changes(BooksSnapshot s, {int? accountId}) {
 }
 
 /// The money hub: what's in cash and every bank, how it moved, and quick
-/// ways to deposit, withdraw or transfer.
+/// ways to deposit, withdraw or transfer. On a phone it is a list: the
+/// totals in a strip, quick actions, one row per account and the latest
+/// movements, with "Move money" as the floating button.
 class CashBankScreen extends ConsumerWidget {
   const CashBankScreen({super.key});
 
@@ -63,6 +65,9 @@ class CashBankScreen extends ConsumerWidget {
             .take(8)
             .toList();
         final wide = MediaQuery.sizeOf(context).width >= 840;
+        if (isPhone(context)) {
+          return _CashBankPhone(s: s, total: total, cash: cash, cashAcc: cashAcc, banks: banks, recent: recent);
+        }
 
         return AppPage(
           title: 'Cash & bank',
@@ -219,6 +224,135 @@ class CashBankScreen extends ConsumerWidget {
   }
 }
 
+/// Phone layout of [CashBankScreen].
+class _CashBankPhone extends ConsumerWidget {
+  const _CashBankPhone({
+    required this.s,
+    required this.total,
+    required this.cash,
+    required this.cashAcc,
+    required this.banks,
+    required this.recent,
+  });
+  final BooksSnapshot s;
+  final double total;
+  final double cash;
+  final Account? cashAcc;
+  final List<Account> banks;
+  final List<Txn> recent;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final accounts = s.accounts;
+    final cashAcc = this.cashAcc;
+    return PhoneListScaffold(
+      title: 'Cash & bank',
+      actions: [
+        IconButton(
+          key: const Key('add-bank'),
+          tooltip: 'Add bank account',
+          icon: const Icon(Icons.add_card_rounded),
+          onPressed: () => push(context, const AccountFormScreen()),
+        ),
+      ],
+      onRefresh: () async => ref.invalidate(snapshotProvider),
+      fab: PhoneFab(
+        key: const Key('move-money'),
+        label: 'Move money',
+        icon: Icons.swap_horiz_rounded,
+        onPressed: () => push(context, const TransferFormScreen()),
+      ),
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SummaryStrip(items: [
+          SummaryItem('Total', inr(total)),
+          SummaryItem('Cash', inr(cash), color: AppColors.positive),
+          SummaryItem('Bank', inr(total - cash), color: AppColors.brand),
+        ]),
+        ActionStrip(actions: [
+          if (cashAcc != null && banks.isNotEmpty) ...[
+            SheetAction(Icons.south_west_rounded, 'Deposit',
+                () => push(context, TransferFormScreen(fromId: cashAcc.id, toId: banks.first.id)),
+                color: AppColors.positive),
+            SheetAction(Icons.north_east_rounded, 'Withdraw',
+                () => push(context, TransferFormScreen(fromId: banks.first.id, toId: cashAcc.id)),
+                color: AppColors.warning),
+          ] else
+            SheetAction(Icons.add_card_rounded, 'Add bank', () => push(context, const AccountFormScreen())),
+          SheetAction(Icons.call_received_rounded, 'Payment in', () => openNewTxn(context, TxnType.paymentIn),
+              color: AppColors.positive),
+          SheetAction(Icons.call_made_rounded, 'Payment out', () => openNewTxn(context, TxnType.paymentOut),
+              color: AppColors.negative),
+        ]),
+      ]),
+      slivers: [
+        SliverList.list(children: [
+          PhoneGroupHeader('Accounts', trailing: '${accounts.length}'),
+          for (final a in accounts)
+            PhoneListRow(
+              key: ValueKey('account-row-${a.id}'),
+              title: a.name,
+              subtitle: accountCaption(a),
+              leading:
+                  IconBadge(accountIcon(a), color: a.kind == 'cash' ? AppColors.positive : AppColors.brand, size: 40),
+              amount: inr(s.accountBalance[a.id] ?? 0),
+              amountColor: (s.accountBalance[a.id] ?? 0) < 0 ? AppColors.negative : null,
+              onTap: () => push(context, AccountStatementScreen(accountId: a.id)),
+            ),
+          PhoneListRow(
+            title: 'Add bank account',
+            subtitle: 'Track a bank, UPI or wallet balance',
+            leading: IconBadge(Icons.add_rounded, color: AppColors.brand, size: 40),
+            onTap: () => push(context, const AccountFormScreen()),
+          ),
+          const PhoneGroupHeader('Recent movements'),
+          if (recent.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(Space.lg),
+              child: EmptyIllustration(
+                icon: Icons.receipt_long_rounded,
+                title: 'No money movements yet',
+                message: 'Payments, expenses and transfers will show here.',
+              ),
+            )
+          else
+            for (final t in recent) _movement(context, t),
+          const SizedBox(height: 88),
+        ]),
+      ],
+    );
+  }
+
+  Widget _movement(BuildContext context, Txn t) {
+    final type = typeOf(t);
+    final party = t.partyId == null ? null : s.partyById[t.partyId];
+    final from = s.accountById[t.accountId];
+    final to = s.accountById[t.toAccountId];
+    final isTransfer = type == TxnType.transfer;
+    final delta = isTransfer ? 0.0 : s.accounts.fold<double>(0, (x, a) => x + accountDelta(t, a.id));
+    final title = isTransfer
+        ? '${from?.name ?? 'Account'} to ${to?.name ?? 'Account'}'
+        : party?.name ?? (t.notes.isNotEmpty ? t.notes : type.label);
+    final where = isTransfer ? 'Transfer' : '${type.label} · ${from?.name ?? ''}';
+    final color = isTransfer ? null : (delta >= 0 ? AppColors.positive : AppColors.negative);
+    return PhoneListRow(
+      title: title,
+      subtitle: '$where · ${dateShort(t.date)}',
+      leading: IconBadge(
+        isTransfer
+            ? Icons.swap_horiz_rounded
+            : delta >= 0
+                ? Icons.south_west_rounded
+                : Icons.north_east_rounded,
+        color: color ?? AppColors.brand,
+        size: 36,
+      ),
+      amount: isTransfer ? inr(t.total) : '${delta >= 0 ? '+ ' : '− '}${inr(delta.abs())}',
+      amountColor: color,
+      onTap: () => openTxn(context, t),
+    );
+  }
+}
+
 class _MovementRow extends StatelessWidget {
   const _MovementRow({required this.t, required this.s});
   final Txn t;
@@ -353,6 +487,7 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
         final outflow = body.fold<double>(0, (x, e) => x + e.credit);
         final closing = entries.isEmpty ? 0.0 : entries.last.balance;
         final openingBal = entries.isEmpty ? 0.0 : entries.first.balance;
+        if (isPhone(context)) return _phone(context, s, a, entries, body, inflow, outflow, closing, openingBal);
 
         return AppPage(
           title: a.name,
@@ -447,6 +582,106 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
       },
     );
   }
+
+  Widget _phone(BuildContext context, BooksSnapshot s, Account a, List<LedgerEntry> entries, List<LedgerEntry> body,
+      double inflow, double outflow, double closing, double openingBal) {
+    final rows = <Widget>[];
+    DateTime? day;
+    for (final e in body.reversed) {
+      final d = dateOnly(e.date);
+      if (d != day) {
+        day = d;
+        rows.add(PhoneGroupHeader(dateFmt(d)));
+      }
+      final isIn = e.debit > 0;
+      final color = isIn ? AppColors.positive : AppColors.negative;
+      rows.add(PhoneListRow(
+        title: e.label,
+        subtitle: e.txn == null ? null : typeOf(e.txn!).label,
+        leading: IconBadge(isIn ? Icons.south_west_rounded : Icons.north_east_rounded, color: color, size: 36),
+        amount: '${isIn ? '+ ' : '− '}${inr(isIn ? e.debit : e.credit)}',
+        amountColor: color,
+        status: Text('Bal ${inr(e.balance)}',
+            style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
+        onTap: e.txn == null ? null : () => openTxn(context, e.txn!),
+      ));
+    }
+    return PhoneListScaffold(
+      title: a.name,
+      actions: [
+        IconButton(
+          key: const Key('statement-export'),
+          tooltip: '$shareVerb statement (CSV)',
+          icon: const Icon(Icons.file_download_outlined),
+          onPressed: () => _export(a, entries),
+        ),
+        IconButton(
+          tooltip: 'Edit account',
+          icon: const Icon(Icons.edit_outlined),
+          onPressed: () => push(context, AccountFormScreen(account: a)),
+        ),
+      ],
+      onRefresh: () async => ref.invalidate(snapshotProvider),
+      header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(kPhonePad, Space.md, kPhonePad, 0),
+          child: Row(children: [
+            IconBadge(accountIcon(a), color: AppColors.brand, size: 40),
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(accountCaption(a), style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
+                FittedBox(
+                  alignment: Alignment.centerLeft,
+                  fit: BoxFit.scaleDown,
+                  child: Text(inr(s.accountBalance[a.id] ?? 0),
+                      key: const Key('account-balance'),
+                      style: context.tt.headlineSmall?.copyWith(fontWeight: FontWeight.w800, fontFeatures: tabular)),
+                ),
+              ]),
+            ),
+          ]),
+        ),
+        ActionStrip(actions: [
+          SheetAction(Icons.swap_horiz_rounded, 'Move money', () => push(context, TransferFormScreen(fromId: a.id))),
+          SheetAction(Icons.call_received_rounded, 'Payment in', () => openNewTxn(context, TxnType.paymentIn),
+              color: AppColors.positive),
+          SheetAction(Icons.call_made_rounded, 'Payment out', () => openNewTxn(context, TxnType.paymentOut),
+              color: AppColors.negative),
+        ]),
+        SummaryStrip(items: [
+          SummaryItem('Money in', inr(inflow), color: AppColors.positive),
+          SummaryItem('Money out', inr(outflow), color: AppColors.negative),
+          SummaryItem('Closing', inr(closing)),
+        ]),
+      ]),
+      filterBar: Padding(
+        padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.sm),
+        child: PeriodBar(period: _period, onChanged: (p) => setState(() => _period = p)),
+      ),
+      empty: body.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.all(Space.lg),
+              child: EmptyIllustration(
+                icon: Icons.event_busy_rounded,
+                title: 'No movements in this period',
+                message: 'Opening balance ${inr(openingBal)}. Try another period above.',
+              ),
+            )
+          : null,
+      slivers: [
+        SliverList.list(children: [
+          ...rows,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(kPhonePad, Space.md, kPhonePad, Space.xl),
+            child: Text('Opening balance ${inr(openingBal)} on ${dateFmt(_period.from)}',
+                style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
+          ),
+        ]),
+      ],
+    );
+  }
+
 }
 
 final _ifscPattern = RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$');
