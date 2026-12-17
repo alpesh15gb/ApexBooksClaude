@@ -44,6 +44,31 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
 
   bool get _editing => widget.party != null;
 
+  // Phone layout state (below 840 px).
+  bool _phoneLayout = false;
+  String? _nameError;
+  String? _gstinError;
+  bool _customDays = false;
+  late String _baseline;
+
+  /// Everything the form holds, to tell whether anything changed.
+  String _signature() => [
+        _name.text, _phone.text, _email.text, _gstin.text, _billing.text, _shipping.text, _opening.text,
+        _creditLimit.text, _creditDays.text, _type, _stateCode, _toReceive, _openingDate, _sameShipping,
+      ].join('|');
+
+  bool get _dirty => !_saving && _signature() != _baseline;
+
+  bool _validatePhone() {
+    final name = _name.text.trim().isEmpty ? 'Enter a name' : null;
+    final gstin = Gstin.validate(_gstin.text);
+    setState(() {
+      _nameError = name;
+      _gstinError = gstin;
+    });
+    return name == null && gstin == null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -64,6 +89,8 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
     _openingDate = p?.openingDate ?? DateTime.now();
     _sameShipping = (p?.shippingAddress ?? '').isEmpty;
     _moreOpen = p != null && (p.email.isNotEmpty || p.billingAddress.isNotEmpty || p.shippingAddress.isNotEmpty);
+    _customDays = (p?.creditDays ?? 0) != 0 && !_dayPresets.contains(p!.creditDays);
+    _baseline = _signature();
   }
 
   @override
@@ -76,7 +103,8 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
   }
 
   Future<int?> _persist() async {
-    if (_saving || !_form.currentState!.validate()) return null;
+    if (_saving) return null;
+    if (_phoneLayout ? !_validatePhone() : !_form.currentState!.validate()) return null;
     setState(() => _saving = true);
     final ob = parseAmount(_opening.text);
     final c = PartiesCompanion(
@@ -121,12 +149,18 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
       _openingDate = DateTime.now();
     });
     _form.currentState?.reset();
+    _customDays = false;
+    _nameError = null;
+    _gstinError = null;
+    _baseline = _signature();
     _nameFocus.requestFocus();
     showSnack(context, '$name saved. Add the next one.');
   }
 
   @override
   Widget build(BuildContext context) {
+    _phoneLayout = isPhone(context);
+    if (_phoneLayout) return _phoneForm(context);
     final wide = MediaQuery.sizeOf(context).width >= 840;
     final body = Form(
       key: _form,
@@ -414,4 +448,217 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
           ),
         ),
       );
+  // ------------------------------------------------------------ phone
+
+  static const _typeOptions = [
+    ChoiceOption('customer', 'Customer', subtitle: 'You sell to them', icon: Icons.person_rounded),
+    ChoiceOption('supplier', 'Supplier', subtitle: 'You buy from them', icon: Icons.local_shipping_rounded),
+    ChoiceOption('both', 'Customer and supplier', subtitle: 'You buy and sell', icon: Icons.sync_alt_rounded),
+  ];
+
+  void _change(VoidCallback f) => setState(f);
+
+  Widget _phoneForm(BuildContext context) {
+    final g = Gstin.normalize(_gstin.text);
+    final gValid = g.length == 15 && Gstin.validate(g) == null;
+    final days = int.tryParse(_creditDays.text.trim()) ?? 0;
+    final typeLabel = _typeOptions.firstWhere((o) => o.value == _type, orElse: () => _typeOptions.first).label;
+    final stateLabel = stateByCode(_stateCode)?.label;
+    return PhoneFormScaffold(
+      title: _editing ? 'Edit party' : 'New party',
+      subtitle: _editing ? widget.party!.name : null,
+      confirmClose: () => _dirty,
+      bottomBar: PhoneActionBar(
+        busy: _saving,
+        primary: BarButton(_editing ? 'Save changes' : 'Save party', _save, key: const Key('party-save')),
+        more: _editing ? null : [SheetAction(Icons.add_rounded, 'Save and add another', _saveAndNew)],
+      ),
+      children: [
+        FormSection(title: 'Basics', children: [
+          PhoneTextField(
+            label: 'Party name *',
+            controller: _name,
+            fieldKey: const Key('party-name'),
+            autofocus: !_editing && widget.initialName == null,
+            textCapitalization: TextCapitalization.words,
+            error: _nameError,
+            onChanged: (_) => _change(() => _nameError = null),
+          ),
+          PhoneTextField(
+            label: 'Phone number',
+            controller: _phone,
+            fieldKey: const Key('party-phone'),
+            prefixText: '+91 ',
+            hint: 'For WhatsApp reminders and receipts',
+            keyboardType: TextInputType.phone,
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9+ ]'))],
+            onChanged: (_) => _change(() {}),
+          ),
+          FieldTile(
+            key: const Key('party-type'),
+            label: 'Type',
+            value: typeLabel,
+            onTap: () async {
+              final v = await showChoiceSheet<String>(context,
+                  title: 'Party type', selected: _type, options: _typeOptions);
+              if (v == null) return;
+              _change(() {
+                _type = v;
+                if (!_editing && parseAmount(_opening.text) == 0) _toReceive = v != 'supplier';
+              });
+            },
+          ),
+        ]),
+        FormSection(title: 'GST', children: [
+          PhoneTextField(
+            label: 'GSTIN',
+            controller: _gstin,
+            fieldKey: const Key('party-gstin'),
+            hint: 'Leave empty if unregistered',
+            textCapitalization: TextCapitalization.characters,
+            inputFormatters: [LengthLimitingTextInputFormatter(15)],
+            error: _gstinError,
+            suffix: gValid ? const Icon(Icons.check_circle_rounded, color: AppColors.positive) : null,
+            onChanged: (v) {
+              final code = Gstin.stateCodeOf(v);
+              _change(() {
+                _gstinError = null;
+                if (code != null && code != _stateCode) {
+                  _stateCode = code;
+                  _stateFromGstin = true;
+                }
+              });
+            },
+          ),
+          FieldTile(
+            key: const Key('party-state'),
+            label: 'State (place of supply)',
+            value: stateLabel,
+            placeholder: 'Select state',
+            caption: _stateFromGstin && _stateCode.isNotEmpty ? 'Filled in from the GSTIN' : null,
+            onTap: () async {
+              final st = await pickState(context, current: _stateCode);
+              if (st != null) {
+                _change(() {
+                  _stateCode = st.code;
+                  _stateFromGstin = false;
+                });
+              }
+            },
+          ),
+        ]),
+        FormSection(title: 'Address', children: [
+          PhoneTextField(
+            label: 'Billing address',
+            controller: _billing,
+            minLines: 2,
+            maxLines: 4,
+            textCapitalization: TextCapitalization.sentences,
+            onChanged: (_) => _change(() {}),
+          ),
+          SwitchTile(
+            title: 'Shipping address same as billing',
+            value: _sameShipping,
+            onChanged: (v) => _change(() => _sameShipping = v),
+          ),
+          if (!_sameShipping)
+            PhoneTextField(
+              label: 'Shipping address',
+              controller: _shipping,
+              minLines: 2,
+              maxLines: 4,
+              textCapitalization: TextCapitalization.sentences,
+              onChanged: (_) => _change(() {}),
+            ),
+          PhoneTextField(
+            label: 'Email',
+            controller: _email,
+            keyboardType: TextInputType.emailAddress,
+            onChanged: (_) => _change(() {}),
+          ),
+        ]),
+        FormSection(title: 'Credit', children: [
+          PhoneTextField(
+            label: 'Opening balance',
+            controller: _opening,
+            fieldKey: const Key('party-opening'),
+            prefixText: '₹ ',
+            hint: '0',
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: amountFormatters,
+            onChanged: (_) => _change(() {}),
+          ),
+          FieldTile(
+            key: const Key('party-opening-side'),
+            label: 'Opening balance is',
+            value: _toReceive ? 'To receive (they owe you)' : 'To pay (you owe them)',
+            onTap: () async {
+              final v = await showChoiceSheet<bool>(context,
+                  title: 'Opening balance is',
+                  selected: _toReceive,
+                  options: const [
+                    ChoiceOption(true, 'To receive', subtitle: 'What they owed you before using ApexBooks'),
+                    ChoiceOption(false, 'To pay', subtitle: 'What you owed them before using ApexBooks'),
+                  ]);
+              if (v != null) _change(() => _toReceive = v);
+            },
+          ),
+          FieldTile(
+            label: 'As of',
+            value: dateFmt(_openingDate),
+            icon: Icons.calendar_today_outlined,
+            onTap: () async {
+              final d = await showDatePicker(
+                context: context,
+                initialDate: _openingDate,
+                firstDate: DateTime(2000),
+                lastDate: DateTime(2100),
+              );
+              if (d != null) _change(() => _openingDate = d);
+            },
+          ),
+          FieldTile(
+            key: const Key('party-credit-days'),
+            label: 'Credit period',
+            value: _customDays ? 'Custom' : (days == 0 ? 'Due on receipt' : '$days days'),
+            caption: 'Sets the due date on new invoices',
+            onTap: () async {
+              final v = await showChoiceSheet<int>(context,
+                  title: 'Credit period',
+                  selected: _customDays ? -1 : days,
+                  options: [
+                    for (final d in _dayPresets) ChoiceOption(d, d == 0 ? 'Due on receipt' : '$d days'),
+                    const ChoiceOption(-1, 'Custom number of days', icon: Icons.edit_outlined),
+                  ]);
+              if (v == null) return;
+              _change(() {
+                _customDays = v < 0;
+                if (v >= 0) _creditDays.text = v == 0 ? '' : '$v';
+              });
+            },
+          ),
+          if (_customDays)
+            PhoneTextField(
+              label: 'Days to pay',
+              controller: _creditDays,
+              fieldKey: const Key('party-days'),
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              suffix: const Padding(padding: EdgeInsets.only(top: 10), child: Text('days')),
+              onChanged: (_) => _change(() {}),
+            ),
+          PhoneTextField(
+            label: 'Credit limit',
+            controller: _creditLimit,
+            prefixText: '₹ ',
+            hint: 'Optional. Warns when their balance goes over it',
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: amountFormatters,
+            onChanged: (_) => _change(() {}),
+          ),
+        ]),
+      ],
+    );
+  }
 }
+

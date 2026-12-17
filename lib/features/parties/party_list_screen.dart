@@ -12,14 +12,15 @@ import 'party_actions.dart';
 import 'party_detail_screen.dart';
 import 'party_form_screen.dart';
 import 'party_insights.dart';
+import 'party_phone.dart';
 
 enum PartyFilter { all, customers, suppliers, toCollect, toPay }
 
 enum _Sort { name, balance, recent }
 
-/// Entry screen of the Parties section. Phones: hero, filters and a list
-/// with swipe actions. Wide panes: the list on the left and the selected
-/// party on the right.
+/// Entry screen of the Parties section. Phones: totals strip, a filter and
+/// a compact list with long-press actions. Wide panes: the list on the left
+/// and the selected party on the right.
 class PartyListScreen extends ConsumerStatefulWidget {
   const PartyListScreen({super.key, this.filter = PartyFilter.all});
   final PartyFilter filter;
@@ -99,6 +100,8 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
           for (final f in PartyFilter.values)
             f: s.parties.where((p) => _matches(f, p, s.partyBalance[p.id] ?? 0)).length,
         };
+
+        if (isPhone(context)) return _phone(context, s, list, counts, overdue);
 
         final page = AppPage(
           title: 'Parties',
@@ -210,6 +213,109 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
           ),
         ]);
       }),
+    );
+  }
+
+  String _sortLabel(_Sort s) => switch (s) {
+        _Sort.name => 'Name, A to Z',
+        _Sort.balance => 'Highest balance',
+        _Sort.recent => 'Recent activity',
+      };
+
+  /// Phone layout: a totals strip, one filter and 64 px rows.
+  Widget _phone(
+    BuildContext context,
+    BooksSnapshot s,
+    List<Party> list,
+    Map<PartyFilter, int> counts,
+    Map<int, int> overdue,
+  ) {
+    void newParty() => push(context, const PartyFormScreen());
+    final filterLabel = switch (_filter) {
+      PartyFilter.all => 'All parties',
+      _ => _label(_filter),
+    };
+    return PhoneListScaffold(
+      title: 'Parties',
+      searchHint: 'Search name, phone or GSTIN',
+      onSearch: s.parties.isEmpty ? null : (v) => setState(() => _q = v.trim()),
+      actions: [
+        if (s.parties.isNotEmpty)
+          IconButton(
+            key: const Key('party-sort'),
+            tooltip: 'Sort',
+            icon: const Icon(Icons.sort_rounded),
+            onPressed: () async {
+              final v = await showChoiceSheet<_Sort>(
+                context,
+                title: 'Sort parties',
+                selected: _sort,
+                options: [for (final o in _Sort.values) ChoiceOption(o, _sortLabel(o))],
+              );
+              if (v != null) setState(() => _sort = v);
+            },
+          ),
+      ],
+      header: s.parties.isEmpty
+          ? null
+          : SummaryStrip(items: [
+              SummaryItem(
+                'To collect',
+                inr(s.summary.toCollect),
+                color: AppColors.positive,
+                onTap: () => setState(() => _filter = PartyFilter.toCollect),
+              ),
+              SummaryItem(
+                'To pay',
+                inr(s.summary.toPay),
+                color: AppColors.negative,
+                onTap: () => setState(() => _filter = PartyFilter.toPay),
+              ),
+            ]),
+      filterBar: s.parties.isEmpty
+          ? null
+          : FilterDropdownButton<PartyFilter>(
+              key: const Key('party-filter'),
+              title: 'Show parties',
+              value: _filter,
+              onChanged: (f) => setState(() => _filter = f),
+              options: [
+                for (final f in PartyFilter.values)
+                  ChoiceOption(f, f == PartyFilter.all ? 'All parties' : _label(f), count: counts[f]),
+              ],
+            ),
+      fab: PhoneFab(key: const Key('new-party'), label: 'New party', onPressed: newParty),
+      onRefresh: () async => ref.invalidate(snapshotProvider),
+      empty: s.parties.isEmpty
+          ? EmptyIllustration(
+              icon: Icons.people_alt_rounded,
+              title: 'Add your first party',
+              message: 'Customers and suppliers you add here can be picked on invoices and bills, '
+                  'and you can track what each one owes.',
+              action: GradientButton(label: 'Add party', icon: Icons.person_add_alt_1_rounded, onPressed: newParty),
+            )
+          : list.isEmpty
+              ? EmptyIllustration(
+                  icon: Icons.person_search_rounded,
+                  title: 'No parties match',
+                  message: _q.isEmpty ? 'Nothing under "$filterLabel" yet.' : 'Try another name or filter.',
+                )
+              : null,
+      slivers: [
+        SliverList.builder(
+          itemCount: list.length,
+          itemBuilder: (context, i) {
+            final p = list[i];
+            return PartyPhoneRow(
+              party: p,
+              balance: s.partyBalance[p.id] ?? 0,
+              overdue: overdue[p.id] ?? 0,
+              onTap: () => openParty(context, p.id),
+              onLongPress: () => showPartyActions(context, ref, p, s),
+            );
+          },
+        ),
+      ],
     );
   }
 

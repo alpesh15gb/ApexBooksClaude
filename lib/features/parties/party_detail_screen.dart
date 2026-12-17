@@ -17,9 +17,11 @@ import 'money_kit.dart';
 import 'party_actions.dart';
 import 'party_form_screen.dart';
 import 'party_insights.dart';
+import 'party_phone.dart';
 
 /// One party: balance hero, quick actions, open dues, ledger and details.
-/// Two columns when the pane is 840 px or wider.
+/// Two columns when the pane is 840 px or wider; a compact phone layout
+/// below 840 px.
 class PartyDetailScreen extends ConsumerWidget {
   const PartyDetailScreen({super.key, required this.partyId});
   final int partyId;
@@ -87,6 +89,10 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
     final bills = openDocsFor(s, p.id, TxnType.purchaseBill);
     final overdue = invoices.where((t) => payStatus(t, s.dueOf(t), today: today) == PayStatus.overdue).toList();
     final isSupplier = p.partyType == 'supplier';
+
+    if (isPhone(context)) {
+      return _phone(context, s, p, bal, ledger, hasTxns, invoices, bills, overdue, today);
+    }
 
     final hero = FadeSlideIn(
       child: _BalanceHero(
@@ -270,6 +276,287 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
           ]);
         }),
       ],
+    );
+  }
+  /// Phone layout: a compact header with the balance and Remind, an action
+  /// strip, open dues and the statement grouped by month.
+  Widget _phone(
+    BuildContext context,
+    BooksSnapshot s,
+    Party p,
+    double bal,
+    List<LedgerEntry> ledger,
+    bool hasTxns,
+    List<Txn> invoices,
+    List<Txn> bills,
+    List<Txn> overdue,
+    DateTime today,
+  ) {
+    final isSupplier = p.partyType == 'supplier';
+    final payIn = paymentTypeFor(p, bal) == TxnType.paymentIn;
+    final openCount = bal >= 0 ? invoices.length : bills.length;
+    final color = balanceColor(context, bal);
+    final label = bal > 0.009
+        ? 'Owes you'
+        : bal < -0.009
+            ? 'You owe'
+            : 'All settled';
+    final oldest = overdue.isEmpty ? null : overdue.first.dueDate;
+    final openText = openCount == 0
+        ? (bal.abs() > 0.009 ? 'From opening balance or an advance' : 'No open invoices or bills')
+        : '$openCount open ${bal >= 0 ? (openCount == 1 ? 'invoice' : 'invoices') : (openCount == 1 ? 'bill' : 'bills')}'
+            '${oldest == null ? '' : ' · oldest ${dueText(oldest, today).toLowerCase()}'}';
+    final use = creditUse(bal, p.creditLimit);
+
+    final header = Container(
+      padding: const EdgeInsets.fromLTRB(kPhonePad, Space.md, kPhonePad, Space.md),
+      decoration: BoxDecoration(
+        color: context.panel,
+        border: Border(bottom: BorderSide(color: context.line, width: 0.8)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          InitialsAvatar(p.name, radius: 22),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label, style: context.tt.labelMedium?.copyWith(color: context.cs.onSurfaceVariant)),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  inr(bal.abs()),
+                  key: const Key('party-balance'),
+                  style: context.tt.headlineSmall?.copyWith(
+                    color: color,
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: tabular,
+                  ),
+                ),
+              ),
+            ]),
+          ),
+          if (bal > 0.009) ...[
+            const SizedBox(width: Space.sm),
+            FilledButton.tonalIcon(
+              key: const Key('party-remind'),
+              onPressed: () => sendPaymentReminder(context, ref, p, s),
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
+              icon: const Icon(Icons.notifications_active_outlined, size: 18),
+              label: const Text('Remind'),
+            ),
+          ],
+        ]),
+        const SizedBox(height: Space.sm),
+        Row(children: [
+          Expanded(
+            child: Text(openText,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
+          ),
+          if (overdue.isNotEmpty) ...[
+            const SizedBox(width: Space.sm),
+            StatusChip('${overdue.length} overdue', tone: StatusTone.danger),
+          ],
+        ]),
+        if (use != null) ...[
+          const SizedBox(height: Space.sm),
+          Text(
+            bal > p.creditLimit
+                ? 'Over credit limit of ${inr(p.creditLimit)}'
+                : '${inr(bal > 0 ? bal : 0)} of ${inr(p.creditLimit)} credit limit used',
+            style: context.tt.bodySmall?.copyWith(
+              color: use >= 1 ? AppColors.warning : context.cs.onSurfaceVariant,
+              fontWeight: use >= 1 ? FontWeight.w700 : null,
+            ),
+          ),
+          const SizedBox(height: 4),
+          ProgressBar(value: use, color: use >= 1 ? AppColors.warning : AppColors.brand, height: 5),
+        ],
+      ]),
+    );
+
+    final strip = ActionStrip(actions: [
+      if (p.phone.isNotEmpty) SheetAction(Icons.call_rounded, 'Call', () => callPhone(p.phone), color: AppColors.sky),
+      SheetAction(
+        Icons.chat_rounded,
+        'WhatsApp',
+        () => bal > 0.009
+            ? sendPaymentReminder(context, ref, p, s)
+            : shareOnWhatsApp(context, phone: p.phone, message: 'Hello ${p.name}, '),
+        color: AppColors.positive,
+      ),
+      SheetAction(
+        payIn ? Icons.south_west_rounded : Icons.north_east_rounded,
+        payIn ? 'Payment in' : 'Payment out',
+        () => recordPaymentFor(context, p, bal),
+        color: AppColors.brand,
+      ),
+      SheetAction(
+        isSupplier ? Icons.shopping_bag_outlined : Icons.receipt_long_rounded,
+        isSupplier ? 'New bill' : 'New sale',
+        () => openNewTxn(context, isSupplier ? TxnType.purchaseBill : TxnType.saleInvoice, partyId: p.id),
+        color: AppColors.violet,
+      ),
+    ]);
+
+    Widget dues(String title, List<Txn> docs, TxnType payType) {
+      final total = docs.fold<double>(0, (a, t) => a + s.dueOf(t));
+      return FormSection(
+        title: title,
+        trailing: Padding(
+          padding: const EdgeInsets.only(right: Space.sm),
+          child: Text(inr(total),
+              style: context.tt.labelLarge?.copyWith(fontWeight: FontWeight.w800, fontFeatures: tabular)),
+        ),
+        dividers: false,
+        children: [
+          for (final t in docs)
+            PhoneListRow(
+              title: docNumber(t),
+              subtitle: [
+                dateFmt(t.date),
+                if (s.dueOf(t) < t.total - 0.009) 'of ${inr(t.total)}',
+              ].join(' · '),
+              amount: inr(s.dueOf(t)),
+              status: dueChip(t.dueDate, today),
+              onTap: () => openTxn(context, t),
+              onLongPress: () => showActionSheet(context, title: docNumber(t), actions: [
+                SheetAction(
+                  Icons.payments_outlined,
+                  payType == TxnType.paymentIn ? 'Collect ${inr(s.dueOf(t))}' : 'Pay ${inr(s.dueOf(t))}',
+                  () => push(
+                    context,
+                    PaymentFormScreen(
+                      type: payType,
+                      partyId: t.partyId,
+                      amount: s.dueOf(t),
+                      note: 'Against ${docNumber(t)}',
+                    ),
+                  ),
+                ),
+                SheetAction(Icons.open_in_new_rounded, 'Open ${docNumber(t)}', () => openTxn(context, t)),
+              ]),
+            ),
+        ],
+      );
+    }
+
+    final newestFirst = ledger.reversed.toList();
+    final shown = _all ? newestFirst : newestFirst.take(15).toList();
+    final mine = s.txns.where((t) => t.partyId == p.id && isActive(t)).toList();
+    double sum(TxnType type) => mine.where((t) => typeOf(t) == type).fold(0.0, (a, t) => a + t.total);
+    double paidAt(TxnType type) => mine.where((t) => typeOf(t) == type).fold(0.0, (a, t) => a + t.paid);
+
+    return Scaffold(
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(p.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w800, fontSize: 18)),
+          Text(
+            [partyTypeLabel(p.partyType), if (p.stateCode.isNotEmpty) stateName(p.stateCode)].join(' · '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant),
+          ),
+        ]),
+        actions: [
+          IconButton(
+            tooltip: 'Edit party',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: () => push(context, PartyFormScreen(party: p)),
+          ),
+          IconButton(
+            key: const Key('party-more'),
+            tooltip: 'More',
+            icon: const Icon(Icons.more_vert_rounded),
+            onPressed: () => showActionSheet(context, title: p.name, actions: [
+              SheetAction(Icons.picture_as_pdf_outlined, '$shareVerb statement PDF', () => shareStatement(ref, p, s)),
+              SheetAction(Icons.delete_outline_rounded, 'Delete party', () => _delete(p, hasTxns), destructive: true),
+            ]),
+          ),
+          const SizedBox(width: Space.xs),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: () async => ref.invalidate(snapshotProvider),
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: Space.xxl),
+          children: [
+            header,
+            strip,
+            if (invoices.isNotEmpty) dues('Unpaid invoices', invoices, TxnType.paymentIn),
+            if (bills.isNotEmpty) dues('Unpaid bills', bills, TxnType.paymentOut),
+            FormSection(
+              title: 'Statement',
+              trailing: TextButton.icon(
+                onPressed: () => shareStatement(ref, p, s),
+                icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                label: const Text('PDF'),
+              ),
+              dividers: false,
+              children: [
+                if (ledger.length <= 1 && ledger.every((e) => e.debit == 0 && e.credit == 0))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: Space.xl, horizontal: kPhonePad),
+                    child: Text('No transactions with ${p.name} yet',
+                        textAlign: TextAlign.center,
+                        style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant)),
+                  )
+                else ...[
+                  ...ledgerByMonth(context, shown),
+                  if (newestFirst.length > 15)
+                    TextButton(
+                      onPressed: () => setState(() => _all = !_all),
+                      child: Text(_all ? 'Show recent only' : 'Show all ${newestFirst.length} entries'),
+                    ),
+                ],
+              ],
+            ),
+            FormSection(title: 'At a glance', dividers: false, children: [
+              const SizedBox(height: 4),
+              if (sum(TxnType.saleInvoice) > 0 || p.partyType != 'supplier') ...[
+                AmountLine('Total sales', inr(sum(TxnType.saleInvoice))),
+                AmountLine('Received', inr(sum(TxnType.paymentIn) + paidAt(TxnType.saleInvoice)),
+                    color: AppColors.positive),
+              ],
+              if (sum(TxnType.purchaseBill) > 0 || p.partyType != 'customer') ...[
+                AmountLine('Total purchases', inr(sum(TxnType.purchaseBill))),
+                AmountLine('Paid', inr(sum(TxnType.paymentOut) + paidAt(TxnType.purchaseBill)),
+                    color: AppColors.negative),
+              ],
+              const SizedBox(height: 4),
+            ]),
+            FormSection(title: 'Details', children: [
+              if (p.phone.isNotEmpty)
+                FieldTile(label: 'Phone', value: p.phone, icon: Icons.call_outlined, onTap: () => callPhone(p.phone)),
+              if (p.email.isNotEmpty) FieldTile(label: 'Email', value: p.email, icon: null),
+              FieldTile(label: 'GSTIN', value: p.gstin.isEmpty ? 'Unregistered' : p.gstin, icon: null),
+              if (p.stateCode.isNotEmpty) FieldTile(label: 'State', value: stateName(p.stateCode), icon: null),
+              if (p.billingAddress.isNotEmpty) FieldTile(label: 'Billing address', value: p.billingAddress, icon: null),
+              if (p.shippingAddress.isNotEmpty)
+                FieldTile(label: 'Shipping address', value: p.shippingAddress, icon: null),
+              FieldTile(
+                label: 'Credit period',
+                value: p.creditDays == 0 ? 'Due on receipt' : '${p.creditDays} days',
+                icon: null,
+              ),
+              if (p.creditLimit > 0) FieldTile(label: 'Credit limit', value: inr(p.creditLimit), icon: null),
+              if (p.openingBalance.abs() > 0.009)
+                FieldTile(
+                  label: 'Opening balance',
+                  value: '${inr(p.openingBalance.abs())} ${p.openingBalance > 0 ? 'to collect' : 'to pay'}',
+                  caption: 'As of ${dateFmt(p.openingDate)}',
+                  icon: null,
+                ),
+            ]),
+          ],
+        ),
+      ),
     );
   }
 }
