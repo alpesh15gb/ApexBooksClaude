@@ -9,6 +9,7 @@ import '../../ui/ui.dart';
 import '../nav.dart';
 import 'dashboard_panels.dart';
 import 'home_data.dart';
+import 'phone_home.dart';
 
 /// Home: the money picture at a glance, what needs attention and insights.
 ///
@@ -75,6 +76,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                         FadeSlideIn(index: i, child: ws[i]),
                       ],
                     ];
+
+                if (isPhone(context)) {
+                  return _phone(context, s, b, business?.name, showLowStock, getStarted, fresh, gst, tips,
+                      customers, items);
+                }
 
                 final Widget body;
                 if (wide) {
@@ -146,6 +152,46 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   ),
                 );
               }),
+      ),
+    );
+  }
+
+  /// Phones: one column, the money first, then what needs doing.
+  Widget _phone(BuildContext context, Insights s, BooksSnapshot b, String? name, bool showLowStock, Widget getStarted,
+      bool fresh, Widget gst, Widget tips, Widget customers, Widget items) {
+    Widget pad(Widget w) => Padding(padding: const EdgeInsets.symmetric(horizontal: kPhonePad), child: w);
+    final blocks = <Widget>[
+      PhoneSalesCard(s: s),
+      const QuickActions(),
+      if (fresh) getStarted,
+      PhoneAttention(s: s, showLowStock: showLowStock),
+      PhoneRecentActivity(books: b),
+      gst,
+      tips,
+      CashFlowPanel(s: s),
+      ExpenseDonutPanel(s: s),
+      customers,
+      items,
+    ];
+    return RefreshIndicator(
+      onRefresh: () async => ref.invalidate(snapshotProvider),
+      child: ListView(
+        key: const Key('phone-home'),
+        padding: const EdgeInsets.only(bottom: Space.xxxl + 56),
+        children: [
+          pad(PhoneHomeHeader(
+            greeting: greeting(),
+            business: (name?.isNotEmpty ?? false) ? name! : 'ApexBooks',
+            today: s.today,
+          )),
+          pad(FadeSlideIn(child: blocks.first)),
+          // The strip carries its own side padding.
+          FadeSlideIn(index: 1, child: PhoneMoneyStrip(s: s)),
+          for (var i = 1; i < blocks.length; i++) ...[
+            if (i > 1) const SizedBox(height: Space.lg),
+            pad(FadeSlideIn(index: i + 1, child: blocks[i])),
+          ],
+        ],
       ),
     );
   }

@@ -7,6 +7,7 @@ import '../data/txn_type.dart';
 import '../features/account/account_menu.dart';
 import '../features/account/sign_in_screen.dart';
 import '../features/companies/company_switcher.dart';
+import '../features/home/phone_rows.dart';
 import '../features/nav.dart';
 import '../features/purchases/purchase_logic.dart';
 import '../features/purchases/purchases_home.dart';
@@ -18,7 +19,8 @@ import '../ui/ui.dart';
 import '../widgets/common.dart';
 import 'sections.dart';
 
-/// Phone-only launcher for everything that is not in the bottom bar.
+/// Phone-only launcher for everything that is not in the bottom bar: grouped
+/// rows: the business and settings, then Purchases and Items, money and reports.
 class MoreScreen extends ConsumerWidget {
   const MoreScreen({super.key});
 
@@ -28,139 +30,108 @@ class MoreScreen extends ConsumerWidget {
     final companies = ref.watch(companyManagerProvider);
     final SyncService? sync = ref.watch(syncServiceProvider);
 
-    Widget docRow(TxnType t, String label) => ListRow(
-      dense: true,
-      title: label,
-      leading: IconBadge(iconFor(t), color: colorFor(t), size: 34),
-      trailing: Icon(Icons.chevron_right_rounded, color: context.cs.onSurfaceVariant),
-      onTap: () => push(context, _hubFor(t)),
-    );
+    Widget section(AppSection s, Color c, String subtitle) => MenuRow(
+          title: s.label,
+          subtitle: subtitle,
+          icon: s.selectedIcon,
+          color: c,
+          onTap: () => goSection(context, s),
+        );
+
+    Widget docRow(TxnType t, String label) => MenuRow(
+          title: label,
+          icon: iconFor(t),
+          color: colorFor(t),
+          onTap: () => push(context, _hubFor(t)),
+        );
+
+    const gap = SizedBox(height: Space.lg);
 
     return AppPage(
       title: 'More',
       children: [
         FadeSlideIn(
-          child: Panel(
-            onTap: () => goSection(context, AppSection.settings),
-            child: Row(
-              children: [
-                InitialsAvatar(business?.name ?? 'A', radius: 24),
-                const SizedBox(width: Space.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(business?.name ?? '', style: context.tt.titleMedium),
-                      Text(
-                        (business?.gstin.isNotEmpty ?? false) ? 'GSTIN ${business!.gstin}' : 'Business profile',
-                        style: context.tt.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(Icons.chevron_right_rounded, color: context.cs.onSurfaceVariant),
-              ],
+          child: PhoneCard(children: [
+            MenuRow(
+              key: const Key('more-business'),
+              leading: InitialsAvatar(business?.name ?? 'A', radius: 20),
+              title: business?.name ?? 'Your business',
+              subtitle: (business?.gstin.isNotEmpty ?? false) ? 'GSTIN ${business!.gstin}' : 'Business profile',
+              onTap: () => goSection(context, AppSection.settings),
             ),
-          ),
-        ),
-        if (sync != null)
-          FadeSlideIn(
-            child: Padding(
-              padding: const EdgeInsets.only(top: Space.sm),
-              child: ListenableBuilder(
-                listenable: sync,
-                builder: (context, _) => Panel(
-                  padding: const EdgeInsets.symmetric(vertical: Space.xs),
-                  child: ListRow(
-                    key: const Key('more-account'),
-                    dense: true,
-                    leading: IconBadge(syncIcon(sync), color: syncColor(sync), size: 34),
-                    title: sync.signedIn ? (sync.email ?? 'Your account') : 'Sign in',
-                    subtitle: sync.signedIn ? '${syncShortLabel(sync)} · account and sign out' : syncSummary(sync),
-                    trailing: Icon(Icons.chevron_right_rounded, color: context.cs.onSurfaceVariant),
-                    onTap: () => showAccountMenu(context),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        if (companies != null)
-          FadeSlideIn(
-            child: Padding(
-              padding: const EdgeInsets.only(top: Space.sm),
-              child: ListenableBuilder(
+            section(AppSection.settings, AppColors.inkSoft, 'Invoices, print formats, theme and data'),
+            if (companies != null)
+              ListenableBuilder(
                 listenable: companies,
-                builder: (context, _) => Panel(
-                  padding: const EdgeInsets.symmetric(vertical: Space.xs),
-                  child: ListRow(
-                    key: const Key('more-companies'),
-                    dense: true,
-                    leading: const IconBadge(Icons.swap_horiz_rounded, color: AppColors.brand, size: 34),
-                    title: 'Switch company',
-                    subtitle: '${companyCount(companies.companies.length)} · add or open another',
-                    trailing: Icon(Icons.chevron_right_rounded, color: context.cs.onSurfaceVariant),
-                    onTap: () => showCompanySwitcher(context, ref),
-                  ),
+                builder: (context, _) => MenuRow(
+                  key: const Key('more-companies'),
+                  icon: Icons.swap_horiz_rounded,
+                  color: AppColors.brand,
+                  title: 'Switch company',
+                  subtitle: '${companyCount(companies.companies.length)} · add or open another',
+                  onTap: () => showCompanySwitcher(context, ref),
                 ),
               ),
-            ),
-          ),
-        const SectionHeader('Workspace'),
+            if (sync != null)
+              ListenableBuilder(
+                listenable: sync,
+                builder: (context, _) => MenuRow(
+                  key: const Key('more-account'),
+                  icon: syncIcon(sync),
+                  color: syncColor(sync),
+                  title: sync.signedIn ? (sync.email ?? 'Your account') : 'Sign in',
+                  subtitle: sync.signedIn ? '${syncShortLabel(sync)} · account and sign out' : syncSummary(sync),
+                  onTap: () => showAccountMenu(context),
+                ),
+              ),
+          ]),
+        ),
+        gap,
         FadeSlideIn(
           index: 1,
-          child: AutoGrid(
-            minItemWidth: 100,
-            spacing: Space.sm,
-            children: [
-              for (final (s, c) in [
-                (AppSection.items, AppColors.violet),
-                (AppSection.purchases, AppColors.negative),
-                (AppSection.cashBank, AppColors.accent),
-                (AppSection.reports, AppColors.brand),
-                (AppSection.settings, AppColors.inkSoft),
-              ])
-                ActionTile(icon: s.selectedIcon, color: c, label: s.label, onTap: () => goSection(context, s)),
-              ActionTile(
-                icon: Icons.cloud_sync_rounded,
-                color: AppColors.sky,
-                label: 'Backup',
-                onTap: () => push(context, const BackupScreen()),
-              ),
-            ],
-          ),
+          child: PhoneCard(title: 'Buy and stock', children: [
+            section(AppSection.purchases, AppColors.negative, 'Bills, payments out, orders and expenses'),
+            section(AppSection.items, AppColors.violet, 'Products, services and stock'),
+          ]),
         ),
-        const SectionHeader('Sales documents'),
+        gap,
         FadeSlideIn(
           index: 2,
-          child: Panel(
-            padding: const EdgeInsets.symmetric(vertical: Space.xs),
-            child: Column(
-              children: [
-                docRow(TxnType.saleInvoice, 'Sale invoices'),
-                docRow(TxnType.paymentIn, 'Payments in'),
-                docRow(TxnType.estimate, 'Estimates and quotations'),
-                docRow(TxnType.deliveryChallan, 'Delivery challans'),
-                docRow(TxnType.saleReturn, 'Credit notes'),
-              ],
+          child: PhoneCard(title: 'Money and reports', children: [
+            section(AppSection.cashBank, AppColors.accent, 'Cash in hand, bank accounts and cheques'),
+            section(AppSection.reports, AppColors.brand, 'Profit and loss, GST returns, day book'),
+            MenuRow(
+              key: const Key('more-backup'),
+              title: 'Backup',
+              subtitle: 'Save a copy or restore your books',
+              icon: Icons.cloud_sync_rounded,
+              color: AppColors.sky,
+              onTap: () => push(context, const BackupScreen()),
             ),
-          ),
+          ]),
         ),
-        const SectionHeader('Purchase and money'),
+        gap,
         FadeSlideIn(
           index: 3,
-          child: Panel(
-            padding: const EdgeInsets.symmetric(vertical: Space.xs),
-            child: Column(
-              children: [
-                docRow(TxnType.purchaseBill, 'Purchase bills'),
-                docRow(TxnType.paymentOut, 'Payments out'),
-                docRow(TxnType.purchaseOrder, 'Purchase orders'),
-                docRow(TxnType.purchaseReturn, 'Debit notes'),
-                docRow(TxnType.expense, 'Expenses'),
-                docRow(TxnType.otherIncome, 'Other income'),
-              ],
-            ),
-          ),
+          child: PhoneCard(title: 'Sales documents', children: [
+            docRow(TxnType.saleInvoice, 'Sale invoices'),
+            docRow(TxnType.paymentIn, 'Payments in'),
+            docRow(TxnType.estimate, 'Estimates and quotations'),
+            docRow(TxnType.deliveryChallan, 'Delivery challans'),
+            docRow(TxnType.saleReturn, 'Credit notes'),
+          ]),
+        ),
+        gap,
+        FadeSlideIn(
+          index: 4,
+          child: PhoneCard(title: 'Purchase and money', children: [
+            docRow(TxnType.purchaseBill, 'Purchase bills'),
+            docRow(TxnType.paymentOut, 'Payments out'),
+            docRow(TxnType.purchaseOrder, 'Purchase orders'),
+            docRow(TxnType.purchaseReturn, 'Debit notes'),
+            docRow(TxnType.expense, 'Expenses'),
+            docRow(TxnType.otherIncome, 'Other income'),
+          ]),
         ),
       ],
     );

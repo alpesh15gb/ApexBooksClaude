@@ -523,17 +523,30 @@ class GstCalendar extends StatelessWidget {
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Text('GST calendar', style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-          const Spacer(),
+          Expanded(
+            child: Text('GST calendar',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+          ),
           TextButton(onPressed: () => goSection(context, AppSection.reports), child: const Text('Returns')),
         ]),
         const SizedBox(height: Space.sm),
-        Row(children: [
-          for (var i = 0; i < s.gstDue.length; i++) ...[
-            if (i > 0) const SizedBox(width: Space.md),
-            Expanded(child: _DueTile(d: s.gstDue[i])),
-          ],
-        ]),
+        if (isPhone(context))
+          // One tile per row: two side by side don't fit at 360 px.
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (var i = 0; i < s.gstDue.length; i++) ...[
+              if (i > 0) const SizedBox(height: Space.sm),
+              _DueTile(d: s.gstDue[i]),
+            ],
+          ])
+        else
+          Row(children: [
+            for (var i = 0; i < s.gstDue.length; i++) ...[
+              if (i > 0) const SizedBox(width: Space.md),
+              Expanded(child: _DueTile(d: s.gstDue[i])),
+            ],
+          ]),
       ]),
     );
   }
@@ -577,10 +590,16 @@ class _DueTile extends StatelessWidget {
         const SizedBox(width: Space.md),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(d.title, style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+            Text(d.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
             Text('For ${d.period}', maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
             const SizedBox(height: 2),
-            Text(when, style: context.tt.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w700)),
+            Text(when,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.tt.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w700)),
           ]),
         ),
       ]),

@@ -5,6 +5,7 @@ import '../../app/sections.dart';
 import '../../data/insights.dart';
 import '../../data/providers.dart';
 import '../../data/txn_type.dart';
+import '../home/phone_rows.dart';
 import '../../ui/ui.dart';
 import '../nav.dart';
 import '../transactions/txn_list_screen.dart';
@@ -282,6 +283,40 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
       );
     }
 
+    // Phones: one row per report, the GST due date as a chip, and pinning
+    // from a long press so the row keeps one tap target.
+    final phone = isPhone(context);
+    Widget row(ReportDef r) {
+      final due = gstRegistered ? dues[r.title] : null;
+      final isPinned = pinned.contains(r.id);
+      return MenuRow(
+        key: ValueKey('report-${r.id}'),
+        title: r.title,
+        subtitle: r.description,
+        icon: r.icon,
+        color: r.color,
+        onTap: () => r.open(context),
+        onLongPress: () => showActionSheet(context, title: r.title, actions: [
+          SheetAction(Icons.open_in_new_rounded, 'Open', () => r.open(context)),
+          SheetAction(isPinned ? Icons.push_pin_outlined : Icons.push_pin_rounded, isPinned ? 'Unpin' : 'Pin to top',
+              () => _togglePin(pinned, r.id)),
+        ]),
+        trailing: due != null
+            ? StatusChip(due.daysLeft == 0 ? 'Due today' : 'Due in ${due.daysLeft}d',
+                tone: due.daysLeft <= 3
+                    ? StatusTone.danger
+                    : due.daysLeft <= 7
+                        ? StatusTone.warning
+                        : StatusTone.success)
+            : isPinned
+                ? const Padding(
+                    padding: EdgeInsets.all(Space.xs),
+                    child: Icon(Icons.push_pin_rounded, size: 18, color: AppColors.warning),
+                  )
+                : null,
+      );
+    }
+
     var index = 0;
     final children = <Widget>[
       if (favs.isNotEmpty) ...[
@@ -303,13 +338,27 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
           ),
         ),
       ],
-      for (final g in groups.entries) ...[
-        SectionHeader(g.key, subtitle: g.key == 'GST returns' && !gstRegistered ? 'Add your GSTIN in settings to use these' : null),
-        FadeSlideIn(
-          index: index++,
-          child: AutoGrid(minItemWidth: 300, maxColumns: 3, children: [for (final r in g.value) card(r)]),
-        ),
-      ],
+      for (final g in groups.entries)
+        if (phone) ...[
+          const SizedBox(height: Space.lg),
+          FadeSlideIn(
+            index: index++,
+            child: PhoneCard(title: g.key, children: [
+              if (g.key == 'GST returns' && !gstRegistered)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(kPhonePad, Space.md, kPhonePad, Space.md),
+                  child: Text('Add your GSTIN in settings to use these', style: context.tt.bodySmall),
+                ),
+              for (final r in g.value) row(r),
+            ]),
+          ),
+        ] else ...[
+          SectionHeader(g.key, subtitle: g.key == 'GST returns' && !gstRegistered ? 'Add your GSTIN in settings to use these' : null),
+          FadeSlideIn(
+            index: index++,
+            child: AutoGrid(minItemWidth: 300, maxColumns: 3, children: [for (final r in g.value) card(r)]),
+          ),
+        ],
       if (shown.isEmpty)
         Padding(
           padding: const EdgeInsets.only(top: Space.xxxl),
@@ -323,7 +372,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
     return AppPage(
       title: 'Reports',
-      subtitle: '${reportCatalog.length} reports · export any of them as PDF or CSV',
+      subtitle: phone ? null : '${reportCatalog.length} reports · export any of them as PDF or CSV',
       toolbar: SearchPill(hint: 'Search reports', onChanged: (v) => setState(() => _query = v.trim())),
       children: children,
     );

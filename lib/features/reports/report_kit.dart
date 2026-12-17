@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -84,9 +86,92 @@ class _ReportPageState extends ConsumerState<ReportPage> {
   static String _stamp(DateTime d) =>
       '${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}';
 
+  Future<void> _pickPeriod() async {
+    final picked = await showChoiceSheet<PeriodPreset>(
+      context,
+      title: 'Period',
+      selected: _period.preset,
+      options: [
+        for (final p in PeriodChips._presets)
+          ChoiceOption(
+            p,
+            PeriodChips._short(p),
+            subtitle: p == PeriodPreset.custom ? 'Pick a start and end date' : Period.of(p).rangeText,
+            icon: p == PeriodPreset.custom ? Icons.date_range_rounded : null,
+          ),
+      ],
+    );
+    if (picked == null || !mounted) return;
+    if (picked != PeriodPreset.custom) return setState(() => _period = Period.of(picked));
+    final range = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2015),
+      lastDate: DateTime(2100),
+      initialDateRange: DateTimeRange(start: _period.from, end: _period.to),
+    );
+    if (range != null && mounted) {
+      setState(() => _period = Period.of(PeriodPreset.custom, from: range.start, to: range.end));
+    }
+  }
+
+  void _share(ReportData data) => showActionSheet(context, title: 'Share ${widget.title}', actions: [
+        SheetAction(Icons.picture_as_pdf_outlined, 'Share PDF', () => _export(data, _Export.pdf)),
+        SheetAction(Icons.table_view_outlined, 'Share CSV', () => _export(data, _Export.csv)),
+      ]);
+
+  /// Phones: plain title, Share in the app bar, and the period as one row
+  /// that opens a choice sheet instead of a strip of chips.
+  Widget _phone(BuildContext context, AsyncValue<ReportData> data) => Scaffold(
+        appBar: AppBar(
+          titleSpacing: Navigator.of(context).canPop() ? 0 : kPhonePad,
+          title: Text(widget.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+          actions: [
+            if (widget.csv != null && data.value != null)
+              IconButton(
+                key: const Key('report-share'),
+                tooltip: 'Share',
+                icon: const Icon(Icons.ios_share_rounded),
+                onPressed: () => _share(data.value!),
+              ),
+            const SizedBox(width: Space.xs),
+          ],
+        ),
+        body: Column(children: [
+          if (widget.usePeriod)
+            Padding(
+              padding: const EdgeInsets.only(bottom: Space.sm),
+              child: Material(
+                color: context.panel,
+                child: FieldTile(
+                  key: const Key('report-period'),
+                  label: 'Period',
+                  value: PeriodChips._short(_period.preset),
+                  caption: _period.rangeText,
+                  icon: Icons.expand_more_rounded,
+                  leading: Icon(Icons.calendar_month_rounded, color: context.cs.primary),
+                  onTap: _pickPeriod,
+                ),
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.sm),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('As on ${dateFmt(DateTime.now())}', style: context.tt.bodySmall),
+              ),
+            ),
+          Expanded(child: AsyncBody(value: data, builder: (d) => widget.builder(context, d, _period))),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     final data = ref.watch(reportDataProvider);
+    if (isPhone(context)) return _phone(context, data);
     return Scaffold(
       appBar: AppBar(
         titleSpacing: Navigator.of(context).canPop() ? 0 : Space.lg,
@@ -221,7 +306,8 @@ class ReportList extends StatelessWidget {
     final view = CustomScrollView(
       slivers: [
         for (final c in top) box(Padding(padding: const EdgeInsets.only(bottom: Space.md), child: c)),
-        if (table != null) SliverPadding(padding: pad, sliver: table!.sliver(context)),
+        if (table != null && table!.scrollsSideways(context)) box(table!),
+        if (table != null && !table!.scrollsSideways(context)) SliverPadding(padding: pad, sliver: table!.sliver(context)),
         for (final c in after) box(Padding(padding: const EdgeInsets.only(top: Space.md), child: c)),
         const SliverToBoxAdapter(child: SizedBox(height: Space.xxxl + 40)),
       ],
@@ -239,7 +325,30 @@ class StatStrip extends StatelessWidget {
   final List<(String, double, Color?)> stats;
 
   @override
-  Widget build(BuildContext context) => AutoGrid(
+  Widget build(BuildContext context) {
+    if (isPhone(context)) {
+      // Phones: one card of label / amount lines instead of a grid of tiles.
+      return Panel(
+        padding: const EdgeInsets.symmetric(vertical: Space.sm),
+        child: Column(children: [
+          for (final s in stats)
+            AmountLine(
+              s.$1,
+              inr(s.$2),
+              color: s.$3,
+              trailing: s.$3 == null
+                  ? null
+                  : Text(inr(s.$2),
+                      style: context.tt.bodyMedium?.copyWith(
+                          fontSize: 15, fontWeight: FontWeight.w700, fontFeatures: tabular, color: s.$3)),
+            ),
+        ]),
+      );
+    }
+    return _grid(context);
+  }
+
+  Widget _grid(BuildContext context) => AutoGrid(
         minItemWidth: 150,
         maxColumns: stats.length.clamp(1, 4),
         spacing: Space.md,
@@ -444,15 +553,40 @@ class ReportTable extends StatelessWidget {
         child: _line(context, footer!, foot: true),
       );
 
+  /// Width a column needs per unit of flex before a phone table scrolls.
+  static const _phoneFlexWidth = 46.0;
+
+  double get _minWidth => columns.fold<int>(0, (a, c) => a + c.flex) * _phoneFlexWidth;
+
+  /// True on phones for tables with more than three columns: they keep their
+  /// columns readable and scroll sideways inside the card.
+  bool scrollsSideways(BuildContext context) => isPhone(context) && columns.length > 3;
+
+  Widget _body(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _header(context),
+        for (var r = 0; r < rows.length; r++) _row(context, r),
+        if (footer != null) _footer(context),
+      ]);
+
   @override
-  Widget build(BuildContext context) => Panel(
-        padding: EdgeInsets.zero,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _header(context),
-          for (var r = 0; r < rows.length; r++) _row(context, r),
-          if (footer != null) _footer(context),
-        ]),
-      );
+  Widget build(BuildContext context) {
+    if (!scrollsSideways(context)) return Panel(padding: EdgeInsets.zero, child: _body(context));
+    return Panel(
+      padding: EdgeInsets.zero,
+      child: LayoutBuilder(builder: (context, box) {
+        final width = math.max(box.maxWidth, _minWidth);
+        if (width <= box.maxWidth) return _body(context);
+        return ClipRRect(
+          borderRadius: const BorderRadius.all(_radius),
+          child: SingleChildScrollView(
+            key: const Key('report-table-scroll'),
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(width: width, child: _body(context)),
+          ),
+        );
+      }),
+    );
+  }
 
   /// The table as slivers with a pinned header.
   Widget sliver(BuildContext context) => DecoratedSliver(

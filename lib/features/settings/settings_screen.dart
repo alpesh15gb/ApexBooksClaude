@@ -90,6 +90,7 @@ class _SettingsBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final b = business;
     final wide = isWide(context);
+    final phone = isPhone(context);
     final template = InvoiceTemplate.fromSettings(settings);
     final last = lastBackupAt(settings);
     final backup = backupStatus(last, DateTime.now());
@@ -102,6 +103,29 @@ class _SettingsBody extends ConsumerWidget {
       icon: Icons.receipt_long_rounded,
       color: AppColors.brand,
       children: [
+        // Phones: the format is one row that opens the picker in a sheet, so
+        // the switches below stay within reach.
+        if (phone) ...[
+          _TileRow(
+            key: const Key('print-format'),
+            icon: Icons.description_rounded,
+            title: 'Print format',
+            subtitle: '${template.label} · for every document you print or share',
+            onTap: () => _showFormats(context, ref, b.name),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: Space.xxl + Space.sm),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const Key('preview-formats'),
+                onPressed: () => push(context, const DocPreviewScreen()),
+                icon: const Icon(Icons.visibility_rounded),
+                label: const Text('Preview with your details'),
+              ),
+            ),
+          ),
+        ] else
         Padding(
           padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, Space.md),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -393,7 +417,9 @@ class _SettingsBody extends ConsumerWidget {
       ],
     );
 
-    final hero = _ProfileHero(business: b, onEdit: () => push(context, BusinessFormScreen(initial: b)));
+    final hero = phone
+        ? _ProfileRow(business: b, onEdit: () => push(context, BusinessFormScreen(initial: b)))
+        : _ProfileHero(business: b, onEdit: () => push(context, BusinessFormScreen(initial: b)));
     final left = [invoices, sharing];
     final right = [?account, appearance, stock, data, about];
     Widget column(List<Widget> groups, int offset) => Column(children: [
@@ -405,7 +431,7 @@ class _SettingsBody extends ConsumerWidget {
 
     return AppPage(
       title: 'Settings',
-      subtitle: 'Make ApexBooks yours',
+      subtitle: phone ? null : 'Make ApexBooks yours',
       maxWidth: 1080,
       children: [
         FadeSlideIn(child: hero),
@@ -423,6 +449,35 @@ class _SettingsBody extends ConsumerWidget {
   }
 
   // ---------------------------------------------------------------- dialogs
+
+  Future<void> _showFormats(BuildContext context, WidgetRef ref, String businessName) => showModalBottomSheet<void>(
+        context: context,
+        useRootNavigator: true,
+        isScrollControlled: true,
+        showDragHandle: true,
+        useSafeArea: true,
+        builder: (ctx) => Consumer(builder: (ctx, ref, _) {
+          final t = InvoiceTemplate.fromSettings(ref.watch(settingsMapProvider).value ?? settings);
+          return ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.85),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.xl),
+              children: [
+                Text('Print format', style: ctx.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text('${t.label}: ${t.description}.', style: ctx.tt.bodySmall),
+                const SizedBox(height: Space.md),
+                InvoiceTemplatePicker(
+                  selected: t,
+                  businessName: businessName,
+                  onChanged: (v) => _set(ref, invoiceTemplateKey, v.name),
+                ),
+              ],
+            ),
+          );
+        }),
+      );
 
   Future<void> _showPrefixes(BuildContext context, WidgetRef ref) => showModalBottomSheet<void>(
         context: context,
@@ -643,6 +698,59 @@ class _ProfileHero extends StatelessWidget {
             icon: const Icon(Icons.edit_rounded, size: 16),
             label: const Text('Edit'),
           ),
+      ]),
+    );
+  }
+}
+
+/// Phones: the business as one compact row with how complete the profile is.
+class _ProfileRow extends StatelessWidget {
+  const _ProfileRow({required this.business, required this.onEdit});
+  final BusinessProfile business;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = business;
+    final (done, total) = profileCompleteness(b);
+    return Panel(
+      key: const Key('settings-profile'),
+      onTap: onEdit,
+      padding: const EdgeInsets.fromLTRB(kPhonePad, Space.md, Space.sm, Space.md),
+      child: Row(children: [
+        InitialsAvatar(b.name.trim().isEmpty ? 'A' : b.name, radius: 24),
+        const SizedBox(width: Space.md),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(b.name.isEmpty ? 'Your business' : b.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            Text(b.isGstRegistered ? 'GSTIN ${b.gstin}' : 'Not GST registered',
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
+            const SizedBox(height: Space.sm),
+            Row(children: [
+              SizedBox(
+                width: 56,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(Radii.pill),
+                  child: LinearProgressIndicator(value: done / total, minHeight: 5),
+                ),
+              ),
+              const SizedBox(width: Space.sm),
+              Flexible(
+                child: Text(done == total ? 'Profile complete' : 'Profile $done of $total complete',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant)),
+              ),
+            ]),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(Space.xs),
+          child: Icon(Icons.chevron_right_rounded, color: context.cs.onSurfaceVariant),
+        ),
       ]),
     );
   }
@@ -873,8 +981,13 @@ class _ThemeCard extends StatelessWidget {
             Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               Icon(icon, size: 16, color: selected ? context.cs.primary : context.cs.onSurfaceVariant),
               const SizedBox(width: 4),
-              Text(label,
-                  style: context.tt.labelLarge?.copyWith(color: selected ? context.cs.primary : context.cs.onSurface)),
+              Flexible(
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        context.tt.labelLarge?.copyWith(color: selected ? context.cs.primary : context.cs.onSurface)),
+              ),
             ]),
           ]),
         ),
