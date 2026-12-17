@@ -823,12 +823,16 @@ class _SwitchRow extends StatelessWidget {
   final ValueChanged<bool>? onChanged;
 
   @override
-  Widget build(BuildContext context) => _TileRow(
-        icon: icon,
-        title: title,
-        subtitle: subtitle,
-        onTap: onChanged == null ? null : () => onChanged!(!value),
-        trailing: Switch(value: value, onChanged: onChanged),
+  // One node per row for screen readers. Without it a switched-off-for-now
+  // row passes its "disabled" state up to the whole page.
+  Widget build(BuildContext context) => MergeSemantics(
+        child: _TileRow(
+          icon: icon,
+          title: title,
+          subtitle: subtitle,
+          onTap: onChanged == null ? null : () => onChanged!(!value),
+          trailing: Switch(value: value, onChanged: onChanged),
+        ),
       );
 }
 

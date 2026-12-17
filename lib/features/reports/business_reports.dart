@@ -854,6 +854,7 @@ class ProfitLossReport extends StatelessWidget {
             ['Add: other charges on invoices', n2(pl.otherCharges)],
             ['Net sales', n2(pl.netSales)],
             ['Cost of goods sold', n2(pl.costOfGoodsSold)],
+            ['Services and non-stock purchases', n2(pl.directCosts)],
             ['Gross profit', n2(pl.grossProfit)],
             for (final e in pl.expenses.entries) ['Expense: ${e.key}', n2(e.value)],
             for (final e in pl.otherIncome.entries) ['Other income: ${e.key}', n2(e.value)],
@@ -889,6 +890,7 @@ class ProfitLossReport extends StatelessWidget {
           final waterfall = [
             ('Net sales', pl.netSales, AppColors.brand),
             ('Cost of goods', pl.costOfGoodsSold, AppColors.warning),
+            if (pl.directCosts != 0) ('Other purchases', pl.directCosts, AppColors.warning),
             ('Expenses', pl.totalExpenses, AppColors.negative),
             if (pl.totalOtherIncome != 0) ('Other income', pl.totalOtherIncome, AppColors.accent),
             (good ? 'Net profit' : 'Net loss', profit.abs(), good ? AppColors.positive : AppColors.negative),
@@ -985,8 +987,10 @@ class ProfitLossReport extends StatelessWidget {
                   if (pl.saleReturns != 0) StatementRow('Sale returns', pl.saleReturns, minus: true, indent: true),
                   if (pl.otherCharges != 0) StatementRow('Other charges on invoices', pl.otherCharges, indent: true),
                   StatementRow('Net sales', pl.netSales, strong: true),
-                  _StatementHead('Cost of goods sold'),
+                  _StatementHead('Direct costs'),
                   StatementRow('Items sold at purchase price', pl.costOfGoodsSold, minus: true, indent: true),
+                  if (pl.directCosts != 0)
+                    StatementRow('Services and non-stock purchases', pl.directCosts, minus: true, indent: true),
                   StatementRow('Gross profit', pl.grossProfit, strong: true),
                   if (pl.expenses.isNotEmpty) ...[
                     _StatementHead('Expenses'),
@@ -1003,6 +1007,8 @@ class ProfitLossReport extends StatelessWidget {
                 ]),
               ),
               ReportNote('Amounts exclude GST. Cost of goods sold uses each item\'s current purchase price. '
+                  'Services and lines without a saved item count as a cost on the bill date; '
+                  'stock counts when it is sold. '
                   'Purchases in this period: ${inr(pl.purchases)}.'),
             ],
           );

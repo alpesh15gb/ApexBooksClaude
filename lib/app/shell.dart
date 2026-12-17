@@ -66,11 +66,19 @@ class _AppShellState extends ConsumerState<AppShell> {
     };
   }
 
-  Widget _sectionNavigator(AppSection s) => Navigator(
-        key: _navKeys[s],
-        onGenerateRoute: (_) => PageRouteBuilder(
-          pageBuilder: (_, _, _) => s.build(),
-          transitionDuration: Duration.zero,
+  // The Semantics node keeps the section in one place in the accessibility
+  // tree. Without it, opening a suggestion list regroups the tree around the
+  // whole section; on the web that moves the browser's text box, which then
+  // loses the keyboard focus while the user is typing.
+  Widget _sectionNavigator(AppSection s) => Semantics(
+        container: true,
+        explicitChildNodes: true,
+        child: Navigator(
+          key: _navKeys[s],
+          onGenerateRoute: (_) => PageRouteBuilder(
+            pageBuilder: (_, _, _) => s.build(),
+            transitionDuration: Duration.zero,
+          ),
         ),
       );
 
