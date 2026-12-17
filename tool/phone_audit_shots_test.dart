@@ -5,12 +5,14 @@ import 'dart:io';
 
 import 'package:apexbooks/app/create_sheet.dart';
 import 'package:apexbooks/app/more_screen.dart';
+import 'package:apexbooks/data/business.dart';
 import 'package:apexbooks/data/txn_type.dart';
 import 'package:apexbooks/features/cashbank/cash_bank_screen.dart';
 import 'package:apexbooks/features/items/item_detail_screen.dart';
 import 'package:apexbooks/features/items/item_form_screen.dart';
 import 'package:apexbooks/features/items/item_list_screen.dart';
 import 'package:apexbooks/features/nav.dart';
+import 'package:apexbooks/features/onboarding/business_form_screen.dart';
 import 'package:apexbooks/features/parties/party_detail_screen.dart';
 import 'package:apexbooks/features/parties/party_form_screen.dart';
 import 'package:apexbooks/features/parties/party_list_screen.dart';
@@ -118,9 +120,25 @@ void main() {
         ('42-gstr3b', const Gstr3bScreen()),
         ('43-gstr1', const Gstr1Screen()),
         ('44-day-book', const DayBookReport()),
+        ('45-sales-report', const RegisterReport(side: TxnSide.sale)),
+        ('46-party-balances', const PartyBalancesReport()),
+        ('47-stock-summary', const StockSummaryReport()),
+        ('48-cash-flow', const CashFlowReport()),
         ('50-settings', const SettingsScreen()),
         ('51-backup', const BackupScreen()),
         ('52-more', const MoreScreen()),
+        (
+          '53-business-profile',
+          const BusinessFormScreen(
+            initial: BusinessProfile(
+              name: 'Shree Traders',
+              gstin: '27AAPFU0939F1ZV',
+              stateCode: '27',
+              phone: '9820012345',
+              address: '12 Market Road, Pune',
+            ),
+          ),
+        ),
       ];
       for (final (n, w) in screens) {
         await open(n, w);

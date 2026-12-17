@@ -5,7 +5,6 @@ import '../../app/sections.dart';
 import '../../data/insights.dart';
 import '../../data/providers.dart';
 import '../../data/txn_type.dart';
-import '../home/phone_rows.dart';
 import '../../ui/ui.dart';
 import '../nav.dart';
 import '../transactions/txn_list_screen.dart';

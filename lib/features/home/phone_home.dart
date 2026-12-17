@@ -17,7 +17,6 @@ import '../reports/business_reports.dart';
 import '../sales/sales_logic.dart';
 import '../transactions/txn_list_screen.dart';
 import '../transactions/txn_tile.dart';
-import 'phone_rows.dart';
 
 // The home screen on phones (below 840 px): short greeting, a compact
 // sales card, quick create, what you're owed and owe, what needs attention

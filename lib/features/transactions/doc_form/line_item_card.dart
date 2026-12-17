@@ -7,20 +7,22 @@ import '../doc_draft.dart';
 
 /// One line of a document on phones: name, quantity × price, discount and
 /// GST, the line amount and a quantity stepper. Tap opens the line editor
-/// ([showLineEditor]); swipe left removes it when [onRemove] is set.
+/// ([showLineEditor]); swipe left removes it when [onRemove] is set. With no
+/// [onTap], [onQty] or [onRemove] the card is read-only, as on a detail screen.
 class LineItemCard extends StatelessWidget {
   const LineItemCard({
     super.key,
     required this.line,
     required this.interState,
-    required this.onTap,
+    this.onTap,
     this.onQty,
     this.onRemove,
   });
 
   final LineDraft line;
   final bool interState;
-  final VoidCallback onTap;
+  /// Opens the line editor; null makes the card read-only (no ripple).
+  final VoidCallback? onTap;
 
   /// Quantity stepper; hidden when null.
   final ValueChanged<double>? onQty;

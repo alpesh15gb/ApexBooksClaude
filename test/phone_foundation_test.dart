@@ -7,13 +7,14 @@ import 'package:apexbooks/data/db.dart';
 import 'package:apexbooks/data/providers.dart';
 import 'package:apexbooks/data/repos.dart';
 import 'package:apexbooks/data/txn_type.dart';
+import 'package:apexbooks/features/transactions/doc_draft.dart';
 import 'package:apexbooks/features/transactions/doc_form/line_item_card.dart';
 import 'package:apexbooks/features/transactions/txn_detail_screen.dart';
 import 'package:apexbooks/features/transactions/txn_form_screen.dart';
 import 'package:apexbooks/ui/components.dart';
 import 'package:apexbooks/ui/motion.dart';
 import 'package:apexbooks/ui/phone.dart';
-import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:drift/drift.dart' hide Column, isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -311,5 +312,30 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await db.close();
+  });
+
+  testWidgets('action labels wrap to two lines and item cards can be read-only', (tester) async {
+    setPhone(tester);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: Scaffold(
+        body: Column(children: [
+          ActionStrip(actions: [
+            SheetAction(Icons.chat_rounded, 'WhatsApp', () {}),
+            SheetAction(Icons.picture_as_pdf_rounded, 'PDF', () {}),
+            SheetAction(Icons.print_rounded, 'Print', () {}),
+            SheetAction(Icons.payments_rounded, 'Record payment', () {}),
+          ]),
+          LineItemCard(line: LineDraft(name: 'Steel bottle', qty: 2, rate: 500, taxRate: 18), interState: true),
+        ]),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.widget<Text>(find.text('Record payment')).maxLines, 2);
+    final ink = tester.widget<InkWell>(find.descendant(of: find.byType(LineItemCard), matching: find.byType(InkWell)));
+    expect(ink.onTap, isNull);
+    expect(find.byType(QtyStepper), findsNothing);
+    expect(find.byType(Dismissible), findsNothing);
   });
 }

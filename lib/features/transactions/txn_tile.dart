@@ -112,18 +112,8 @@ class TxnTile extends StatelessWidget {
   }
 }
 
-/// Colour family of a document status on phones (see the status colour
-/// table in docs/MOBILE.md).
-StatusTone docTone(DocStatus s) => switch (s) {
-      DocStatus.paid => StatusTone.success,
-      DocStatus.partial => StatusTone.warning,
-      DocStatus.unpaid => StatusTone.info,
-      DocStatus.overdue => StatusTone.danger,
-      DocStatus.open => StatusTone.info,
-      DocStatus.converted => StatusTone.neutral,
-      DocStatus.cancelled => StatusTone.neutral,
-      DocStatus.done => StatusTone.neutral,
-    };
+/// Colour family of a document status on phones; same as the kit's [toneFor].
+StatusTone docTone(DocStatus s) => toneFor(s);
 
 /// Phone status label for a document, or null when it has none worth
 /// showing (payments and expenses are simply recorded).

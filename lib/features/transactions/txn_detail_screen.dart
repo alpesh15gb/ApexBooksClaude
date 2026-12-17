@@ -806,7 +806,7 @@ class _PhoneDetail extends ConsumerWidget {
         SheetAction(Icons.print_rounded, 'Print', () => guarded(context, () => printDoc(ref, doc)),
             color: AppColors.sky),
       if (canPay)
-        SheetAction(Icons.payments_rounded, purchase ? 'Pay' : 'Payment',
+        SheetAction(Icons.payments_rounded, purchase ? 'Pay' : 'Record payment',
             () => recordPaymentFor(context, doc, due),
             color: AppColors.positive)
       else if (canConvert)
@@ -871,9 +871,7 @@ class _PhoneDetail extends ConsumerWidget {
               title: '${doc.lines.length} ${doc.lines.length == 1 ? 'item' : 'items'}',
               children: [
                 for (final l in doc.lines)
-                  IgnorePointer(
-                    child: LineItemCard(line: LineDraft.fromLine(l), interState: t.interState, onTap: () {}),
-                  ),
+                  LineItemCard(line: LineDraft.fromLine(l), interState: t.interState),
               ],
             ),
             _PhoneSummary(doc: doc, due: due),

@@ -162,7 +162,7 @@ void main() {
       expect(find.text('WhatsApp'), findsOneWidget);
       expect(find.textContaining('PDF'), findsWidgets);
       expect(find.text('Print'), findsOneWidget);
-      expect(find.text('Payment'), findsOneWidget);
+      expect(find.text('Record payment'), findsOneWidget);
       // Old gradient hero and scrolling action row are desktop only.
       expect(find.byType(HeroCard), findsNothing);
 
@@ -189,7 +189,7 @@ void main() {
       final ids = await seed(db);
       await pumpPhone(tester, db, TxnDetailScreen(txnId: ids.inv2), dark: true);
       expect(find.widgetWithText(StatusChip, 'Paid'), findsOneWidget);
-      expect(find.text('Payment'), findsNothing);
+      expect(find.text('Record payment'), findsNothing);
       await pumpPhone(tester, db, TxnDetailScreen(txnId: ids.inv1), textScale: 1.3);
       expect(find.byType(ActionStrip), findsOneWidget);
       await done(tester, db);

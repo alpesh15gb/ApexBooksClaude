@@ -7,7 +7,6 @@ import '../data/txn_type.dart';
 import '../features/account/account_menu.dart';
 import '../features/account/sign_in_screen.dart';
 import '../features/companies/company_switcher.dart';
-import '../features/home/phone_rows.dart';
 import '../features/nav.dart';
 import '../features/purchases/purchase_logic.dart';
 import '../features/purchases/purchases_home.dart';

@@ -175,8 +175,8 @@ void main() {
       expect(find.textContaining('INV1'), findsWidgets);
       expect(find.textContaining('IGST'), findsWidgets);
       expect(find.text('Kaveri Stores'), findsWidgets);
-      // Phone width: the action strip says "Payment".
-      expect(find.text('Payment'), findsWidgets);
+      // Phone width: the action strip says "Record payment".
+      expect(find.text('Record payment'), findsWidgets);
       await tester.pumpWidget(const SizedBox());
       await db.close();
     });
