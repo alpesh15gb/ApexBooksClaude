@@ -15,6 +15,7 @@ import '../sharing/share_actions.dart';
 import '../sales/sales_logic.dart';
 import 'doc_form/doc_frame.dart';
 import 'doc_form/party_field.dart';
+import 'pickers.dart' show showPartyPicker;
 import 'txn_form_screen.dart' show formTitle;
 
 /// Payment In (from customers) or Payment Out (to suppliers).
@@ -24,6 +25,12 @@ import 'txn_form_screen.dart' show formTitle;
 /// (oldest first, the way the books do it) across the page, payment type
 /// and description bottom left, the amount bottom right. After saving, a
 /// receipt can go out on WhatsApp.
+///
+/// On a phone the same form is a single column: the party as a tile, the
+/// amount with quick "full due" chips, receipt number and date, where the
+/// money went and how, then "Settle invoices": the open invoices oldest
+/// first, each with a switch. Turning a switch on sets the amount to clear
+/// everything up to that invoice, so the books still settle oldest first.
 class PaymentFormScreen extends ConsumerStatefulWidget {
   const PaymentFormScreen({super.key, required this.type, this.editId, this.partyId, this.amount, this.note});
 
@@ -63,6 +70,13 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
   String _mode = 'Cash';
   double _originalAmount = 0;
   int? _originalPartyId;
+  String _baseline = '';
+
+  String _signature() =>
+      '$_partyId|${_amount.text}|$_date|$_mode|$_accountId|${_ref.text}|${_notes.text}|$_prefix$_number';
+
+  /// Something changed since the form opened (asks before discarding).
+  bool get _dirty => !_saving && _signature() != _baseline;
 
   /// The saved amount of this payment that is already in the party balance.
   double get _alreadyCounted => _partyId != null && _partyId == _originalPartyId ? _originalAmount : 0;
@@ -122,6 +136,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
       _partyText.text = (await ref.read(partyRepoProvider).byId(_partyId!))?.name ?? '';
     }
     _showNotes = _notes.text.isNotEmpty;
+    _baseline = _signature();
     if (!mounted) return;
     setState(() => _loading = false);
     if (_partyId != null && widget.amount == null && !_editing) _amountFocus.requestFocus();
@@ -272,6 +287,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
         _amount.clear();
         _ref.clear();
         _notes.clear();
+        _baseline = _signature();
       });
       return;
     }
@@ -330,6 +346,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
         final party = _partyId == null ? null : s.partyById[_partyId];
         final after = _balanceAfter(s);
         final ready = _partyId != null && _value > 0 && !_saving;
+        if (isPhone(context)) return _phone(context, s, lines, plan, party, after, ready);
         return DocFrame(
           title: formTitle(type),
           type: type,
@@ -580,6 +597,298 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
           ]),
         ),
     ]);
+  }
+
+  // ------------------------------------------------------------ phone
+
+  Future<void> _phonePickParty() async {
+    final pick = await showPartyPicker(context, type: type);
+    if (pick?.partyId == null || !mounted) return;
+    final p = await ref.read(partyRepoProvider).byId(pick!.partyId!);
+    if (p != null && mounted) {
+      setState(() {
+        _partyId = p.id;
+        _partyText.text = p.name;
+      });
+    }
+  }
+
+  Future<void> _phoneEditNumber() async {
+    final prefix = TextEditingController(text: _prefix);
+    final number = TextEditingController(text: '$_number');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Receipt No'),
+        content: Row(children: [
+          Expanded(
+            child: TextField(controller: prefix, decoration: const InputDecoration(labelText: 'Prefix')),
+          ),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: TextField(
+              key: const Key('payment-number-phone'),
+              controller: number,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Number'),
+            ),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Done')),
+        ],
+      ),
+    );
+    final n = int.tryParse(number.text.trim());
+    if (ok == true && n != null && n > 0 && mounted) {
+      setState(() {
+        _prefix = prefix.text.trim();
+        _number = n;
+      });
+    }
+    prefix.dispose();
+    number.dispose();
+  }
+
+  Future<void> _phonePickDate() async {
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _date,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (d != null && mounted) setState(() => _date = d);
+  }
+
+  Future<void> _phonePickAccount(BooksSnapshot s) async {
+    final accounts = s.accounts;
+    final account = s.accountById[_accountId];
+    final id = await showChoiceSheet<int>(context,
+        title: _in ? 'Received in' : 'Paid from',
+        selected: account?.id,
+        options: [
+          for (final a in accounts)
+            ChoiceOption(a.id, a.name,
+                subtitle: inr(s.accountBalance[a.id] ?? 0),
+                icon: a.kind == 'cash' ? Icons.payments_outlined : Icons.account_balance_outlined),
+        ]);
+    if (id == null || !mounted) return;
+    final a = s.accountById[id];
+    if (a != null) _pickAccount(a);
+  }
+
+  Future<void> _phonePickMode(BooksSnapshot s) async {
+    final m = await showChoiceSheet<String>(context,
+        title: _in ? 'How did they pay?' : 'How did you pay?',
+        selected: _mode,
+        options: [for (final m in paymentModes) ChoiceOption(m, m, icon: modeIcon(m))]);
+    if (m != null && mounted) _pickMode(m, s);
+  }
+
+  /// Turning invoice [i] on pays everything up to and including it; turning
+  /// it off pays only what comes before it. Oldest first either way.
+  void _toggleSettle(List<double> dues, int i, bool on) {
+    if (on) return _setAmount(amountToClearThrough(dues, i));
+    if (i == 0) return setState(() => _amount.clear());
+    _setAmount(amountToClearThrough(dues, i - 1));
+  }
+
+  Widget _phone(BuildContext context, BooksSnapshot s, List<_DueLine> lines, AllocationPlan plan, Party? party,
+      double after, bool ready) {
+    final role = _in ? 'Customer' : 'Supplier';
+    final account = s.accountById[_accountId];
+    final full = lines.fold<double>(0, (a, l) => a + l.due);
+    final dues = [for (final l in lines) l.due];
+    final color = _in ? AppColors.positive : AppColors.negative;
+    final showAfter = party != null && _value > 0;
+    return PhoneFormScaffold(
+      title: formTitle(type),
+      subtitle: _editing ? 'Editing $_prefix$_number' : null,
+      accent: colorFor(type),
+      confirmClose: () => _dirty,
+      bottomBar: PhoneActionBar(
+        amount: inr(_value),
+        caption: showAfter ? _afterText(after) : (_in ? 'Amount received' : 'Amount paid'),
+        captionColor: showAfter ? balanceColor(context, after) : null,
+        busy: _saving,
+        secondary: BarButton('WhatsApp', ready ? () => _save(s, share: true) : null,
+            icon: Icons.chat_rounded, key: const Key('payment-share')),
+        primary: BarButton(_editing ? 'Save changes' : 'Save', _saving ? null : () => _save(s),
+            key: const Key('payment-save')),
+      ),
+      children: [
+        FormSection(title: role, children: [
+          if (party == null)
+            FieldTile(
+              key: const Key('pick-party'),
+              label: '$role *',
+              placeholder: _in ? 'Who paid you?' : 'Who did you pay?',
+              leading: IconBadge(Icons.person_add_alt_1_rounded, color: AppColors.brand, size: 40),
+              onTap: _phonePickParty,
+            )
+          else
+            InkWell(
+              key: const Key('pick-party'),
+              onTap: _phonePickParty,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(kPhonePad, 12, Space.sm, 12),
+                child: Row(children: [
+                  InitialsAvatar(party.name, radius: 20),
+                  const SizedBox(width: Space.md),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(party.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.tt.titleSmall?.copyWith(fontSize: 15.5, fontWeight: FontWeight.w700)),
+                      Text(balanceSentence(_balanceNow(s)),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.tt.bodySmall?.copyWith(
+                              color: balanceColor(context, _balanceNow(s)), fontWeight: FontWeight.w600)),
+                    ]),
+                  ),
+                  TextButton(onPressed: _phonePickParty, child: const Text('Change')),
+                ]),
+              ),
+            ),
+        ]),
+        FormSection(title: _in ? 'Amount received' : 'Amount paid', children: [
+          PhoneTextField(
+            label: 'Amount *',
+            controller: _amount,
+            fieldKey: const Key('payment-amount'),
+            prefixText: '₹ ',
+            hint: '0',
+            autofocus: party != null && widget.amount == null && !_editing,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: amountFormatters,
+            onChanged: (_) => setState(() {}),
+          ),
+          if (full > 0.009 || lines.length > 1)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
+              child: Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
+                if (full > 0.009)
+                  QuickChip(
+                      key: const Key('payment-full-due'),
+                      label: 'Full due ${inr(full)}',
+                      icon: Icons.done_all_rounded,
+                      onTap: () => _setAmount(full)),
+                if (lines.length > 1)
+                  QuickChip(
+                    label: 'Oldest ${inr(lines.first.due)}',
+                    icon: Icons.history_rounded,
+                    onTap: () => _setAmount(lines.first.due),
+                  ),
+              ]),
+            ),
+        ]),
+        FormSection(title: 'Details', children: [
+          Row(children: [
+            Expanded(
+              child: FieldTile(
+                key: const Key('payment-number'),
+                label: 'Receipt No',
+                value: '$_prefix$_number',
+                icon: Icons.edit_outlined,
+                onTap: _phoneEditNumber,
+              ),
+            ),
+            Expanded(
+              child: FieldTile(
+                key: const Key('payment-date'),
+                label: 'Date',
+                value: dateFmt(_date),
+                icon: Icons.calendar_today_outlined,
+                onTap: _phonePickDate,
+              ),
+            ),
+          ]),
+          if (s.accounts.isNotEmpty)
+            FieldTile(
+              key: const Key('payment-account'),
+              label: _in ? 'Received in' : 'Paid from',
+              value: account?.name,
+              caption: account == null ? null : 'Balance ${inr(s.accountBalance[account.id] ?? 0)}',
+              leading: Icon(account?.kind == 'cash' ? Icons.payments_outlined : Icons.account_balance_outlined,
+                  color: context.cs.onSurfaceVariant),
+              onTap: () => _phonePickAccount(s),
+            ),
+          FieldTile(
+            key: const Key('payment-mode'),
+            label: 'Mode',
+            value: _mode,
+            leading: Icon(modeIcon(_mode), color: context.cs.onSurfaceVariant),
+            onTap: () => _phonePickMode(s),
+          ),
+          if (_mode != 'Cash')
+            PhoneTextField(
+              label: switch (_mode) {
+                'Cheque' => 'Cheque No',
+                'Card' => 'Card last 4',
+                _ => 'Reference No',
+              },
+              hint: 'Optional',
+              controller: _ref,
+              fieldKey: const Key('payment-ref'),
+              onChanged: (_) => setState(() {}),
+            ),
+        ]),
+        if (lines.isNotEmpty)
+          FormSection(
+            title: _in ? 'Settle invoices' : 'Settle bills',
+            trailing: plan.cleared > 0
+                ? StatusChip('${plan.cleared} cleared', tone: StatusTone.success, icon: Icons.check_rounded)
+                : null,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(kPhonePad, Space.sm, kPhonePad, 0),
+                child: Text('Oldest first. Turn one on to pay everything up to it.',
+                    style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
+              ),
+              for (var i = 0; i < lines.length; i++)
+                SwitchTile(
+                  key: ValueKey('settle-row-$i'),
+                  switchKey: ValueKey('settle-$i'),
+                  title: '${lines[i].label} · ${inr(lines[i].due)}',
+                  subtitle: _settleStatus(lines[i], plan.rows[i]),
+                  value: plan.rows[i].clears && plan.rows[i].applied > 0.009,
+                  onChanged: (v) => _toggleSettle(dues, i, v),
+                ),
+              if (plan.advance > 0.009)
+                AmountLine('Kept as advance', inr(plan.advance), color: AppColors.accent),
+            ],
+          ),
+        FormSection(title: 'Note', children: [
+          PhoneTextField(
+            label: 'Description',
+            hint: 'Optional',
+            controller: _notes,
+            fieldKey: const Key('payment-notes'),
+            minLines: 1,
+            maxLines: 4,
+            textCapitalization: TextCapitalization.sentences,
+            onChanged: (_) => setState(() {}),
+          ),
+        ]),
+        if (showAfter)
+          FormSection(children: [
+            AmountLine(_in ? 'Received now' : 'Paid now', inr(_value), color: color),
+            AmountLine('Balance after', inr(after.abs()), strong: true, color: balanceColor(context, after)),
+          ]),
+        const SizedBox(height: Space.lg),
+      ],
+    );
+  }
+
+  String _settleStatus(_DueLine line, Allocation a) {
+    final when = dateFmt(line.date);
+    if (a.applied <= 0.009) return '$when · Not covered';
+    if (a.clears) return '$when · Cleared';
+    return '$when · ${inr(a.applied)} of ${inr(a.due)}, ${inr(a.remaining)} left';
   }
 }
 
