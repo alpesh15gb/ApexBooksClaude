@@ -10,6 +10,7 @@ import 'package:apexbooks/data/txn_type.dart';
 import 'package:apexbooks/features/transactions/doc_form/line_item_card.dart';
 import 'package:apexbooks/features/transactions/txn_detail_screen.dart';
 import 'package:apexbooks/features/transactions/txn_form_screen.dart';
+import 'package:apexbooks/ui/components.dart';
 import 'package:apexbooks/ui/motion.dart';
 import 'package:apexbooks/ui/phone.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -264,5 +265,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('phone-search')), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('list scaffold shows a standard empty illustration below a header and filter', (tester) async {
+    setPhone(tester);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: PhoneListScaffold(
+        title: 'Purchases',
+        onSearch: (_) {},
+        header: const SummaryStrip(items: [SummaryItem('To pay', '₹0.00')]),
+        filterBar: FilterDropdownButton<String>(
+          title: 'Show bills',
+          value: 'all',
+          options: const [ChoiceOption('all', 'All bills')],
+          onChanged: (_) {},
+        ),
+        fab: PhoneFab(label: 'New bill', onPressed: () {}),
+        empty: EmptyIllustration(
+          icon: Icons.receipt_long_outlined,
+          title: 'No purchase bills yet',
+          message: 'Bills you record show up here.',
+          action: FilledButton(onPressed: () {}, child: const Text('Add a bill')),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('No purchase bills yet'), findsOneWidget);
+    expect(find.text('Add a bill'), findsOneWidget);
+  });
+
+  testWidgets('purchase forms speak of what was bought', (tester) async {
+    final db = memoryDb();
+    await seed(db);
+    for (final (type, text) in [
+      (TxnType.purchaseBill, 'No items yet. Add what you bought.'),
+      (TxnType.purchaseOrder, 'No items yet. Add what you are ordering.'),
+      (TxnType.purchaseReturn, 'No items yet. Add what you are returning.'),
+      (TxnType.saleInvoice, 'No items yet. Add what you are billing.'),
+    ]) {
+      await pumpForm(tester, db, TxnFormScreen(key: ValueKey(type), type: type));
+      expect(find.text(text), findsOneWidget, reason: type.name);
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await db.close();
   });
 }

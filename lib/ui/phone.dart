@@ -618,7 +618,17 @@ class _PhoneListScaffoldState extends State<PhoneListScaffold> {
           delegate: _PinnedBar(widget.filterBar!, Theme.of(context).scaffoldBackgroundColor, context.line),
         ),
       if (widget.empty != null)
-        SliverFillRemaining(hasScrollBody: false, child: widget.empty)
+        // Not SliverFillRemaining(hasScrollBody: false): it measures the
+        // child's intrinsic height, which a scrollable empty state such as
+        // EmptyIllustration can't report.
+        SliverLayoutBuilder(
+          builder: (context, constraints) => SliverToBoxAdapter(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.remainingPaintExtent),
+              child: Center(child: widget.empty),
+            ),
+          ),
+        )
       else ...[
         ...widget.slivers,
         SliverToBoxAdapter(child: SizedBox(height: widget.fab == null ? Space.xl : 96)),

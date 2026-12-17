@@ -379,7 +379,12 @@ extension _PhoneDocForm on _TxnFormState {
         if (lines.isEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(kPhonePad, Space.lg, kPhonePad, Space.sm),
-            child: Text('No items yet. Add what you are billing.',
+            child: Text(switch (type) {
+              TxnType.purchaseBill => 'No items yet. Add what you bought.',
+              TxnType.purchaseOrder => 'No items yet. Add what you are ordering.',
+              TxnType.purchaseReturn => 'No items yet. Add what you are returning.',
+              _ => 'No items yet. Add what you are billing.',
+            },
                 style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant)),
           ),
         Padding(
