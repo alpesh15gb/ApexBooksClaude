@@ -17,7 +17,8 @@ import 'txn_form_screen.dart' show formTitle;
 /// Move money between cash and bank accounts (deposit, withdrawal,
 /// transfer), laid out like the other documents: the two accounts on the
 /// top left with a swap button, number and date on the top right, the
-/// amount bottom right.
+/// amount bottom right. On a phone it is one column: From and To account
+/// tiles with a swap button, the amount, number, date and a note.
 class TransferFormScreen extends ConsumerStatefulWidget {
   const TransferFormScreen({super.key, this.editId, this.fromId, this.toId});
   final int? editId;
@@ -44,6 +45,10 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
   final _notes = TextEditingController();
   double _turns = 0;
   bool _showNotes = false;
+  String _baseline = '';
+
+  String _signature() => '$_from|$_to|${_amount.text}|${_notes.text}|$_date|$_prefix$_number';
+  bool get _dirty => !_saving && _signature() != _baseline;
 
   @override
   void initState() {
@@ -80,6 +85,7 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
       _to = widget.toId ?? s.accounts.where((a) => a.id != _from).firstOrNull?.id;
     }
     _showNotes = _notes.text.isNotEmpty;
+    _baseline = _signature();
     if (mounted) setState(() => _loading = false);
   }
 
@@ -166,6 +172,7 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
             : from?.kind != 'cash' && to?.kind == 'cash'
                 ? 'Withdraw'
                 : 'Transfer';
+        if (isPhone(context)) return _phone(context, s, from, to, amount, available, short, verb);
         Widget accountBox(String label, Account? a, bool isFrom, Key key) => Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -320,6 +327,178 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
           ],
         );
       },
+    );
+  }
+
+
+  // ------------------------------------------------------------ phone
+
+  Future<void> _phonePickAccount(BooksSnapshot s, bool isFrom) async {
+    final current = isFrom ? _from : _to;
+    final id = await showChoiceSheet<int>(context,
+        title: isFrom ? 'Move from' : 'Move to',
+        selected: current,
+        options: [
+          for (final a in s.accounts)
+            ChoiceOption(a.id, a.name,
+                subtitle: 'Balance ${inr(s.accountBalance[a.id] ?? 0)}',
+                icon: a.kind == 'cash' ? Icons.payments_outlined : Icons.account_balance_outlined),
+        ]);
+    if (id == null || !mounted) return;
+    setState(() {
+      if (isFrom) {
+        if (id == _to) _to = _from;
+        _from = id;
+      } else {
+        if (id == _from) _from = _to;
+        _to = id;
+      }
+    });
+  }
+
+  Future<void> _phoneEditNumber() async {
+    final prefix = TextEditingController(text: _prefix);
+    final number = TextEditingController(text: '$_number');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Transfer No'),
+        content: Row(children: [
+          Expanded(child: TextField(controller: prefix, decoration: const InputDecoration(labelText: 'Prefix'))),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: TextField(
+              controller: number,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Number'),
+            ),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Done')),
+        ],
+      ),
+    );
+    final n = int.tryParse(number.text.trim());
+    if (ok == true && n != null && n > 0 && mounted) {
+      setState(() {
+        _prefix = prefix.text.trim();
+        _number = n;
+      });
+    }
+    prefix.dispose();
+    number.dispose();
+  }
+
+  Widget _phone(BuildContext context, BooksSnapshot s, Account? from, Account? to, double amount, double available,
+      bool short, String verb) {
+    Widget accountTile(String label, Account? a, bool isFrom, Key key) => FieldTile(
+          key: key,
+          label: label,
+          value: a?.name,
+          placeholder: 'Choose account',
+          caption: a == null ? null : 'Balance ${inr(s.accountBalance[a.id] ?? 0)}',
+          leading: IconBadge(a == null ? Icons.account_balance_outlined : accountIcon(a), color: AppColors.brand, size: 40),
+          onTap: () => _phonePickAccount(s, isFrom),
+        );
+    return PhoneFormScaffold(
+      title: widget.editId == null ? 'Move money' : 'Edit transfer',
+      subtitle: widget.editId == null ? null : '$_prefix$_number',
+      accent: colorFor(TxnType.transfer),
+      confirmClose: () => _dirty,
+      bottomBar: PhoneActionBar(
+        amount: inr(amount),
+        caption: from == null || to == null ? verb : '${from.name} to ${to.name}',
+        busy: _saving,
+        primary: BarButton(verb, _saving ? null : _save, key: const Key('transfer-save')),
+      ),
+      children: [
+        FormSection(title: 'Accounts', children: [
+          accountTile('From', from, true, const Key('transfer-from')),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: kPhonePad),
+            child: Row(children: [
+              const Expanded(child: Divider(height: 1)),
+              AnimatedRotation(
+                turns: _turns,
+                duration: Motion.medium,
+                curve: Motion.curve,
+                child: IconButton.filledTonal(
+                  key: const Key('transfer-swap'),
+                  tooltip: 'Swap accounts',
+                  onPressed: _swap,
+                  icon: const Icon(Icons.swap_vert_rounded),
+                ),
+              ),
+              const Expanded(child: Divider(height: 1)),
+            ]),
+          ),
+          accountTile('To', to, false, const Key('transfer-to')),
+        ]),
+        FormSection(title: 'Amount', children: [
+          PhoneTextField(
+            label: 'Amount *',
+            controller: _amount,
+            fieldKey: const Key('transfer-amount'),
+            prefixText: '₹ ',
+            hint: '0',
+            autofocus: widget.editId == null,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: amountFormatters,
+            error: short ? '${from?.name ?? ''} has only ${inr(available)}' : null,
+            onChanged: (_) => setState(() {}),
+          ),
+          if (available > 0.009)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: QuickChip(
+                  label: 'All of ${inr(available)}',
+                  icon: Icons.select_all_rounded,
+                  onTap: () => setState(() => _amount.text = numInput(round2(available))),
+                ),
+              ),
+            ),
+        ]),
+        FormSection(title: 'Details', children: [
+          Row(children: [
+            Expanded(
+              child: FieldTile(
+                key: const Key('transfer-number'),
+                label: 'Transfer No',
+                value: '$_prefix$_number',
+                icon: Icons.edit_outlined,
+                onTap: _phoneEditNumber,
+              ),
+            ),
+            Expanded(
+              child: FieldTile(
+                key: const Key('transfer-date'),
+                label: 'Date',
+                value: dateFmt(_date),
+                icon: Icons.calendar_today_outlined,
+                onTap: () async {
+                  final d = await showDatePicker(
+                      context: context, initialDate: _date, firstDate: DateTime(2000), lastDate: DateTime(2100));
+                  if (d != null && mounted) setState(() => _date = d);
+                },
+              ),
+            ),
+          ]),
+          PhoneTextField(
+            label: 'Note',
+            hint: 'e.g. Cash deposit at branch',
+            controller: _notes,
+            fieldKey: const Key('transfer-notes'),
+            textCapitalization: TextCapitalization.sentences,
+            onChanged: (_) => setState(() {}),
+          ),
+        ]),
+        const SizedBox(height: Space.lg),
+      ],
     );
   }
 }
