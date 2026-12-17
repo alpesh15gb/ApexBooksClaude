@@ -62,6 +62,9 @@ enum TxnType {
 
   bool get isPayment => this == TxnType.paymentIn || this == TxnType.paymentOut;
 
+  /// Name on a document paid in cash without a customer or supplier.
+  String get cashName => side == TxnSide.sale ? 'Cash sale' : 'Cash purchase';
+
   bool get needsParty =>
       hasItems || isPayment;
 

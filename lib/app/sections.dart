@@ -62,5 +62,10 @@ class SectionNotifier extends Notifier<AppSection> {
   void go(AppSection s) => state = s;
 }
 
+/// Each section's own navigator on desktop, so a screen can open in another
+/// section than the one showing.
+final sectionNavigatorsProvider = Provider<Map<AppSection, GlobalKey<NavigatorState>>>(
+    (ref) => {for (final s in AppSection.values) s: GlobalKey<NavigatorState>()});
+
 /// The section the shell is showing.
 final sectionProvider = NotifierProvider<SectionNotifier, AppSection>(SectionNotifier.new);

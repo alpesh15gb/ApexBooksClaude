@@ -207,11 +207,15 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
             enabled: i == _active,
             child: ExcludeFocus(
               excluding: i != _active,
-              child: _TxnForm(
-                spec: _tabs[i].form,
-                tabs: strip,
-                registerDirty: (f) => _tabs[i].isDirty = f,
-                onSaved: (id, label, {required andNew}) => _onSaved(_tabs[i], id, label, andNew: andNew),
+              // Every tab shows the same message; only one may animate it.
+              child: HeroMode(
+                enabled: i == _active,
+                child: _TxnForm(
+                  spec: _tabs[i].form,
+                  tabs: strip,
+                  registerDirty: (f) => _tabs[i].isDirty = f,
+                  onSaved: (id, label, {required andNew}) => _onSaved(_tabs[i], id, label, andNew: andNew),
+                ),
               ),
             ),
           ),
@@ -325,8 +329,9 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
   bool get _hasDueDate =>
       type == TxnType.saleInvoice || type == TxnType.purchaseBill || type == TxnType.estimate;
 
-  /// Sale invoices in Cash mode may go without a named customer.
-  bool get _partyOptional => type == TxnType.saleInvoice && _cash;
+  /// Documents that may go without a customer or supplier when paid in cash.
+  bool get _canBeCash => type == TxnType.saleInvoice || type == TxnType.purchaseBill;
+  bool get _partyOptional => _canBeCash && _cash;
 
   @override
   void initState() {
@@ -391,8 +396,8 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
         _partyText.text = _party?.name ?? t.partyName;
         _phone.text = _party?.phone ?? t.partyPhone;
       } else {
-        _cash = type == TxnType.saleInvoice;
-        _partyText.text = t.partyName == 'Cash sale' ? '' : t.partyName;
+        _cash = _cashFrom(t);
+        _partyText.text = t.partyName == type.cashName ? '' : t.partyName;
         _phone.text = t.partyPhone;
       }
       _oldFiles = await BillAttachments.list(t.id);
@@ -409,8 +414,8 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
           _partyText.text = _party?.name ?? t.partyName;
           _phone.text = _party?.phone ?? '';
         } else {
-          _cash = type == TxnType.saleInvoice;
-          _partyText.text = t.partyName == 'Cash sale' ? '' : t.partyName;
+          _cash = _cashFrom(t);
+          _partyText.text = t.partyName == TxnType.parse(t.type).cashName ? '' : t.partyName;
           _phone.text = t.partyPhone;
         }
         _placeOfSupply = t.placeOfSupply;
@@ -434,6 +439,11 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
     _showTerms = _terms.text.isNotEmpty;
     if (mounted) setState(() => _loading = false);
   }
+
+  /// Whether a document without a customer or supplier opens as a cash one.
+  /// An unpaid bill stays unpaid instead of turning into a paid one.
+  bool _cashFrom(Txn t) =>
+      type == TxnType.saleInvoice || (type == TxnType.purchaseBill && t.paid > 0 && t.paid >= t.total - 0.01);
 
   void _applyPartyDefaults() {
     final p = _party;
@@ -591,7 +601,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
       date: _date,
       dueDate: _hasDueDate ? _dueDate : null,
       party: _party,
-      partyName: _party != null ? '' : (typed.isEmpty ? 'Cash sale' : typed),
+      partyName: _party != null ? '' : (typed.isEmpty ? type.cashName : typed),
       partyPhone: _party != null ? '' : _phone.text.trim(),
       placeOfSupply: _placeOfSupply,
       interState: _inter,
@@ -743,7 +753,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
             ...snap.parties.where((p) => !recentIds.contains(p.id)),
           ];
     final party = PartyField(
-      label: _partyOptional ? 'Billing name' : '$role *',
+      label: _partyOptional ? (type.side == TxnSide.sale ? 'Billing name' : 'Supplier name (optional)') : '$role *',
       controller: _partyText,
       parties: parties,
       balances: snap?.partyBalance ?? const {},
@@ -763,7 +773,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
     final info = <String>[
       if (_party != null) _party!.gstin.isNotEmpty ? 'GSTIN ${_party!.gstin}' : 'Unregistered',
       if (_party != null && _party!.billingAddress.isNotEmpty) _party!.billingAddress.replaceAll('\n', ', '),
-      if (_party == null && _partyOptional) 'Cash sale: no customer account needed',
+      if (_party == null && _partyOptional) '${type.cashName}: no ${role.toLowerCase()} account needed',
     ];
     final hasBalance = balance != null && balance.abs() > 0.009;
     return LayoutBuilder(builder: (context, c) {

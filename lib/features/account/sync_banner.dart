@@ -8,7 +8,8 @@ import 'sign_in_screen.dart';
 
 /// Shows, above every screen, the few sync matters that need the user:
 /// books changed on two devices, an account that was signed out, and books
-/// on this device that aren't in the account yet.
+/// on this device that aren't in the account yet. That last one is only about
+/// the open company; the company list marks the others.
 class SyncBanner extends ConsumerWidget {
   const SyncBanner({super.key, required this.child, required this.navigatorKey});
 
@@ -71,19 +72,18 @@ class SyncBanner extends ConsumerWidget {
         ],
       );
     }
-    final offer = sync.uploadOffer;
-    if (offer.isNotEmpty) {
-      final names = offer.map((c) => c.displayName).join(', ');
+    final open = sync.uploadOffer.where((c) => c.id == sync.manager.current.id).firstOrNull;
+    if (open != null) {
       return _Bar(
         key: const Key('sync-upload-offer'),
         icon: Icons.cloud_upload_rounded,
         color: AppColors.brand,
         text:
-            "This device has books for $names that aren't in your account yet. "
-            'Add them, so they show on your other devices?',
+            "${open.displayName}'s books are only on this device. "
+            'Add them to your account, so they show on your other devices?',
         actions: [
-          TextButton(onPressed: sync.dismissUploadOffer, child: const Text('Not now')),
-          FilledButton(onPressed: () => sync.upload(offer), child: const Text('Add to my account')),
+          TextButton(onPressed: () => sync.dismissUploadOffer(only: open), child: const Text('Not now')),
+          FilledButton(onPressed: () => sync.upload([open]), child: const Text('Add to my account')),
         ],
       );
     }

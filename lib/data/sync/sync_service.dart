@@ -310,8 +310,9 @@ class SyncService extends ChangeNotifier {
     await syncNow();
   }
 
-  Future<void> dismissUploadOffer() async {
-    _dismissed = {..._dismissed, for (final c in uploadable) c.id};
+  /// Stops offering to upload [only], or every company not uploaded yet.
+  Future<void> dismissUploadOffer({Company? only}) async {
+    _dismissed = {..._dismissed, if (only != null) only.id else for (final c in uploadable) c.id};
     await store.setMeta(dismissedKey, jsonEncode(_dismissed.toList()));
     notifyListeners();
   }

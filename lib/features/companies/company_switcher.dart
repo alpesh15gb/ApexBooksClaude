@@ -21,22 +21,24 @@ String openBooksLabel(CompanyManager? m) =>
 Future<void> showCompanySwitcher(BuildContext context, WidgetRef ref) async {
   final manager = ref.read(companyManagerProvider);
   if (manager == null) return;
+  final sync = ref.read(syncServiceProvider);
   final action = await showModalBottomSheet<_SwitcherAction>(
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
     showDragHandle: true,
     constraints: const BoxConstraints(maxWidth: 560),
-    builder: (ctx) => CompanySwitcherSheet(manager: manager),
+    builder: (ctx) => CompanySwitcherSheet(manager: manager, sync: sync),
   );
   if (action == null || !context.mounted) return;
-  final sync = ref.read(syncServiceProvider);
   switch (action.kind) {
     // Switching rebuilds the whole app around the other company's books.
     case _Kind.add:
       await manager.add();
     case _Kind.open:
       await manager.switchTo(action.id!);
+    case _Kind.upload:
+      await sync?.upload([for (final c in manager.companies) if (c.id == action.id) c]);
     case _Kind.rename:
       await renameCompanyFlow(context, manager, sync, action.id!);
     case _Kind.delete:
@@ -44,7 +46,7 @@ Future<void> showCompanySwitcher(BuildContext context, WidgetRef ref) async {
   }
 }
 
-enum _Kind { open, add, rename, delete }
+enum _Kind { open, add, upload, rename, delete }
 
 class _SwitcherAction {
   const _SwitcherAction(this.kind, [this.id]);
@@ -226,13 +228,25 @@ class _DeleteDialogState extends State<_DeleteDialog> {
 }
 
 class CompanySwitcherSheet extends StatelessWidget {
-  const CompanySwitcherSheet({super.key, required this.manager});
+  const CompanySwitcherSheet({super.key, required this.manager, this.sync});
   final CompanyManager manager;
+  final SyncService? sync;
+
+  /// Where a company's books are kept, when signed in: two companies with
+  /// the same name can then be told apart.
+  Widget? _where(Company c) {
+    final s = sync;
+    if (s == null || !s.signedIn || c.name.trim().isEmpty) return null;
+    if (s.isSynced(c)) return const Badge2('Synced', color: AppColors.positive, icon: Icons.cloud_done_rounded);
+    return s.linkFor(c.id) == null
+        ? const Badge2('This device only', color: AppColors.warning, icon: Icons.devices_rounded)
+        : const Badge2('Another account', color: AppColors.muted, icon: Icons.cloud_off_rounded);
+  }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: manager,
+      listenable: Listenable.merge([manager, ?sync]),
       builder: (context, _) {
         final current = manager.current;
         return SafeArea(
@@ -266,6 +280,7 @@ class CompanySwitcherSheet extends StatelessWidget {
                         subtitle: c.name.trim().isEmpty
                             ? 'Not set up yet'
                             : (c.gstin.isNotEmpty ? 'GSTIN ${c.gstin}' : 'Not GST registered'),
+                        badge: _where(c),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -273,10 +288,19 @@ class CompanySwitcherSheet extends StatelessWidget {
                               const Badge2('Open', color: AppColors.positive, icon: Icons.check_rounded),
                             PopupMenuButton<_Kind>(
                               key: ValueKey('company-menu-${c.id}'),
-                              tooltip: 'Rename or delete',
+                              tooltip: 'More for ${c.displayName}',
                               icon: Icon(Icons.more_vert_rounded, color: context.cs.onSurfaceVariant),
                               onSelected: (k) => Navigator.pop(context, _SwitcherAction(k, c.id)),
                               itemBuilder: (_) => [
+                                if (sync?.uploadable.any((u) => u.id == c.id) ?? false)
+                                  const PopupMenuItem(
+                                    value: _Kind.upload,
+                                    child: ListTile(
+                                      leading: Icon(Icons.cloud_upload_outlined),
+                                      title: Text('Add to my account'),
+                                      contentPadding: EdgeInsets.zero,
+                                    ),
+                                  ),
                                 const PopupMenuItem(
                                   value: _Kind.rename,
                                   child: ListTile(

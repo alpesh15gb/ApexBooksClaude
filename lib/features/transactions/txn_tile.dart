@@ -41,7 +41,7 @@ String txnTitle(Txn txn, BooksSnapshot snapshot) {
     return '${snapshot.accountById[txn.accountId]?.name ?? ''} → ${snapshot.accountById[txn.toAccountId]?.name ?? ''}';
   }
   if (txn.category.isNotEmpty) return txn.category;
-  return type.hasItems ? 'Cash sale' : type.label;
+  return type.hasItems ? type.cashName : type.label;
 }
 
 /// One document in a list: type icon, party, number and date, amount, and

@@ -21,6 +21,10 @@ import 'sections.dart';
 /// Phones: a bottom bar with Home, Sales, a raised Create button, Parties
 /// and More. Screens opened from a tab cover the bar.
 ///
+/// When a desktop window gets narrower than that while a screen is open in a
+/// section, the sections keep their navigators until those screens are
+/// closed, so a half-filled form is not lost.
+///
 /// Shortcuts: Ctrl/Cmd K search, Ctrl/Cmd N new sale, Ctrl/Cmd 1-7 sections.
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
@@ -30,14 +34,45 @@ class AppShell extends ConsumerStatefulWidget {
 }
 
 class _AppShellState extends ConsumerState<AppShell> {
-  final _navKeys = {for (final s in AppSection.values) s: GlobalKey<NavigatorState>()};
+  late final _navKeys = ref.read(sectionNavigatorsProvider);
+  late final _observers = {for (final s in AppSection.values) s: _RouteWatcher(_routesChanged)};
   final _built = <AppSection>{};
+
+  static const _sidebarPref = 'ui.sidebar';
+
+  /// The user's choice of sidebar or icon rail; null follows the width.
+  bool? _sidebarOpen;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSidebar();
+  }
+
+  Future<void> _loadSidebar() async {
+    final v = await ref.read(companyManagerProvider)?.devicePref(_sidebarPref);
+    if (v != null && mounted && _sidebarOpen == null) setState(() => _sidebarOpen = v == 'open');
+  }
+
+  void _setSidebar(bool open) {
+    setState(() => _sidebarOpen = open);
+    ref.read(companyManagerProvider)?.setDevicePref(_sidebarPref, open ? 'open' : 'rail');
+  }
+
+  bool _hasOpenScreen(AppSection s) => _navKeys[s]?.currentState?.canPop() ?? false;
+
+  /// Below the desktop width, what is showing depends on the open screens.
+  void _routesChanged() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !isWide(context)) setState(() {});
+    });
+  }
 
   /// Context to open new screens from: the current section's navigator on
   /// desktop, the shell itself on phones.
   BuildContext get _host {
     final s = ref.read(sectionProvider);
-    return (isWide(context) ? _navKeys[s]?.currentContext : null) ?? context;
+    return _navKeys[s]?.currentContext ?? context;
   }
 
   void _go(AppSection s) {
@@ -70,16 +105,20 @@ class _AppShellState extends ConsumerState<AppShell> {
   // tree. Without it, opening a suggestion list regroups the tree around the
   // whole section; on the web that moves the browser's text box, which then
   // loses the keyboard focus while the user is typing.
+  //
+  // Each section has its own messenger, so messages show on the open screen,
+  // above its Save bar instead of over it.
   Widget _sectionNavigator(AppSection s) => Semantics(
         container: true,
         explicitChildNodes: true,
-        child: Navigator(
+        child: ScaffoldMessenger(child: Navigator(
           key: _navKeys[s],
+          observers: [_observers[s]!],
           onGenerateRoute: (_) => PageRouteBuilder(
             pageBuilder: (_, _, _) => s.build(),
             transitionDuration: Duration.zero,
           ),
-        ),
+        )),
       );
 
   @override
@@ -87,25 +126,28 @@ class _AppShellState extends ConsumerState<AppShell> {
     final section = ref.watch(sectionProvider);
     final wide = isWide(context);
 
-    if (wide) {
-      final current = section == AppSection.more ? AppSection.home : section;
+    if (wide || AppSection.values.any(_hasOpenScreen)) {
+      final current = wide && section == AppSection.more ? AppSection.home : section;
       _built.add(current);
-      final order = AppSection.values.where((s) => s != AppSection.more).toList();
-      return CallbackShortcuts(
+      const order = AppSection.values;
+      final covered = _hasOpenScreen(current);
+      final frame = CallbackShortcuts(
         bindings: _shortcuts,
         child: Focus(
           autofocus: true,
           child: Scaffold(
             body: Row(children: [
-              _Sidebar(
+              if (wide) _Sidebar(
                 key: const Key('sidebar'),
                 current: current,
-                extended: MediaQuery.sizeOf(context).width >= 1200,
+                extended: _sidebarOpen ?? MediaQuery.sizeOf(context).width >= 1200,
+                onToggle: _setSidebar,
                 onSelect: _go,
                 onSearch: _search,
                 onCreate: _create,
               ),
               Expanded(
+                key: const ValueKey('sections'),
                 child: IndexedStack(
                   index: order.indexOf(current),
                   children: [
@@ -117,8 +159,23 @@ class _AppShellState extends ConsumerState<AppShell> {
                 ),
               ),
             ]),
+            bottomNavigationBar: wide || covered
+                ? null
+                : _BottomBar(
+                    key: const Key('bottom-bar'),
+                    current: AppSection.mobileTabs.contains(current) ? current : AppSection.more,
+                    onSelect: _go,
+                    onCreate: _create,
+                  ),
           ),
         ),
+      );
+      return PopScope(
+        canPop: wide || !covered,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _navKeys[current]?.currentState?.maybePop();
+        },
+        child: frame,
       );
     }
 
@@ -154,13 +211,46 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 }
 
+/// Tells the shell when a section opens or closes a screen.
+class _RouteWatcher extends NavigatorObserver {
+  _RouteWatcher(this.onChange);
+  final VoidCallback onChange;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => onChange();
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => onChange();
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => onChange();
+}
+
 // ---------------------------------------------------------------- sidebar
+
+/// Tooltip for the icon rail: to the right of the icon, where it covers
+/// nothing else in the rail.
+class _RailTooltip extends StatelessWidget {
+  const _RailTooltip({required this.message, required this.child});
+  final String message;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: message,
+        excludeFromSemantics: true,
+        positionDelegate: (c) => Offset(
+          c.target.dx + c.targetSize.width / 2 + Space.sm,
+          (c.target.dy - c.tooltipSize.height / 2).clamp(0.0, c.overlaySize.height - c.tooltipSize.height),
+        ),
+        child: child,
+      );
+}
 
 class _Sidebar extends ConsumerWidget {
   const _Sidebar({
     super.key,
     required this.current,
     required this.extended,
+    required this.onToggle,
     required this.onSelect,
     required this.onSearch,
     required this.onCreate,
@@ -168,6 +258,9 @@ class _Sidebar extends ConsumerWidget {
 
   final AppSection current;
   final bool extended;
+
+  /// Opens the sidebar (true) or folds it to an icon rail (false).
+  final ValueChanged<bool> onToggle;
   final ValueChanged<AppSection> onSelect;
   final VoidCallback onSearch;
   final VoidCallback onCreate;
@@ -194,8 +287,12 @@ class _Sidebar extends ConsumerWidget {
         color: context.panel,
         border: Border(right: BorderSide(color: context.line)),
       ),
-      child: SafeArea(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      // Laid out at its final width while the sidebar slides open or shut.
+      child: ClipRect(child: OverflowBox(
+        alignment: Alignment.topLeft,
+        minWidth: w - 1,
+        maxWidth: w - 1,
+        child: SafeArea(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Padding(
             padding: EdgeInsets.fromLTRB(extended ? Space.lg : Space.md, Space.lg, Space.md, Space.md),
             child: Row(children: [
@@ -211,27 +308,53 @@ class _Sidebar extends ConsumerWidget {
                     ),
                   ]),
                 ),
+                IconButton(
+                  key: const Key('sidebar-toggle'),
+                  tooltip: 'Collapse sidebar',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => onToggle(false),
+                  icon: const Icon(Icons.keyboard_double_arrow_left_rounded, size: 20),
+                ),
               ],
             ]),
           ),
+          if (!extended)
+            Center(
+              child: _RailTooltip(
+                message: 'Expand sidebar',
+                child: IconButton(
+                  key: const Key('sidebar-toggle'),
+                  constraints: const BoxConstraints.tightFor(width: 36, height: 28),
+                  padding: EdgeInsets.zero,
+                  style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                  onPressed: () => onToggle(true),
+                  icon: const Icon(Icons.keyboard_double_arrow_right_rounded, size: 20, semanticLabel: 'Expand sidebar'),
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.xs),
             child: extended
                 ? _SearchButton(onTap: onSearch)
-                : Tooltip(
+                : _RailTooltip(
                     message: 'Search (Ctrl K)',
-                    child: IconButton.outlined(onPressed: onSearch, icon: const Icon(Icons.search_rounded)),
+                    child: IconButton.outlined(
+                        onPressed: onSearch, icon: const Icon(Icons.search_rounded, semanticLabel: 'Search')),
                   ),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.md, Space.sm),
             child: extended
                 ? GradientButton(label: 'Create', icon: Icons.add_rounded, onPressed: onCreate, height: 46)
-                : Tooltip(
+                : _RailTooltip(
                     message: 'Create',
-                    child: SizedBox(
-                      height: 48,
-                      child: GradientButton(label: '', icon: Icons.add_rounded, onPressed: onCreate, height: 48),
+                    child: Semantics(
+                      button: true,
+                      label: 'Create',
+                      child: SizedBox(
+                        height: 48,
+                        child: GradientButton(label: '', icon: Icons.add_rounded, onPressed: onCreate, height: 48),
+                      ),
                     ),
                   ),
           ),
@@ -248,7 +371,7 @@ class _Sidebar extends ConsumerWidget {
                               ?.copyWith(color: context.cs.onSurfaceVariant, letterSpacing: 1)),
                     )
                   else if (title != null)
-                    const Padding(padding: EdgeInsets.symmetric(vertical: Space.sm), child: Divider()),
+                    const Padding(padding: EdgeInsets.symmetric(vertical: 3), child: Divider()),
                   for (final s in sections) item(s),
                 ],
               ],
@@ -272,8 +395,8 @@ class _Sidebar extends ConsumerWidget {
               ),
             ]),
           ),
-        ]),
-      ),
+        ])),
+      )),
     );
   }
 }
@@ -317,7 +440,7 @@ class _NavButton extends StatelessWidget {
     final fg = selected ? context.cs.primary : context.cs.onSurfaceVariant;
     final tile = AnimatedContainer(
       duration: Motion.fast,
-      margin: const EdgeInsets.symmetric(vertical: 2),
+      margin: EdgeInsets.symmetric(vertical: extended ? 2 : 1),
       decoration: BoxDecoration(
         color: selected ? context.cs.primaryContainer.withValues(alpha: context.isDark ? 0.6 : 0.8) : null,
         borderRadius: BorderRadius.circular(Radii.md),
@@ -328,7 +451,7 @@ class _NavButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(Radii.md),
           onTap: onTap,
           child: SizedBox(
-            height: 44,
+            height: extended ? 44 : 38,
             child: Row(
               mainAxisAlignment: extended ? MainAxisAlignment.start : MainAxisAlignment.center,
               children: [
@@ -355,7 +478,13 @@ class _NavButton extends StatelessWidget {
         ),
       ),
     );
-    return extended ? tile : Tooltip(message: label, child: tile);
+    return Semantics(
+      container: true,
+      button: true,
+      selected: selected,
+      label: extended ? null : label,
+      child: extended ? tile : _RailTooltip(message: label, child: tile),
+    );
   }
 }
 

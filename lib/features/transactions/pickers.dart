@@ -162,11 +162,13 @@ class _PartyPickerSheetState extends ConsumerState<_PartyPickerSheet> {
                       subtitle: 'Or type a name above to add it in one tap',
                       onTap: _fullForm,
                     ),
-                  if (widget.type == TxnType.saleInvoice && _q.isEmpty)
+                  if ((widget.type == TxnType.saleInvoice || widget.type == TxnType.purchaseBill) && _q.isEmpty)
                     ListRow(
                       leading: const IconBadge(Icons.storefront_outlined, color: AppColors.accent),
-                      title: 'Cash sale',
-                      subtitle: 'Walk-in customer, no party ledger',
+                      title: widget.type.cashName,
+                      subtitle: _supplierSide
+                          ? 'Paid now, no supplier account'
+                          : 'Walk-in customer, no party ledger',
                       onTap: () => Navigator.pop(context, PartyPick.cash()),
                     ),
                   if (recent.isNotEmpty) ...[

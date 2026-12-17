@@ -58,7 +58,9 @@ Future<void> showCreateMenu(BuildContext context, {BuildContext? host}) =>
 /// Opens the command palette (search and jump).
 Future<void> openSearch(BuildContext context) => palette.showCommandPalette(context);
 
-Future<void> openNewTxn(BuildContext context, TxnType type, {int? partyId}) {
+Future<void> openNewTxn(BuildContext context, TxnType type, {int? partyId}) async {
+  context = await _leaveSettings(context, type);
+  if (!context.mounted) return;
   if (type.hasItems) {
     return push(context, TxnFormScreen(type: type, partyId: partyId));
   }
@@ -67,6 +69,25 @@ Future<void> openNewTxn(BuildContext context, TxnType type, {int? partyId}) {
   }
   if (type == TxnType.transfer) return push(context, const TransferFormScreen());
   return push(context, ExpenseFormScreen(type: type));
+}
+
+/// A new document started from Settings opens in the section it belongs to,
+/// so the sidebar doesn't keep showing Settings. Returns where to open it.
+Future<BuildContext> _leaveSettings(BuildContext context, TxnType type) async {
+  final scope = ProviderScope.containerOf(context, listen: false);
+  if (!isWide(context) || scope.read(sectionProvider) != AppSection.settings) return context;
+  final section = switch (type) {
+    TxnType.transfer => AppSection.cashBank,
+    _ when type.side == TxnSide.sale => AppSection.sales,
+    _ => AppSection.purchases,
+  };
+  final key = scope.read(sectionNavigatorsProvider)[section]!;
+  scope.read(sectionProvider.notifier).go(section);
+  // The section may not have been opened yet; its navigator comes with the
+  // next frame.
+  if (key.currentContext == null) await WidgetsBinding.instance.endOfFrame;
+  final target = key.currentContext;
+  return target != null && target.mounted ? target : context;
 }
 
 /// Opens the edit form for an existing document.

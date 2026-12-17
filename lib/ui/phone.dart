@@ -773,21 +773,22 @@ class PhoneFormScaffold extends StatelessWidget {
             child: Container(height: 2, color: (accent ?? context.line).withValues(alpha: accent == null ? 1 : 0.7)),
           ),
         ),
-        body: Column(
-          children: [
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onTap: () => FocusScope.of(context).unfocus(),
-                child: ListView(
-                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                  padding: const EdgeInsets.only(top: Space.sm, bottom: Space.xl),
-                  children: children,
-                ),
+        // As the scaffold's bottom bar, so messages show above it. The padding
+        // lifts it over the on-screen keyboard.
+        bottomNavigationBar: bottomBar == null
+            ? null
+            : Padding(
+                padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+                child: bottomBar,
               ),
-            ),
-            ?bottomBar,
-          ],
+        body: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: () => FocusScope.of(context).unfocus(),
+          child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.only(top: Space.sm, bottom: Space.xl),
+            children: children,
+          ),
         ),
       ),
     );
