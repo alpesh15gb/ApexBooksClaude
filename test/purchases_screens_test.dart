@@ -89,7 +89,7 @@ void main() {
   testWidgets('purchases hub shows bills, filters and switches tabs', (tester) async {
     final db = memoryDb();
     await seed(db);
-    await pumpScreen(tester, db, const PurchasesHome(), size: const Size(820, 1000));
+    await pumpScreen(tester, db, const PurchasesHome(), size: const Size(1000, 1000));
     expect(find.text('Purchases'), findsWidgets);
     expect(find.text('Gupta Wholesale'), findsOneWidget);
     expect(find.text('To pay'), findsOneWidget);
@@ -150,7 +150,7 @@ void main() {
 
   testWidgets('items: empty state, add an item and see it listed', (tester) async {
     final db = memoryDb();
-    await pumpScreen(tester, db, const ItemListScreen());
+    await pumpScreen(tester, db, const ItemListScreen(), size: const Size(1400, 900));
     expect(find.text('Add your first item'), findsOneWidget);
     expect(find.text('Add Item'), findsOneWidget);
 
@@ -178,7 +178,7 @@ void main() {
       openingStock: const Value(10),
       lowStockAlert: const Value(5),
     ));
-    await pumpScreen(tester, db, ItemDetailScreen(itemId: id));
+    await pumpScreen(tester, db, ItemDetailScreen(itemId: id), size: const Size(1400, 900));
     expect(find.text('Sugar 1 kg'), findsWidgets);
     expect(find.text('Opening stock'), findsWidgets);
 

@@ -12,7 +12,7 @@ import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../nav.dart';
 import 'item_form_screen.dart';
-import 'item_list_screen.dart' show ItemAvatar, stockBadge;
+import 'item_list_screen.dart' show ItemAvatar, itemStockChip, stockBadge;
 import 'item_logic.dart';
 
 final _itemHistoryProvider = FutureProvider.family<
@@ -79,6 +79,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
     final stock = s.stock[item.id] ?? 0;
     final isService = item.itemType == 'service';
     final entries = _entries(item, history);
+    if (isPhone(context)) return _phone(context, item, stock, entries);
 
     return AppPage(
       title: item.name,
@@ -140,6 +141,172 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
           ]);
         }),
       ],
+    );
+  }
+
+  // ------------------------------------------------------------ phone
+
+  Future<void> _delete(Item item) async {
+    final ok = await confirmDialog(context,
+        title: 'Delete item?',
+        message: 'Items used on documents are hidden instead of deleted, so old invoices stay intact.');
+    if (!ok) return;
+    await ref.read(itemRepoProvider).delete(item.id);
+    if (mounted) Navigator.pop(context);
+  }
+
+  Widget _phone(BuildContext context, Item item, double stock, List<_Entry> entries) {
+    final isService = item.itemType == 'service';
+    final value = stockValue([item], {item.id: stock});
+    final chip = itemStockChip(item, stock);
+    final m = margin(item);
+    final muted = context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant, fontSize: 13);
+    final sub = [
+      isService ? 'Service' : 'Product',
+      if (item.category.isNotEmpty) item.category,
+      if (item.hsn.isNotEmpty) '${isService ? 'SAC' : 'HSN'} ${item.hsn}',
+      if (!item.isActive) 'Hidden',
+    ].join(' · ');
+    final list = entries.where((e) => switch (_filter) {
+          _HistFilter.all => true,
+          _HistFilter.stockIn => (e.qty ?? 0) > 0,
+          _HistFilter.stockOut => (e.qty ?? 0) < 0,
+        }).toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(isService ? 'Service' : 'Item',
+            style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w800, fontSize: 20)),
+        actions: [
+          IconButton(
+            key: const Key('item-more'),
+            tooltip: 'More',
+            icon: const Icon(Icons.more_vert_rounded),
+            onPressed: () => showActionSheet(context, title: item.name, actions: [
+              SheetAction(Icons.edit_outlined, 'Edit item', () => push(context, ItemFormScreen(item: item))),
+              if (!isService)
+                SheetAction(Icons.shopping_bag_outlined, 'New purchase',
+                    () => openNewTxn(context, TxnType.purchaseBill)),
+              SheetAction(Icons.delete_outline_rounded, 'Delete item', () => _delete(item), destructive: true),
+            ]),
+          ),
+          const SizedBox(width: Space.xs),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: Space.xxl),
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(kPhonePad, Space.sm, kPhonePad, 0),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              ItemAvatar(item, size: 48),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(item.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w800, fontSize: 20)),
+                  const SizedBox(height: 2),
+                  Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
+                  if (chip != null) ...[const SizedBox(height: Space.xs), chip],
+                ]),
+              ),
+            ]),
+          ),
+          const SizedBox(height: Space.sm),
+          SummaryStrip(items: [
+            if (!isService) ...[
+              SummaryItem('In stock', '${qtyFmt(stock)} ${item.unit}'.trim(),
+                  color: stock <= 0 ? AppColors.negative : null),
+              SummaryItem('Stock value', inrShort(value)),
+            ],
+            SummaryItem('Sale price', inrShort(item.salePrice)),
+            if (isService) SummaryItem('Cost', item.purchasePrice <= 0 ? '—' : inrShort(item.purchasePrice)),
+          ]),
+          ActionStrip(actions: [
+            if (!isService)
+              SheetAction(Icons.tune_rounded, 'Adjust stock', () => showAdjustStockSheet(context, ref, item, stock)),
+            SheetAction(Icons.edit_outlined, 'Edit', () => push(context, ItemFormScreen(item: item))),
+            SheetAction(Icons.receipt_long_rounded, 'New sale', () => openNewTxn(context, TxnType.saleInvoice),
+                color: AppColors.positive),
+          ]),
+          const SizedBox(height: Space.sm),
+          FormSection(title: 'Details', dividers: false, children: [
+            const SizedBox(height: Space.xs),
+            AmountLine('Sale price',
+                '${inr(item.salePrice)} ${item.salePriceInclTax ? 'incl.' : '+'} GST'),
+            AmountLine('Purchase price', item.purchasePrice <= 0 ? 'Not set' : inr(item.purchasePrice)),
+            if (item.purchasePrice > 0)
+              AmountLine('Margin',
+                  '${inr(m.amount)}${m.percent == null ? '' : ' · ${m.percent!.toStringAsFixed(1)}%'}',
+                  color: m.amount < 0 ? AppColors.negative : null),
+            AmountLine('GST rate', gstLabel(item.taxRate)),
+            AmountLine(isService ? 'SAC code' : 'HSN code', item.hsn.ifEmpty('Not set')),
+            if (item.unit.isNotEmpty) AmountLine('Unit', item.unit),
+            if (item.mrp > 0) AmountLine('MRP', inr(item.mrp)),
+            if (item.code.isNotEmpty) AmountLine('Item code', item.code),
+            if (!isService) AmountLine('Opening stock', '${qtyFmt(item.openingStock)} ${item.unit}'.trim()),
+            if (!isService && item.lowStockAlert > 0)
+              AmountLine('Low stock alert', '${qtyFmt(item.lowStockAlert)} ${item.unit}'.trim()),
+            if (item.description.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(kPhonePad, Space.xs, kPhonePad, Space.sm),
+                child: Text(item.description, style: context.tt.bodyMedium),
+              ),
+            const SizedBox(height: Space.xs),
+          ]),
+          FormSection(
+            title: isService ? 'Transactions' : 'Stock history',
+            trailing: isService
+                ? null
+                : FilterDropdownButton<_HistFilter>(
+                    key: const Key('history-filter'),
+                    title: 'Show',
+                    value: _filter,
+                    onChanged: (v) => setState(() => _filter = v),
+                    options: const [
+                      ChoiceOption(_HistFilter.all, 'All'),
+                      ChoiceOption(_HistFilter.stockIn, 'Stock in'),
+                      ChoiceOption(_HistFilter.stockOut, 'Stock out'),
+                    ],
+                  ),
+            children: [
+              if (list.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(Space.xl),
+                  child: Text(entries.isEmpty ? 'No sales or purchases of this item yet.' : 'Nothing in this filter.',
+                      textAlign: TextAlign.center, style: context.tt.bodyMedium),
+                )
+              else
+                for (var i = 0; i < list.length && i < 60; i++) _phoneEntry(context, list[i]),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _phoneEntry(BuildContext context, _Entry e) {
+    final q = e.qty;
+    return PhoneListRow(
+      divider: false,
+      leading: IconBadge(e.icon, color: e.color, size: 36),
+      title: e.title,
+      subtitle: e.txn != null ? '${dateFmt(e.date)} · ${e.subtitle}' : e.subtitle,
+      amount: q == null ? '—' : '${q > 0 ? '+' : '−'}${qtyFmt(q.abs())}',
+      amountColor: q == null ? context.cs.onSurfaceVariant : (q > 0 ? AppColors.positive : AppColors.negative),
+      onTap: e.txn != null ? () => openTxn(context, e.txn!) : null,
+      onLongPress: e.adjustment == null
+          ? null
+          : () => showActionSheet(context, title: e.title, actions: [
+                SheetAction(Icons.delete_outline_rounded, 'Delete this adjustment', () async {
+                  final ok = await confirmDialog(context,
+                      title: 'Delete this adjustment?',
+                      message: 'Stock goes back to what it was before this change.');
+                  if (ok) await ref.read(itemRepoProvider).deleteAdjustment(e.adjustment!.id);
+                }, destructive: true),
+              ]),
     );
   }
 

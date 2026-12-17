@@ -5,13 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/format.dart';
 import '../../data/db.dart';
 import '../../data/providers.dart';
+import '../../data/txn_type.dart';
 import '../../ui/ui.dart';
 import '../../widgets/responsive.dart';
 import '../nav.dart';
 import 'item_form_screen.dart';
 import 'item_logic.dart';
 
-enum _StockFilter { all, low, out, services }
+enum _StockFilter { all, products, low, out, services }
 
 enum _Sort { name, stockLow, value }
 
@@ -47,6 +48,8 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
     switch (_stock) {
       case _StockFilter.all:
         break;
+      case _StockFilter.products:
+        if (st == StockState.service) return false;
       case _StockFilter.low:
         if (st != StockState.low && st != StockState.out) return false;
       case _StockFilter.out:
@@ -67,6 +70,7 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
     final snap = ref.watch(snapshotProvider);
     final wide = isWide(context);
     final s = snap.value;
+    if (isPhone(context)) return _phone(context, s);
     return AppPage(
       title: 'Items',
       subtitle: s == null ? null : '${s.items.length} products and services',
@@ -118,6 +122,105 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
             ),
       onRefresh: () async => ref.invalidate(snapshotProvider),
       children: s == null ? const [SizedBox(height: 640, child: SkeletonList(count: 6))] : _content(context, s),
+    );
+  }
+
+  // ------------------------------------------------------------ phone
+
+  Widget _phone(BuildContext context, BooksSnapshot? s) {
+    final fab = PhoneFab(key: const Key('items-fab'), label: 'New item', onPressed: _add);
+    if (s == null) {
+      return PhoneListScaffold(
+        title: 'Items',
+        fab: fab,
+        empty: const SizedBox(height: 520, child: SkeletonList(count: 6)),
+      );
+    }
+    if (s.items.isEmpty) {
+      return PhoneListScaffold(
+        title: 'Items',
+        fab: fab,
+        empty: SizedBox(
+          height: 460,
+          child: EmptyIllustration(
+            icon: Icons.inventory_2_rounded,
+            title: 'Add your first item',
+            message: 'Products and services with HSN or SAC, GST rate and price make billing a few taps.',
+            action: FilledButton.icon(
+              onPressed: _add,
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Create your first item'),
+            ),
+          ),
+        ),
+      );
+    }
+    final products = s.items.where((i) => i.itemType == 'product').toList();
+    final value = stockValue(products, s.stock);
+    final low = products.where((i) => stockState(i, s.stock[i.id] ?? 0) == StockState.low).length;
+    final out = products.where((i) => stockState(i, s.stock[i.id] ?? 0) == StockState.out).length;
+    final services = s.items.length - products.length;
+    final list = s.items.where((i) => _passes(i, s.stock[i.id] ?? 0)).toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    final filter = _stock == _StockFilter.out ? _StockFilter.low : _stock;
+    return PhoneListScaffold(
+      title: 'Items',
+      searchHint: 'Search name, code or HSN',
+      onSearch: (q) => setState(() => _q = q),
+      fab: fab,
+      onRefresh: () async => ref.invalidate(snapshotProvider),
+      header: SummaryStrip(
+        items: [
+          SummaryItem('Stock value', inrShort(value), onTap: () => setState(() => _stock = _StockFilter.all)),
+          SummaryItem(
+            'Low stock',
+            '$low',
+            color: low > 0 ? AppColors.warning : null,
+            onTap: () => setState(() => _stock = _StockFilter.low),
+          ),
+          SummaryItem(
+            'Out of stock',
+            '$out',
+            color: out > 0 ? AppColors.negative : null,
+            onTap: () => setState(() => _stock = _StockFilter.out),
+          ),
+        ],
+      ),
+      filterBar: FilterDropdownButton<_StockFilter>(
+        key: const Key('items-filter'),
+        title: 'Show items',
+        value: filter,
+        onChanged: (v) => setState(() => _stock = v),
+        options: [
+          ChoiceOption(_StockFilter.all, 'All items', count: s.items.length),
+          ChoiceOption(_StockFilter.products, 'Products', count: products.length),
+          ChoiceOption(_StockFilter.services, 'Services', count: services),
+          ChoiceOption(_StockFilter.low, 'Low stock', subtitle: 'Running low or out of stock', count: low + out),
+        ],
+      ),
+      empty: list.isEmpty
+          ? SizedBox(
+              height: 460,
+              child: EmptyIllustration(
+                icon: Icons.search_off_rounded,
+                title: 'No items match',
+                message: 'Try another search or filter.',
+                action: TextButton(
+                  onPressed: () => setState(() {
+                    _category = null;
+                    _stock = _StockFilter.all;
+                  }),
+                  child: const Text('Show all items'),
+                ),
+              ),
+            )
+          : null,
+      slivers: [
+        SliverList.builder(
+          itemCount: list.length,
+          itemBuilder: (c, i) => ItemPhoneRow(item: list[i], stock: s.stock[list[i].id] ?? 0),
+        ),
+      ],
     );
   }
 
@@ -268,6 +371,46 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
         ),
       ],
     ];
+  }
+}
+
+/// Status chip for low or out of stock products; null otherwise.
+StatusChip? itemStockChip(Item i, double stock) => switch (stockState(i, stock)) {
+  StockState.out => const StatusChip('Out of stock', tone: StatusTone.danger),
+  StockState.low => const StatusChip('Low stock', tone: StatusTone.warning),
+  _ => null,
+};
+
+/// One item in the phone list: name and sale price, stock (or "Service")
+/// and a low or out of stock chip. Long-press for quick actions.
+class ItemPhoneRow extends StatelessWidget {
+  const ItemPhoneRow({super.key, required this.item, required this.stock});
+  final Item item;
+  final double stock;
+
+  @override
+  Widget build(BuildContext context) {
+    final service = item.itemType == 'service';
+    return PhoneListRow(
+      key: ValueKey('item-row-${item.id}'),
+      leading: ItemAvatar(item),
+      title: item.name,
+      subtitle: service ? 'Service' : '${qtyFmt(stock)} ${item.unit} in stock'.replaceAll('  ', ' '),
+      amount: inr(item.salePrice),
+      status: itemStockChip(item, stock),
+      onTap: () => openItem(context, item.id),
+      onLongPress: () => showActionSheet(
+        context,
+        title: item.name,
+        actions: [
+          SheetAction(Icons.open_in_new_rounded, 'Open', () => openItem(context, item.id)),
+          SheetAction(Icons.edit_outlined, 'Edit', () => push(context, ItemFormScreen(item: item))),
+          SheetAction(Icons.receipt_long_rounded, 'New sale', () => openNewTxn(context, TxnType.saleInvoice)),
+          if (!service)
+            SheetAction(Icons.shopping_bag_outlined, 'New purchase', () => openNewTxn(context, TxnType.purchaseBill)),
+        ],
+      ),
+    );
   }
 }
 

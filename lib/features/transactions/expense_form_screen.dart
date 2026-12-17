@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,13 +12,19 @@ import '../../data/providers.dart';
 import '../../data/txn_type.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
+import '../purchases/bill_attachments.dart';
 import '../purchases/purchase_logic.dart';
 import '../sales/sales_logic.dart';
 import 'doc_draft.dart';
 import 'doc_form/doc_frame.dart';
 import 'doc_form/line_grid.dart';
+import 'doc_form/line_item_card.dart';
 import 'doc_form/party_field.dart';
+import 'line_editor_sheet.dart';
+import 'pickers.dart' show showPartyPicker;
 import 'txn_form_screen.dart' show formTitle;
+
+part 'expense_form_phone.dart';
 
 /// Expense or Other Income entry, laid out like the other documents:
 /// category and party on the top left, number and date on the top right,
@@ -52,6 +60,22 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   final List<LineDraft> _lines = [];
   int _formKey = 0;
 
+  // Phone layout (expense_form_phone.dart): one amount unless split into
+  // lines, the GST rate of that amount, attached bills and a dirty flag
+  // for the discard check.
+  final _amount = TextEditingController();
+  double _phoneGst = 0;
+  bool _phoneItemized = false;
+  bool _dirty = false;
+  final List<PendingFile> _newFiles = [];
+  List<File> _oldFiles = [];
+  final Set<File> _dropFiles = {};
+
+  void _touch(VoidCallback fn) => setState(() {
+        fn();
+        _dirty = true;
+      });
+
   TxnType get type => widget.type;
   bool get isExpense => type == TxnType.expense;
 
@@ -63,7 +87,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
 
   @override
   void dispose() {
-    for (final c in [_category, _party, _notes]) {
+    for (final c in [_category, _party, _notes, _amount]) {
       c.dispose();
     }
     _categoryFocus.dispose();
@@ -118,6 +142,19 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
         _accountId = last.accountId ?? _accountId;
         _mode = last.paymentMode;
       }
+    }
+    final real = [for (final l in _lines) if (!l.isBlank) l];
+    if (real.length > 1) {
+      _phoneItemized = true;
+    } else if (real.length == 1) {
+      final l = real.single;
+      _amount.text = numInput(l.calc(_interState).total);
+      _phoneGst = l.taxRate;
+    }
+    if (widget.editId != null && BillAttachments.supported) {
+      try {
+        _oldFiles = await BillAttachments.list(widget.editId!);
+      } catch (_) {}
     }
     if (_lines.isEmpty) _lines.addAll([_blank(), _blank()]);
     _showNotes = _notes.text.isNotEmpty;
@@ -192,7 +229,19 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       paymentMode: Value(_mode),
       notes: Value(_notes.text.trim()),
     );
-    await repo.save(c, [for (final l in lines) l.toCompanion(_interState)]);
+    final id = await repo.save(c, [for (final l in lines) l.toCompanion(_interState)]);
+    if (BillAttachments.supported && (_newFiles.isNotEmpty || _dropFiles.isNotEmpty)) {
+      try {
+        for (final f in _dropFiles) {
+          await BillAttachments.remove(f);
+        }
+        for (final f in _newFiles) {
+          await BillAttachments.add(id, f.name, f.bytes);
+        }
+      } catch (_) {
+        if (mounted) showSnack(context, 'Saved, but the attached bill could not be stored');
+      }
+    }
     if (!mounted) return;
     HapticFeedback.lightImpact();
     if (andNew) {
@@ -209,6 +258,13 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
         _showNotes = false;
         _party.clear();
         _partyId = null;
+        _amount.clear();
+        _phoneGst = 0;
+        _phoneItemized = false;
+        _newFiles.clear();
+        _dropFiles.clear();
+        _oldFiles = [];
+        _dirty = false;
       });
       showSnack(context, '${type.shortLabel} of ${inr(totals.total)} saved. Add the next one.');
       return;
@@ -235,6 +291,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       for (final t in s.txns)
         if (t.type == type.name && t.category.isNotEmpty) t.category,
     }.toList();
+    if (isPhone(context)) return _phoneForm(context, s, all);
     final totals = _totals;
     final count = _realLines.length;
 

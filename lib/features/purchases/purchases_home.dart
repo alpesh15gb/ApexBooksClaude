@@ -13,6 +13,7 @@ import 'expense_overview.dart';
 import 'purchase_logic.dart';
 import 'purchase_preview.dart';
 import 'purchase_row.dart';
+import 'purchases_phone.dart';
 
 /// Entry screen of the Purchases section (area 2, docs/REDESIGN.md):
 /// bills, orders, payments out, debit notes and expenses in one hub.
@@ -77,6 +78,28 @@ class _PurchasesHomeState extends ConsumerState<PurchasesHome> {
 
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) {
+      return PurchasesPhoneView(
+        tab: _tab,
+        filter: _filter,
+        category: _category,
+        query: _q,
+        onTab: _setTab,
+        onFilter: (t, f) => setState(() {
+          _tab = t;
+          _filter = f;
+          _category = null;
+        }),
+        onCategory: (c) => setState(() => _category = c),
+        onSearch: (q) => setState(() => _q = q),
+        onClear: () => setState(() {
+          _search.clear();
+          _q = '';
+          _filter = PurchaseFilter.all;
+          _category = null;
+        }),
+      );
+    }
     final snap = ref.watch(snapshotProvider);
     final wide = isWide(context);
     return LayoutBuilder(builder: (context, c) {

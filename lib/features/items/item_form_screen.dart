@@ -38,6 +38,11 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
   late bool _more;
   bool _saving = false;
 
+  // Phone layout: the name error (it has no Form to validate) and whether
+  // anything changed, for the discard check.
+  String? _nameError;
+  bool _dirty = false;
+
   bool get _isEdit => widget.item != null;
 
   @override
@@ -65,7 +70,15 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
     for (final c in [_name, _hsn, _sale, _purchase]) {
       c.addListener(_refresh);
     }
+    for (final c in [_name, _code, _hsn, _category, _sale, _purchase, _mrp, _opening, _low, _desc]) {
+      c.addListener(() => _dirty = true);
+    }
   }
+
+  void _change(VoidCallback fn) => setState(() {
+        fn();
+        _dirty = true;
+      });
 
   void _refresh() => setState(() {});
 
@@ -79,6 +92,19 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
 
   Future<void> _save() async {
     if (_saving || !_form.currentState!.validate()) return;
+    await _persist();
+  }
+
+  Future<void> _phoneSave() async {
+    if (_saving) return;
+    if (_name.text.trim().isEmpty) {
+      setState(() => _nameError = 'Enter a name');
+      return;
+    }
+    await _persist();
+  }
+
+  Future<void> _persist() async {
     setState(() => _saving = true);
     final isService = _type == 'service';
     final c = ItemsCompanion(
@@ -153,6 +179,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
     );
     final hasPurchase = parseAmount(_purchase.text) > 0;
     final suggestions = _hsnSuggestions();
+    if (isPhone(context)) return _phone(context, categories, m, hasPurchase, suggestions);
 
     return CallbackShortcuts(
       bindings: {
@@ -394,6 +421,203 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  // ------------------------------------------------------------ phone
+
+  Widget _inclButton(bool value, ValueChanged<bool> onChanged, Key key) => TextButton(
+        key: key,
+        onPressed: () async {
+          final v = await showChoiceSheet<bool>(context,
+              title: 'This price is',
+              selected: value,
+              options: const [
+                ChoiceOption(false, 'Without GST', subtitle: 'GST is added on top'),
+                ChoiceOption(true, 'With GST', subtitle: 'The price already includes GST'),
+              ]);
+          if (v != null) _change(() => onChanged(v));
+        },
+        child: Text(value ? 'Incl. GST' : 'Excl. GST'),
+      );
+
+  Widget _phone(BuildContext context, List<String> categories, ({double amount, double? percent}) m,
+      bool hasPurchase, List<(String, String, double)> suggestions) {
+    final isService = _type == 'service';
+    const money = TextInputType.numberWithOptions(decimal: true);
+    return PhoneFormScaffold(
+      title: _isEdit ? 'Edit item' : 'New item',
+      confirmClose: () => _dirty,
+      bottomBar: PhoneActionBar(
+        amount: hasPurchase ? inr(m.amount) : '—',
+        caption: hasPurchase && m.percent != null
+            ? 'Margin ${m.percent!.toStringAsFixed(1)}% per ${_unit.toLowerCase()}'
+            : 'Margin per ${_unit.toLowerCase()}',
+        captionColor: hasPurchase && m.amount < 0 ? AppColors.negative : null,
+        busy: _saving,
+        primary: BarButton('Save', _saving ? null : _phoneSave, key: const Key('item-save')),
+      ),
+      children: [
+        FormSection(title: 'Item', children: [
+          PhoneTextField(
+            label: 'Item name *',
+            controller: _name,
+            fieldKey: const Key('item-name'),
+            hint: isService ? 'For example, Installation charges' : 'For example, Basmati rice 5 kg',
+            autofocus: !_isEdit && (widget.initialName ?? '').isEmpty,
+            textCapitalization: TextCapitalization.sentences,
+            textInputAction: TextInputAction.next,
+            error: _nameError,
+            onChanged: (_) {
+              if (_nameError != null) setState(() => _nameError = null);
+            },
+          ),
+          FieldTile(
+            key: const Key('item-type'),
+            label: 'Type',
+            value: isService ? 'Service' : 'Product',
+            caption: isService ? 'No stock is kept' : 'Stock goes up with purchases and down with sales',
+            onTap: () async {
+              final v = await showChoiceSheet<String>(context,
+                  title: 'Type',
+                  selected: _type,
+                  options: const [
+                    ChoiceOption('product', 'Product', subtitle: 'Goods you keep in stock', icon: Icons.inventory_2_outlined),
+                    ChoiceOption('service', 'Service', subtitle: 'Work you charge for', icon: Icons.handyman_outlined),
+                  ]);
+              if (v == null) return;
+              _change(() {
+                _type = v;
+                if (_type == 'service' && _unit == 'PCS') _unit = 'NOS';
+              });
+            },
+          ),
+        ]),
+        FormSection(title: 'Price and tax', children: [
+          PhoneTextField(
+            label: 'Sale price',
+            controller: _sale,
+            fieldKey: const Key('item-sale-price'),
+            prefixText: '₹ ',
+            hint: '0',
+            keyboardType: money,
+            inputFormatters: amountFormatters,
+            suffix: _inclButton(_saleIncl, (v) => _saleIncl = v, const Key('sale-incl')),
+          ),
+          PhoneTextField(
+            label: 'Purchase price',
+            controller: _purchase,
+            fieldKey: const Key('item-purchase-price'),
+            prefixText: '₹ ',
+            hint: '0',
+            keyboardType: money,
+            inputFormatters: amountFormatters,
+            suffix: _inclButton(_purchaseIncl, (v) => _purchaseIncl = v, const Key('purchase-incl')),
+          ),
+          FieldTile(
+            key: const Key('item-gst'),
+            label: 'GST rate',
+            value: rateLabel(_tax),
+            onTap: () async {
+              final v = await showChoiceSheet<double>(context,
+                  title: 'GST rate', selected: _tax, options: [for (final r in gstRates) ChoiceOption(r, rateLabel(r))]);
+              if (v != null) _change(() => _tax = v);
+            },
+          ),
+          FieldTile(
+            key: const Key('item-unit'),
+            label: 'Unit',
+            value: _unit,
+            onTap: () async {
+              final u = await showChoiceSheet<String>(context,
+                  title: 'Unit', selected: _unit, options: [for (final u in units) ChoiceOption(u, u)]);
+              if (u != null) _change(() => _unit = u);
+            },
+          ),
+          PhoneTextField(
+            label: isService ? 'SAC code' : 'HSN code',
+            controller: _hsn,
+            fieldKey: const Key('item-hsn'),
+            hint: 'Needed on GST invoices',
+            keyboardType: TextInputType.number,
+          ),
+          for (final h in suggestions)
+            ListTile(
+              minTileHeight: kTapTarget + 8,
+              contentPadding: const EdgeInsets.symmetric(horizontal: kPhonePad),
+              leading: Icon(Icons.auto_awesome_rounded, color: AppColors.violet, size: 20),
+              title: Text('${h.$1} · ${h.$2}', maxLines: 2, overflow: TextOverflow.ellipsis),
+              subtitle: Text('Usual GST ${rateLabel(h.$3)}. Check with your accountant.'),
+              trailing: Icon(Icons.add_circle_outline_rounded, color: context.cs.primary),
+              onTap: () => _change(() {
+                _hsn.text = h.$1;
+                _tax = h.$3;
+              }),
+            ),
+        ]),
+        if (!isService)
+          FormSection(title: 'Stock', children: [
+            PhoneTextField(
+              label: 'Opening stock',
+              controller: _opening,
+              fieldKey: const Key('item-opening'),
+              hint: _isEdit ? 'Use Adjust stock for later changes' : '0',
+              keyboardType: money,
+              inputFormatters: amountFormatters,
+              suffix: Padding(
+                padding: const EdgeInsets.only(right: kPhonePad),
+                child: Text(_unit, style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant)),
+              ),
+            ),
+            PhoneTextField(
+              label: 'Low stock alert',
+              controller: _low,
+              fieldKey: const Key('item-low'),
+              hint: 'Warn me when stock falls to this',
+              keyboardType: money,
+              inputFormatters: amountFormatters,
+            ),
+          ]),
+        FormSection(title: 'More details', children: [
+          PhoneTextField(
+            label: 'MRP',
+            controller: _mrp,
+            prefixText: '₹ ',
+            hint: 'Optional',
+            keyboardType: money,
+            inputFormatters: amountFormatters,
+          ),
+          PhoneTextField(label: 'Item code or barcode', controller: _code, hint: 'Optional'),
+          PhoneTextField(
+            label: 'Category',
+            controller: _category,
+            fieldKey: const Key('item-category'),
+            hint: 'Optional',
+            textCapitalization: TextCapitalization.words,
+          ),
+          if (categories.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
+              child: Wrap(spacing: Space.xs, runSpacing: Space.xs, children: [
+                for (final c in categories.take(10))
+                  ChoiceChip(
+                    label: Text(c),
+                    visualDensity: VisualDensity.compact,
+                    selected: _category.text == c,
+                    onSelected: (_) => _change(() => _category.text = c),
+                  ),
+              ]),
+            ),
+          PhoneTextField(
+            label: 'Description',
+            controller: _desc,
+            hint: 'Shows under the item on invoices and bills',
+            minLines: 1,
+            maxLines: 3,
+            textCapitalization: TextCapitalization.sentences,
+          ),
+        ]),
+      ],
     );
   }
 
