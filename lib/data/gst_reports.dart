@@ -242,6 +242,7 @@ class ProfitLoss {
     required this.saleReturns,
     required this.otherCharges,
     required this.costOfGoodsSold,
+    required this.directCosts,
     required this.purchases,
     required this.purchaseReturns,
     required this.expenses,
@@ -257,13 +258,18 @@ class ProfitLoss {
 
   /// Quantity sold (net of returns) at each item's purchase price, excl. tax.
   final double costOfGoodsSold;
+
+  /// Purchase bill lines that never become stock (services, and lines typed in
+  /// without a saved item), net of returns, excl. tax. No sale brings these
+  /// in later, so they count in full on the bill's date.
+  final double directCosts;
   final double purchases;
   final double purchaseReturns;
   final Map<String, double> expenses;
   final Map<String, double> otherIncome;
 
   double get netSales => round2(sales - saleReturns + otherCharges);
-  double get grossProfit => round2(netSales - costOfGoodsSold);
+  double get grossProfit => round2(netSales - costOfGoodsSold - directCosts);
   double get totalExpenses => round2(expenses.values.sum);
   double get totalOtherIncome => round2(otherIncome.values.sum);
   double get netProfit => round2(grossProfit - totalExpenses + totalOtherIncome);
@@ -277,10 +283,15 @@ ProfitLoss buildProfitLoss(List<Txn> txns, List<TxnLine> lines, List<Item> items
     {required DateTime from, required DateTime to}) {
   final itemById = {for (final i in items) i.id: i};
   final linesByTxn = groupBy(lines, (TxnLine l) => l.txnId);
-  var sales = 0.0, returns = 0.0, charges = 0.0, cogs = 0.0;
+  var sales = 0.0, returns = 0.0, charges = 0.0, cogs = 0.0, direct = 0.0;
   var purchases = 0.0, pReturns = 0.0;
   final expenses = <String, double>{};
   final income = <String, double>{};
+
+  bool isStock(TxnLine l) => l.itemId != null && itemById[l.itemId]?.itemType == 'product';
+  double nonStock(Txn t) =>
+      (linesByTxn[t.id] ?? const <TxnLine>[]).where((l) => !isStock(l)).map((l) => l.taxable).sum;
+
   for (final t in txns) {
     if (!isActive(t) || !inRange(t.date, from, to)) continue;
     switch (typeOf(t)) {
@@ -301,8 +312,10 @@ ProfitLoss buildProfitLoss(List<Txn> txns, List<TxnLine> lines, List<Item> items
         }
       case TxnType.purchaseBill:
         purchases += t.taxable;
+        direct += nonStock(t);
       case TxnType.purchaseReturn:
         pReturns += t.taxable;
+        direct -= nonStock(t);
       case TxnType.expense:
         final k = t.category.isEmpty ? 'Other' : t.category;
         expenses[k] = round2((expenses[k] ?? 0) + t.total);
@@ -318,6 +331,7 @@ ProfitLoss buildProfitLoss(List<Txn> txns, List<TxnLine> lines, List<Item> items
     saleReturns: round2(returns),
     otherCharges: round2(charges),
     costOfGoodsSold: round2(cogs),
+    directCosts: round2(direct),
     purchases: round2(purchases),
     purchaseReturns: round2(pReturns),
     expenses: expenses,

@@ -175,7 +175,54 @@ void main() {
     final pl = buildProfitLoss(s.txns, lines, s.allItems, from: from, to: to);
     expect(pl.sales, 1500);
     expect(pl.costOfGoodsSold, 900);
+    expect(pl.directCosts, 0);
     expect(pl.grossProfit, 600);
+  });
+
+  test('profit and loss counts purchases that never become stock', () async {
+    final service = await db
+        .into(db.items)
+        .insert(ItemsCompanion.insert(name: 'Courier', itemType: const Value('service')));
+    Future<void> doc(TxnType type, DateTime date, List<(int?, double)> lines) {
+      final taxable = lines.fold(0.0, (a, l) => a + l.$2);
+      return TxnRepo(db).save(
+        TxnsCompanion.insert(
+          type: type.name,
+          date: date,
+          partyId: Value(supplier),
+          partyName: const Value('Bengaluru Metals'),
+          taxable: Value(taxable),
+          igst: Value(taxable * 0.18),
+          total: Value(taxable * 1.18),
+        ),
+        [
+          for (final l in lines)
+            TxnLinesCompanion.insert(
+              txnId: 0,
+              itemId: Value(l.$1),
+              name: 'Line',
+              rate: Value(l.$2),
+              taxRate: const Value(18),
+              taxable: Value(l.$2),
+              igst: Value(l.$2 * 0.18),
+              total: Value(l.$2 * 1.18),
+            ),
+        ],
+      );
+    }
+
+    // Typed-in hosting, a saved service, and stock on one bill.
+    await doc(TxnType.purchaseBill, DateTime(2026, 11, 12), [(null, 200), (service, 100), (item, 300)]);
+    await doc(TxnType.purchaseReturn, DateTime(2026, 11, 14), [(null, 50), (item, 300)]);
+    await doc(TxnType.purchaseBill, DateTime(2026, 12, 1), [(null, 999)]);
+
+    final s = await snapshot(db);
+    final lines = await db.select(db.txnLines).get();
+    final pl = buildProfitLoss(s.txns, lines, s.allItems, from: from, to: to);
+    expect(pl.directCosts, 250);
+    expect(pl.costOfGoodsSold, 900);
+    expect(pl.grossProfit, 350);
+    expect(pl.netProfit, 350);
   });
 
   test('GSTR-3B counts GST on expenses from registered suppliers as input credit', () async {
