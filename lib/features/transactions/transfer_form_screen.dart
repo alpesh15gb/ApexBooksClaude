@@ -447,7 +447,7 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
             autofocus: widget.editId == null,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             inputFormatters: amountFormatters,
-            error: short ? '${from?.name ?? ''} has only ${inr(available)}' : null,
+            error: short && amount > 0 ? '${from?.name ?? ''} has only ${inr(available)}' : null,
             onChanged: (_) => setState(() {}),
           ),
           if (available > 0.009)

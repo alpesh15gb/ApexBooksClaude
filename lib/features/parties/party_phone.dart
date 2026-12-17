@@ -127,6 +127,8 @@ List<Widget> ledgerByMonth(BuildContext context, List<LedgerEntry> newestFirst, 
   final out = <Widget>[];
   String? month;
   for (final e in newestFirst) {
+    // Nothing to show for an empty opening balance.
+    if (e.txn == null && e.debit == 0 && e.credit == 0) continue;
     // The opening balance has no document; it gets its own heading so a
     // later opening date does not split a month in two.
     final m = e.txn == null ? 'Opening balance' : monthYear(e.date);

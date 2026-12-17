@@ -264,9 +264,9 @@ class _CashBankPhone extends ConsumerWidget {
       ),
       header: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SummaryStrip(items: [
-          SummaryItem('Total', inr(total)),
-          SummaryItem('Cash', inr(cash), color: AppColors.positive),
-          SummaryItem('Bank', inr(total - cash), color: AppColors.brand),
+          SummaryItem('Total', inr(total), color: total < 0 ? AppColors.negative : null),
+          SummaryItem('Cash', inr(cash), color: cash < 0 ? AppColors.negative : AppColors.positive),
+          SummaryItem('Bank', inr(total - cash), color: total - cash < 0 ? AppColors.negative : AppColors.brand),
         ]),
         ActionStrip(actions: [
           if (cashAcc != null && banks.isNotEmpty) ...[
