@@ -135,7 +135,7 @@ void main() {
   });
 
   group('sales screens', () {
-    testWidgets('sales hub lists invoices with status and filters by chip', (tester) async {
+    testWidgets('sales hub lists invoices with status and filters them', (tester) async {
       final db = memoryDb();
       await seed(db);
       await pumpScreen(tester, db, const SalesHome(), size: const Size(800, 1600));
@@ -144,7 +144,10 @@ void main() {
       expect(find.textContaining('INV2'), findsWidgets);
       expect(find.text('Kaveri Stores'), findsWidgets);
 
-      await tester.tap(find.text('Paid').first);
+      // Below 840 px the status filter is one "All invoices ▾" button.
+      await tester.tap(find.byKey(const Key('doc-status-filter')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paid').last);
       await tester.pumpAndSettle();
       expect(find.textContaining('INV1'), findsNothing);
       expect(find.textContaining('INV2'), findsWidgets);
@@ -172,7 +175,8 @@ void main() {
       expect(find.textContaining('INV1'), findsWidgets);
       expect(find.textContaining('IGST'), findsWidgets);
       expect(find.text('Kaveri Stores'), findsWidgets);
-      expect(find.textContaining('Record payment'), findsWidgets);
+      // Phone width: the action strip says "Payment".
+      expect(find.text('Payment'), findsWidgets);
       await tester.pumpWidget(const SizedBox());
       await db.close();
     });

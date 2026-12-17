@@ -19,6 +19,9 @@ import '../sales/doc_actions.dart';
 import '../sales/doc_preview_screen.dart';
 import '../sales/sales_logic.dart';
 import '../sales/save_success_sheet.dart';
+import 'doc_draft.dart' show LineDraft;
+import 'doc_form/line_item_card.dart';
+import 'txn_tile.dart' show docChip;
 
 /// Detail of any document: a hero with the amount and where it stands,
 /// one-tap actions (WhatsApp, PDF, print, record payment, convert), the
@@ -126,6 +129,7 @@ class _Detail extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (isPhone(context) && !embedded) return _PhoneDetail(doc: doc, snapshot: snapshot);
     final due = snapshot.dueOf(t);
     final number = docNumber(t);
     final canPay = hasDue(type) && t.status == 'active' && t.partyId != null && due > 0.009;
@@ -754,5 +758,365 @@ class _NotesPanel extends StatelessWidget {
             Text(txn.terms, style: context.tt.bodySmall),
           ],
         ]),
+      );
+}
+
+// ---------------------------------------------------------------- phones
+
+/// Phone layout of a document (below 840 px): a compact header with the
+/// party, number, total, status and balance; an [ActionStrip] of the main
+/// actions with the rest under ⋮; then the lines, the summary, the party
+/// and the timeline.
+class _PhoneDetail extends ConsumerWidget {
+  const _PhoneDetail({required this.doc, required this.snapshot});
+  final TxnWithLines doc;
+  final BooksSnapshot snapshot;
+
+  Txn get t => doc.txn;
+  TxnType get type => doc.type;
+
+  Future<void> _cancel(BuildContext context, WidgetRef ref) async {
+    final ok = await confirmDialog(context,
+        title: 'Cancel ${type.shortLabel.toLowerCase()}?',
+        message: 'It stays in your records marked cancelled, and no longer counts in balances, '
+            'stock or reports. You can restore it later.',
+        confirm: 'Cancel it');
+    if (ok) await ref.read(txnRepoProvider).setStatus(t.id, 'cancelled');
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final due = snapshot.dueOf(t);
+    final number = docNumber(t);
+    final canPay = hasDue(type) && t.status == 'active' && t.partyId != null && due > 0.009;
+    final canConvert = type.convertsTo != null && t.status == 'active';
+    final canEdit = t.status != 'converted';
+    final canShare = type.hasItems && t.status != 'cancelled';
+    final purchase = type.side == TxnSide.purchase;
+
+    final strip = <SheetAction>[
+      if (canShare)
+        SheetAction(Icons.chat_rounded, 'WhatsApp', () => guarded(context, () => whatsAppDoc(context, ref, doc)),
+            color: AppColors.accent),
+      if (type.hasItems)
+        SheetAction(Icons.picture_as_pdf_rounded, shareVerb == 'Save' ? 'Save PDF' : 'PDF',
+            () => guarded(context, () => shareDocPdf(ref, doc)),
+            color: AppColors.negative),
+      if (type.hasItems)
+        SheetAction(Icons.print_rounded, 'Print', () => guarded(context, () => printDoc(ref, doc)),
+            color: AppColors.sky),
+      if (canPay)
+        SheetAction(Icons.payments_rounded, purchase ? 'Pay' : 'Payment',
+            () => recordPaymentFor(context, doc, due),
+            color: AppColors.positive)
+      else if (canConvert)
+        SheetAction(Icons.transform_rounded, 'Convert', () => convertDoc(context, doc), color: AppColors.violet),
+      if (!type.hasItems && canEdit)
+        SheetAction(Icons.edit_rounded, 'Edit', () => editTxn(context, t), color: AppColors.brand),
+    ];
+
+    final more = <SheetAction>[
+      if (canEdit && type.hasItems) SheetAction(Icons.edit_outlined, 'Edit', () => editTxn(context, t)),
+      if (type.hasItems)
+        SheetAction(Icons.visibility_outlined, 'Preview and format', () => push(context, DocPreviewScreen(doc: doc))),
+      if (canPay && canConvert)
+        SheetAction(Icons.transform_rounded, 'Convert to ${type.convertsTo!.shortLabel.toLowerCase()}',
+            () => convertDoc(context, doc)),
+      if (type.hasItems) SheetAction(Icons.copy_all_rounded, 'Duplicate', () => duplicateDoc(context, doc)),
+      if ((type == TxnType.saleInvoice || type == TxnType.purchaseBill) && t.status == 'active')
+        SheetAction(Icons.assignment_return_outlined,
+            type == TxnType.saleInvoice ? 'Create credit note' : 'Create debit note', () => returnDoc(context, doc)),
+      if (t.status == 'active' && !type.isDraftLike)
+        SheetAction(Icons.block_rounded, 'Cancel', () => _cancel(context, ref)),
+      if (t.status == 'cancelled')
+        SheetAction(Icons.restore_rounded, 'Restore',
+            () => ref.read(txnRepoProvider).setStatus(t.id, 'active')),
+      SheetAction(Icons.delete_outline_rounded, 'Delete', () async {
+        if (await deleteDoc(context, ref, t) && context.mounted) Navigator.pop(context);
+      }, destructive: true),
+    ];
+
+    final party = t.partyName.isEmpty ? (type.hasItems ? 'Cash sale' : '') : t.partyName;
+    final balance = t.partyId == null ? null : snapshot.partyBalance[t.partyId];
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('${type.shortLabel}${number.isEmpty ? '' : ' $number'}'),
+        actions: [
+          if (canEdit && type.hasItems)
+            IconButton(tooltip: 'Edit', icon: const Icon(Icons.edit_outlined), onPressed: () => editTxn(context, t)),
+          IconButton(
+            key: const Key('detail-more'),
+            tooltip: 'More',
+            icon: const Icon(Icons.more_vert_rounded),
+            onPressed: () => showActionSheet(context, actions: more),
+          ),
+          const SizedBox(width: Space.xs),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: Space.xxxl),
+        children: [
+          if (t.status != 'active')
+            Padding(
+              padding: const EdgeInsets.fromLTRB(kPhonePad, Space.sm, kPhonePad, 0),
+              child: _StatusBanner(txn: t, type: type),
+            ),
+          _PhoneHeader(txn: t, type: type, due: due, party: party),
+          if (strip.isNotEmpty) ...[
+            ActionStrip(actions: strip.take(5).toList()),
+            const SizedBox(height: Space.sm),
+          ],
+          if (type.hasItems) ...[
+            FormSection(
+              title: '${doc.lines.length} ${doc.lines.length == 1 ? 'item' : 'items'}',
+              children: [
+                for (final l in doc.lines)
+                  IgnorePointer(
+                    child: LineItemCard(line: LineDraft.fromLine(l), interState: t.interState, onTap: () {}),
+                  ),
+              ],
+            ),
+            _PhoneSummary(doc: doc, due: due),
+          ] else
+            _PhoneMoneyInfo(txn: t, type: type, snapshot: snapshot),
+          if (t.partyId != null || t.partyName.isNotEmpty)
+            FormSection(
+              title: purchase ? 'Supplier' : 'Bill to',
+              children: [
+                FieldTile(
+                  key: const Key('detail-party'),
+                  label: t.partyGstin.isNotEmpty ? 'GSTIN ${t.partyGstin}' : (t.partyId != null ? 'Unregistered' : 'Party'),
+                  value: party,
+                  caption: [
+                    if (t.partyPhone.isNotEmpty) t.partyPhone,
+                    if (t.billingAddress.isNotEmpty) t.billingAddress.replaceAll('\n', ', '),
+                  ].join(' · ').nullIfEmpty,
+                  leading: InitialsAvatar(party.isEmpty ? '?' : party, radius: 18),
+                  onTap: t.partyId == null ? null : () => openParty(context, t.partyId!),
+                  icon: t.partyId == null ? null : Icons.chevron_right_rounded,
+                ),
+                if (balance != null)
+                  AmountLine('Party balance', '', trailing: BalanceText(balance, showLabel: true)),
+              ],
+            ),
+          if (hasDue(type) || type.isDraftLike || t.linkedTxnId != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
+              child: _Timeline(txn: t, type: type, due: due, snapshot: snapshot),
+            ),
+          if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
+              child: BillAttachmentsPanel(txnId: t.id),
+            )
+          else if (BillAttachments.supported &&
+              (ref.watch(billAttachmentsProvider(t.id)).value ?? const []).isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
+              child: BillAttachmentsPanel(txnId: t.id, title: 'Images and documents'),
+            ),
+          if (t.notes.isNotEmpty || t.terms.isNotEmpty)
+            FormSection(
+              title: t.notes.isNotEmpty ? 'Notes' : 'Terms',
+              padding: const EdgeInsets.symmetric(horizontal: kPhonePad, vertical: Space.md),
+              dividers: false,
+              children: [
+                if (t.notes.isNotEmpty) Text(t.notes, style: context.tt.bodyMedium),
+                if (t.notes.isNotEmpty && t.terms.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: Space.sm),
+                    child: Text('Terms', style: context.tt.labelMedium?.copyWith(fontWeight: FontWeight.w700)),
+                  ),
+                if (t.terms.isNotEmpty) Text(t.terms, style: context.tt.bodySmall),
+              ],
+            ),
+          if (type.isPayment && t.partyId != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: kPhonePad),
+              child: Text(
+                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first.',
+                style: context.tt.bodySmall,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+extension on String {
+  String? get nullIfEmpty => isEmpty ? null : this;
+}
+
+/// Flat header of a document on phones: party and status, number and date,
+/// the total, and the balance or how it was settled.
+class _PhoneHeader extends StatelessWidget {
+  const _PhoneHeader({required this.txn, required this.type, required this.due, required this.party});
+  final Txn txn;
+  final TxnType type;
+  final double due;
+  final String party;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = docStatus(txn, due);
+    final number = docNumber(txn);
+    final open = hasDue(type) && txn.status == 'active';
+    final muted = context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant, fontSize: 13);
+    final meta = [
+      if (number.isNotEmpty) number,
+      dateFmt(txn.date),
+      if (txn.dueDate != null) '${type == TxnType.estimate ? 'Valid till' : 'Due'} ${dateFmt(txn.dueDate!)}',
+    ].join(' · ');
+    final extra = [
+      if (type.hasItems && txn.placeOfSupply.isNotEmpty) 'Place of supply ${stateName(txn.placeOfSupply)}',
+      if (txn.refNo.isNotEmpty) 'Ref ${txn.refNo}',
+    ].join(' · ');
+    final chip = docChip(status);
+    return Container(
+      key: const Key('detail-header'),
+      color: context.panel,
+      padding: const EdgeInsets.fromLTRB(kPhonePad, Space.md, kPhonePad, Space.md),
+      margin: const EdgeInsets.only(bottom: Space.xs),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(
+            child: Text(
+              party.isEmpty ? type.label : party,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ),
+          if (chip != null) ...[const SizedBox(width: Space.sm), chip],
+        ]),
+        const SizedBox(height: 2),
+        Text(meta, maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
+        const SizedBox(height: Space.md),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: MoneyText(inr(txn.total), size: 30),
+          ),
+        ),
+        if (open) ...[
+          const SizedBox(height: 4),
+          Text(
+            due > 0.009 ? 'Balance ${inr(due)} · ${dueSentence(txn, due)}' : dueSentence(txn, due),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: context.tt.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: due > 0.009
+                  ? (status == DocStatus.overdue ? AppColors.negative : AppColors.warning)
+                  : AppColors.positive,
+            ),
+          ),
+          const SizedBox(height: Space.sm),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              minHeight: 5,
+              value: txn.total <= 0 ? 1 : ((txn.total - due) / txn.total).clamp(0.0, 1.0),
+              color: AppColors.positive,
+              backgroundColor: context.line,
+            ),
+          ),
+        ] else if (type.isDraftLike && txn.status == 'active') ...[
+          const SizedBox(height: 4),
+          Text(dueSentence(txn, due), style: muted),
+        ],
+        if (extra.isNotEmpty) ...[
+          const SizedBox(height: Space.sm),
+          Text(extra, maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
+        ],
+      ]),
+    );
+  }
+}
+
+/// Taxable value, the GST split, total, received and balance on phones.
+class _PhoneSummary extends StatelessWidget {
+  const _PhoneSummary({required this.doc, required this.due});
+  final TxnWithLines doc;
+  final double due;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = doc.txn;
+    final type = doc.type;
+    final byRate = <double, TaxBucket>{};
+    for (final l in doc.lines) {
+      final b = byRate.putIfAbsent(l.taxRate, TaxBucket.new);
+      b.cgst = round2(b.cgst + l.cgst);
+      b.sgst = round2(b.sgst + l.sgst);
+      b.igst = round2(b.igst + l.igst);
+    }
+    final rates = byRate.keys.where((r) => r > 0).toList()..sort();
+    return FormSection(
+      title: 'Summary',
+      dividers: false,
+      padding: const EdgeInsets.symmetric(vertical: Space.xs),
+      children: [
+        if (t.discount > 0) AmountLine('Discount', '- ${inr(t.discount)}'),
+        AmountLine('Taxable value', inr(t.taxable)),
+        for (final r in rates)
+          if (t.interState)
+            AmountLine('IGST @ ${rateLabel(r)}', inr(byRate[r]!.igst))
+          else ...[
+            AmountLine('CGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.cgst)),
+            AmountLine('SGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.sgst)),
+          ],
+        if (t.additionalCharges != 0) AmountLine('Additional charges', inr(t.additionalCharges)),
+        if (t.roundOff != 0) AmountLine('Round off', inr(t.roundOff)),
+        Divider(height: 1, indent: kPhonePad, endIndent: kPhonePad, color: context.line),
+        AmountLine('Total', inr(t.total), strong: true),
+        if (!type.isDraftLike && t.status == 'active') ...[
+          if (t.paid > 0) AmountLine(type.paidLabel, inr(t.paid), color: AppColors.positive),
+          if (hasDue(type))
+            AmountLine('Balance due', inr(due),
+                strong: true, color: due > 0.009 ? AppColors.negative : AppColors.positive),
+        ],
+        Padding(
+          padding: const EdgeInsets.fromLTRB(kPhonePad, Space.xs, kPhonePad, Space.sm),
+          child: Text(amountInWords(t.total), style: context.tt.bodySmall?.copyWith(fontStyle: FontStyle.italic)),
+        ),
+      ],
+    );
+  }
+}
+
+/// Payments, expenses and transfers on phones: account, mode and amount.
+class _PhoneMoneyInfo extends StatelessWidget {
+  const _PhoneMoneyInfo({required this.txn, required this.type, required this.snapshot});
+  final Txn txn;
+  final TxnType type;
+  final BooksSnapshot snapshot;
+
+  @override
+  Widget build(BuildContext context) => FormSection(
+        title: 'Details',
+        dividers: false,
+        padding: const EdgeInsets.symmetric(vertical: Space.xs),
+        children: [
+          if (txn.category.isNotEmpty) AmountLine('Category', txn.category),
+          if (txn.accountId != null)
+            AmountLine(type == TxnType.transfer ? 'From' : (type.cashSign > 0 ? 'Received in' : 'Paid from'),
+                snapshot.accountById[txn.accountId]?.name ?? ''),
+          if (type == TxnType.transfer) AmountLine('To', snapshot.accountById[txn.toAccountId]?.name ?? ''),
+          if (type != TxnType.transfer && txn.paymentMode.isNotEmpty) AmountLine('Mode', txn.paymentMode),
+          if (txn.taxable > 0 && txn.taxable != txn.total) AmountLine('Before tax', inr(txn.taxable)),
+          if (type.isPayment && txn.discount > 0) ...[
+            AmountLine(type == TxnType.paymentIn ? 'Received' : 'Paid', inr(cashAmount(txn))),
+            AmountLine(type == TxnType.paymentIn ? 'Discount allowed' : 'Discount received', inr(txn.discount)),
+          ],
+          AmountLine('Amount', inr(txn.total), strong: true),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.sm),
+            child:
+                Text(amountInWords(txn.total), style: context.tt.bodySmall?.copyWith(fontStyle: FontStyle.italic)),
+          ),
+        ],
       );
 }

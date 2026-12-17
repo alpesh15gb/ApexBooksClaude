@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/txn_type.dart';
+import '../../ui/ui.dart';
 import '../sales/doc_list.dart';
+import '../sales/doc_list_phone.dart';
 import '../sales/sales_logic.dart';
 
 /// List of documents of one type (or all of them), with summary, search,
@@ -19,7 +21,9 @@ class TxnListScreen extends StatelessWidget {
             ? 'All transactions'
             : onlyOverdue
                 ? 'Overdue ${type == TxnType.purchaseBill ? 'bills' : 'invoices'}'
-                : type!.label,
+                : isPhone(context)
+                    ? docListTitle(type!)
+                    : type!.label,
         type: type,
         initialStatus: onlyOverdue ? StatusFilter.overdue : StatusFilter.all,
       );

@@ -12,6 +12,7 @@ import '../nav.dart';
 import '../transactions/txn_detail_screen.dart';
 import '../transactions/txn_tile.dart';
 import 'doc_actions.dart';
+import 'doc_list_phone.dart';
 import 'sales_logic.dart';
 
 /// One tab of a [DocBrowser]: a label and the document type it lists.
@@ -79,6 +80,15 @@ class _DocBrowserState extends ConsumerState<DocBrowser> {
 
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) {
+      return PhoneDocList(
+        title: widget.title,
+        tabs: [for (final t in widget.tabs) (t.label, t.type)],
+        type: widget.type,
+        initialStatus: widget.initialStatus,
+        initialTab: widget.initialTab,
+      );
+    }
     final snap = ref.watch(snapshotProvider);
     return LayoutBuilder(builder: (context, c) {
       final split = c.maxWidth >= splitBreakpoint;

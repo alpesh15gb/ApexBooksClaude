@@ -5,16 +5,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:printing/printing.dart';
 
 import '../../data/books.dart';
+import '../../data/db.dart';
 import '../../data/providers.dart';
 import '../../data/repos.dart';
 import '../../data/txn_type.dart';
 import '../../pdf/invoice_pdf.dart';
 import '../../pdf/pdf_actions.dart';
+import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../nav.dart';
+import '../purchases/bill_attachments.dart';
 import '../sharing/share_actions.dart';
 import '../transactions/payment_form_screen.dart';
 import '../transactions/txn_form_screen.dart';
+import 'sales_logic.dart';
 
 // Actions on one document (area 1): PDF in the chosen template, print,
 // WhatsApp, record payment, convert, duplicate, return.
@@ -97,4 +101,53 @@ Future<void> guarded(BuildContext context, Future<void> Function() action) async
   } catch (e) {
     if (context.mounted) showSnack(context, 'Could not finish: $e');
   }
+}
+
+/// Asks first, then deletes the document and its attachments. Returns true
+/// when it was deleted.
+Future<bool> deleteDoc(BuildContext context, WidgetRef ref, Txn txn) async {
+  final type = typeOf(txn);
+  final number = docNumber(txn);
+  final ok = await confirmDialog(context,
+      title: 'Delete ${type.shortLabel.toLowerCase()}?',
+      message: 'This permanently removes ${number.isEmpty ? 'this entry' : number} '
+          'and updates balances and stock.');
+  if (!ok) return false;
+  await ref.read(txnRepoProvider).delete(txn.id);
+  await BillAttachments.clear(txn.id);
+  return true;
+}
+
+/// Quick actions for a document in a phone list (long-press): Share on
+/// WhatsApp, Record payment, Duplicate and Delete, where they apply.
+Future<void> showDocQuickActions(BuildContext context, WidgetRef ref, Txn txn, double due) async {
+  final type = typeOf(txn);
+  final canPay = hasDue(type) && txn.status == 'active' && txn.partyId != null && due > 0.009;
+  final canShare = type.hasItems && txn.status != 'cancelled';
+  Future<void> withDoc(Future<void> Function(TxnWithLines doc) run) async {
+    final doc = await ref.read(txnRepoProvider).load(txn.id);
+    if (doc != null && context.mounted) await guarded(context, () => run(doc));
+  }
+
+  final number = docNumber(txn);
+  await showActionSheet(
+    context,
+    title: [
+      txn.partyName.isEmpty ? type.shortLabel : txn.partyName,
+      if (number.isNotEmpty) number,
+    ].join(' · '),
+    actions: [
+      if (canShare)
+        SheetAction(Icons.chat_rounded, 'Share on WhatsApp', () => withDoc((d) => whatsAppDoc(context, ref, d)),
+            color: AppColors.accent),
+      if (canPay)
+        SheetAction(Icons.payments_rounded, type == TxnType.purchaseBill ? 'Record payment made' : 'Record payment',
+            () => withDoc((d) => recordPaymentFor(context, d, due)),
+            color: AppColors.positive),
+      if (type.hasItems)
+        SheetAction(Icons.copy_all_rounded, 'Duplicate', () => withDoc((d) => duplicateDoc(context, d))),
+      SheetAction(Icons.delete_outline_rounded, 'Delete', () => guarded(context, () => deleteDoc(context, ref, txn)),
+          destructive: true),
+    ],
+  );
 }

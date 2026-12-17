@@ -111,3 +111,63 @@ class TxnTile extends StatelessWidget {
     );
   }
 }
+
+/// Colour family of a document status on phones (see the status colour
+/// table in docs/MOBILE.md).
+StatusTone docTone(DocStatus s) => switch (s) {
+      DocStatus.paid => StatusTone.success,
+      DocStatus.partial => StatusTone.warning,
+      DocStatus.unpaid => StatusTone.info,
+      DocStatus.overdue => StatusTone.danger,
+      DocStatus.open => StatusTone.info,
+      DocStatus.converted => StatusTone.neutral,
+      DocStatus.cancelled => StatusTone.neutral,
+      DocStatus.done => StatusTone.neutral,
+    };
+
+/// Phone status label for a document, or null when it has none worth
+/// showing (payments and expenses are simply recorded).
+StatusChip? docChip(DocStatus s) => s == DocStatus.done ? null : StatusChip(s.label, tone: docTone(s));
+
+/// One document in a phone list: party (or account / category) in bold with
+/// the amount, then number · date with the status chip.
+class PhoneTxnRow extends StatelessWidget {
+  const PhoneTxnRow({
+    super.key,
+    required this.txn,
+    required this.snapshot,
+    this.showType = false,
+    this.onTap,
+    this.onLongPress,
+  });
+
+  final Txn txn;
+  final BooksSnapshot snapshot;
+  final bool showType;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final type = typeOf(txn);
+    final status = docStatus(txn, snapshot.dueOf(txn));
+    final number = docNumber(txn);
+    final cancelled = txn.status == 'cancelled';
+    return PhoneListRow(
+      title: txnTitle(txn, snapshot),
+      subtitle: [
+        if (showType) type.shortLabel,
+        if (number.isNotEmpty) number,
+        dateFmt(txn.date),
+      ].join(' · '),
+      amount: inr(txn.total),
+      amountColor: cancelled ? context.cs.onSurfaceVariant : null,
+      status: docChip(status),
+      leading: showType
+          ? IconBadge(iconFor(type), color: cancelled ? AppColors.muted : colorFor(type), size: 38)
+          : null,
+      onTap: onTap ?? () => openTxn(context, txn),
+      onLongPress: onLongPress,
+    );
+  }
+}
