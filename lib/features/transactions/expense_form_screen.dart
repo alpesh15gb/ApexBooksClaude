@@ -436,6 +436,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
           hint: 'Pick or type a new one',
           suffix: const Icon(Icons.expand_more_rounded),
         ),
+        onTap: () => reopenSuggestions(focusNode),
         onChanged: (_) => setState(() {}),
         onSubmitted: (_) => onSubmit(),
       ),

@@ -56,6 +56,11 @@ class _DueLine {
 class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
   bool _loading = true;
   bool _saving = false;
+
+  /// The books as they were when Save was pressed. The form keeps showing
+  /// them behind the "saved" sheet; the live books already count this
+  /// payment, so using them would count it twice.
+  BooksSnapshot? _savedFrom;
   int? _partyId;
   String _prefix = '';
   int _number = 1;
@@ -235,17 +240,24 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
   Future<void> _save(BooksSnapshot s, {bool share = false}) async {
     final amount = _value;
     final after = _balanceAfter(s);
-    final party = await _persist(s);
+    _savedFrom = s;
+    Party? party;
+    try {
+      party = await _persist(s);
+    } finally {
+      if (party == null) _savedFrom = null;
+    }
     if (party == null || !mounted) return;
+    final saved = party;
     if (share) {
-      await _shareReceipt(party, amount, after);
+      await _shareReceipt(saved, amount, after);
       if (mounted) Navigator.pop(context);
       return;
     }
     final again = await showSuccessSheet<bool>(
       context,
       title: '${type.label} saved',
-      subtitle: '${inr(amount)} ${_in ? 'received from' : 'paid to'} ${party.name}. ${balanceSentence(after)}.',
+      subtitle: '${inr(amount)} ${_in ? 'received from' : 'paid to'} ${saved.name}. ${balanceSentence(after)}.',
       actions: (ctx) => [
         GradientButton(
           label: _in ? 'Send receipt on WhatsApp' : 'Tell them on WhatsApp',
@@ -253,7 +265,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
           expand: true,
           onPressed: () {
             Navigator.pop(ctx, false);
-            _shareReceipt(party, amount, after);
+            _shareReceipt(saved, amount, after);
           },
         ),
         const SizedBox(height: Space.sm),
@@ -279,7 +291,9 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
     if (!mounted) return;
     if (again == true && !_editing) {
       final next = await ref.read(txnRepoProvider).nextNumber(type);
+      if (!mounted) return;
       setState(() {
+        _savedFrom = null;
         _number = next;
         _partyId = null;
         _partyText.clear();
@@ -340,7 +354,8 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
     final snap = ref.watch(snapshotProvider);
     return AsyncBody(
       value: snap,
-      builder: (s) {
+      builder: (live) {
+        final s = _savedFrom ?? live;
         final lines = _openLines(s);
         final plan = allocateOldestFirst(_value, [for (final l in lines) l.due]);
         final party = _partyId == null ? null : s.partyById[_partyId];

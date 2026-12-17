@@ -125,10 +125,13 @@ class _LinesEditorState extends State<LinesEditor> {
   final Map<LineDraft, _RowCtl> _ctl = Map.identity();
   late final Set<GridColumn> _cols = {...(_columnMemory[widget.type.name] ?? defaultColumns(widget.type))};
 
+  final _scroll = ScrollController();
+
   List<LineDraft> get lines => widget.lines;
 
   @override
   void dispose() {
+    _scroll.dispose();
     for (final c in _ctl.values) {
       c.dispose();
     }
@@ -269,14 +272,33 @@ class _LinesEditorState extends State<LinesEditor> {
     _prune();
     return LayoutBuilder(builder: (context, c) {
       if (c.maxWidth < docWideBreakpoint) return _cards(context);
-      return _grid(context, c.maxWidth);
+      return _grid(context, c.maxWidth - 2); // less its border
     });
   }
 
   // ------------------------------------------------------------ the grid
 
-  static const double _wNo = 44, _wQty = 84, _wUnit = 96, _wPrice = 128, _wDiscPct = 72, _wDiscAmt = 104;
-  static const double _wTaxPct = 104, _wTaxAmt = 104, _wAmount = 132, _wHsn = 104, _wDel = 44, _wItemMin = 220;
+  /// How roomy the columns are: 1 is full width, 0 the narrowest that still
+  /// reads well. Set from the available width on every layout.
+  double _room = 1;
+
+  /// The tax amount of each line is left out when even the narrowest columns
+  /// don't fit. It is worked out from the rate, and the totals still show it.
+  bool _showTaxAmt = true;
+
+  double _w(double narrow, double full) => narrow + (full - narrow) * _room;
+  double get _wNo => _w(32, 44);
+  double get _wQty => _w(64, 84);
+  double get _wUnit => _w(84, 96);
+  double get _wPrice => 128;
+  double get _wDiscPct => _w(56, 72);
+  double get _wDiscAmt => _w(80, 104);
+  double get _wTaxPct => _w(96, 104);
+  double get _wTaxAmt => _showTaxAmt ? _w(80, 104) : 0;
+  double get _wAmount => _w(104, 132);
+  double get _wHsn => _w(84, 104);
+  double get _wDel => _w(40, 44);
+  double get _wItemMin => _w(154, 220);
 
   bool get _unit => _cols.contains(GridColumn.unit);
   bool get _disc => _cols.contains(GridColumn.discount);
@@ -294,8 +316,30 @@ class _LinesEditorState extends State<LinesEditor> {
       (_tax ? _wTaxPct + _wTaxAmt : 0) +
       (_hsn ? _wHsn : 0);
 
+  /// Fits the columns into [available]: full width if there is room, then
+  /// narrower columns, then no tax amount per line. Returns the width the
+  /// grid needs; more than [available] means it has to scroll.
+  double _fitColumns(double available) {
+    double need(double room) {
+      _room = room;
+      return _fixedWidth + _wItemMin;
+    }
+
+    _showTaxAmt = true;
+    final full = need(1);
+    if (full <= available) return full;
+    var narrow = need(0);
+    if (narrow > available && _tax) {
+      _showTaxAmt = false;
+      narrow = need(0);
+    }
+    if (narrow >= available) return narrow;
+    final most = need(1);
+    return need(((available - narrow) / (most - narrow)).clamp(0, 1).toDouble());
+  }
+
   Widget _grid(BuildContext context, double available) {
-    final minWidth = _fixedWidth + _wItemMin;
+    final minWidth = _fitColumns(available);
     final width = available < minWidth ? minWidth : available;
     final table = SizedBox(
       width: width,
@@ -317,7 +361,9 @@ class _LinesEditorState extends State<LinesEditor> {
       ),
       child: available < minWidth
           ? Scrollbar(
-              child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: table),
+              controller: _scroll,
+              thumbVisibility: true,
+              child: SingleChildScrollView(controller: _scroll, scrollDirection: Axis.horizontal, child: table),
             )
           : table,
     );
@@ -410,7 +456,8 @@ class _LinesEditorState extends State<LinesEditor> {
             ),
           ),
           if (_disc) _splitHeader(context, 'Discount', _wDiscPct, _wDiscAmt, '%', 'AMOUNT'),
-          if (_tax) _splitHeader(context, 'Tax', _wTaxPct, _wTaxAmt, '%', 'AMOUNT'),
+          if (_tax && _showTaxAmt) _splitHeader(context, 'Tax', _wTaxPct, _wTaxAmt, '%', 'AMOUNT'),
+          if (_tax && !_showTaxAmt) _hCell(context, _wTaxPct, 'Tax'),
           _hCell(context, _wAmount, 'Amount', align: TextAlign.right),
           SizedBox(width: _wDel, child: Center(child: _columnButton(context))),
         ],
@@ -609,7 +656,7 @@ class _LinesEditorState extends State<LinesEditor> {
                 ),
               ),
             ),
-            _cell(
+            if (_showTaxAmt) _cell(
               context,
               _wTaxAmt,
               Padding(
@@ -748,6 +795,7 @@ class _LinesEditorState extends State<LinesEditor> {
           hint: i == 0 && l.isBlank ? 'Type to search items' : null,
           padding: compact ? const EdgeInsets.fromLTRB(Space.sm, 10, Space.sm, 2) : null,
         ),
+        onTap: l.itemId == null ? () => reopenSuggestions(focusNode) : null,
         onSubmitted: (_) => onSubmit(),
         onChanged: (v) {
           if (l.itemId != null && v != l.name) l.itemId = null;
@@ -801,18 +849,26 @@ class _LinesEditorState extends State<LinesEditor> {
               padding: const EdgeInsets.symmetric(horizontal: Space.sm),
               child: Row(
                 children: [
-                  OutlinedButton.icon(
-                    key: const Key('add-row'),
-                    onPressed: _addRow,
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('ADD ROW'),
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.sm)),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: _wItemMin - Space.sm * 2 - Space.xs - 1),
+                    child: OutlinedButton.icon(
+                      key: const Key('add-row'),
+                      onPressed: _addRow,
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('ADD ROW', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.sm)),
+                      ),
                     ),
                   ),
-                  const Spacer(),
-                  Text('TOTAL', style: bold),
+                  const SizedBox(width: Space.xs),
+                  // Gives way to the button when the column is narrow; the
+                  // figures in this row speak for themselves.
+                  Expanded(
+                    child: Text('TOTAL',
+                        style: bold, textAlign: TextAlign.right, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
                 ],
               ),
             ),
@@ -827,10 +883,10 @@ class _LinesEditorState extends State<LinesEditor> {
           ],
           if (_tax) ...[
             SizedBox(width: _wTaxPct, child: Container(decoration: _cellBorder(context))),
-            num(_wTaxAmt, money2(tax)),
+            if (_showTaxAmt) num(_wTaxAmt, money2(tax)),
           ],
           num(_wAmount, money2(amount)),
-          const SizedBox(width: _wDel),
+          SizedBox(width: _wDel),
         ],
       ),
     );

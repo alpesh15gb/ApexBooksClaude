@@ -149,6 +149,7 @@ class _PartyFieldState extends ConsumerState<PartyField> {
               ? Icon(Icons.check_circle_rounded, color: AppColors.positive, size: 20)
               : const Icon(Icons.search_rounded, size: 20),
         ),
+        onTap: widget.selected == null ? () => reopenSuggestions(focusNode) : null,
         onChanged: widget.onTyped,
         onSubmitted: (_) => onSubmit(),
       ),
