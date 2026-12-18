@@ -56,7 +56,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   String _mode = 'Cash';
   int? _partyId;
   bool _interState = false;
-  bool _priceIncl = true;
+  bool _priceIncl = false;
   final List<LineDraft> _lines = [];
   int _formKey = 0;
 

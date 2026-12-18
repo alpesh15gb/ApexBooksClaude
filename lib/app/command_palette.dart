@@ -8,6 +8,7 @@ import '../data/db.dart';
 import '../data/providers.dart';
 import '../data/txn_type.dart';
 import '../features/nav.dart';
+import '../features/reports/reports_screen.dart' show reportCatalog;
 import '../ui/ui.dart';
 import '../widgets/common.dart';
 import 'sections.dart';
@@ -116,6 +117,14 @@ class _PaletteState extends ConsumerState<_Palette> {
     }
 
     out.addAll(actions.where((a) => hit(a.title)).take(6));
+    out.addAll(reportCatalog.where((r) => r.matches(q)).take(6).map((r) => _Cmd(
+          group: 'Reports',
+          title: r.title,
+          subtitle: r.description,
+          icon: r.icon,
+          color: r.color,
+          run: r.open,
+        )));
     if (snap == null) return out;
     out.addAll(snap.parties
         .where((p) => hit(p.name) || hit(p.phone) || hit(p.gstin))
@@ -236,6 +245,7 @@ class _PaletteState extends ConsumerState<_Palette> {
           child: Container(
             constraints: const BoxConstraints(maxWidth: 620, maxHeight: 520),
             decoration: BoxDecoration(
+              color: context.panel,
               borderRadius: BorderRadius.circular(Radii.xl),
               border: Border.all(color: context.line),
               boxShadow: Elevations.e2(Theme.of(context).brightness),
@@ -278,7 +288,7 @@ class _PaletteState extends ConsumerState<_Palette> {
                           child: EmptyState(
                               icon: Icons.search_off_rounded,
                               title: 'Nothing found',
-                              message: 'Try a name, phone number, GSTIN or invoice number.'),
+                              message: 'Try a name, phone number, GSTIN, invoice number or report.'),
                         )
                       : ListView(
                           controller: _scroll,

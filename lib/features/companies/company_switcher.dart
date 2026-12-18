@@ -6,6 +6,7 @@ import '../../data/sync/sync_service.dart';
 import '../../data/providers.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
+import '../../widgets/responsive.dart';
 
 /// "2 companies", "1 company".
 String companyCount(int n) => n == 1 ? '1 company' : '$n companies';
@@ -22,14 +23,29 @@ Future<void> showCompanySwitcher(BuildContext context, WidgetRef ref) async {
   final manager = ref.read(companyManagerProvider);
   if (manager == null) return;
   final sync = ref.read(syncServiceProvider);
-  final action = await showModalBottomSheet<_SwitcherAction>(
-    context: context,
-    useRootNavigator: true,
-    isScrollControlled: true,
-    showDragHandle: true,
-    constraints: const BoxConstraints(maxWidth: 560),
-    builder: (ctx) => CompanySwitcherSheet(manager: manager, sync: sync),
-  );
+  final action = isWide(context)
+      ? await showDialog<_SwitcherAction>(
+          context: context,
+          builder: (ctx) => Dialog(
+            insetPadding: const EdgeInsets.all(Space.xl),
+            clipBehavior: Clip.antiAlias,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Padding(
+                padding: const EdgeInsets.only(top: Space.xl),
+                child: CompanySwitcherSheet(manager: manager, sync: sync),
+              ),
+            ),
+          ),
+        )
+      : await showModalBottomSheet<_SwitcherAction>(
+          context: context,
+          useRootNavigator: true,
+          isScrollControlled: true,
+          showDragHandle: true,
+          constraints: const BoxConstraints(maxWidth: 560),
+          builder: (ctx) => CompanySwitcherSheet(manager: manager, sync: sync),
+        );
   if (action == null || !context.mounted) return;
   switch (action.kind) {
     // Switching rebuilds the whole app around the other company's books.
@@ -227,10 +243,26 @@ class _DeleteDialogState extends State<_DeleteDialog> {
   }
 }
 
-class CompanySwitcherSheet extends StatelessWidget {
+class CompanySwitcherSheet extends StatefulWidget {
   const CompanySwitcherSheet({super.key, required this.manager, this.sync});
   final CompanyManager manager;
   final SyncService? sync;
+
+  /// From this many companies on, the list has a search box.
+  static const searchFrom = 5;
+
+  @override
+  State<CompanySwitcherSheet> createState() => _CompanySwitcherSheetState();
+}
+
+class _CompanySwitcherSheetState extends State<CompanySwitcherSheet> {
+  String _q = '';
+
+  CompanyManager get manager => widget.manager;
+  SyncService? get sync => widget.sync;
+
+  bool _matches(Company c) =>
+      c.displayName.toLowerCase().contains(_q) || c.gstin.toLowerCase().contains(_q);
 
   /// Where a company's books are kept, when signed in: two companies with
   /// the same name can then be told apart.
@@ -249,6 +281,8 @@ class CompanySwitcherSheet extends StatelessWidget {
       listenable: Listenable.merge([manager, ?sync]),
       builder: (context, _) {
         final current = manager.current;
+        final search = manager.companies.length >= CompanySwitcherSheet.searchFrom;
+        final shown = search ? manager.companies.where(_matches).toList() : manager.companies;
         return SafeArea(
           child: ListView(
             shrinkWrap: true,
@@ -268,11 +302,25 @@ class CompanySwitcherSheet extends StatelessWidget {
                   ],
                 ),
               ),
+              if (search)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Space.xl, 0, Space.xl, Space.sm),
+                  child: SearchPill(
+                    key: const Key('company-search'),
+                    hint: 'Search name or GSTIN',
+                    onChanged: (v) => setState(() => _q = v.trim().toLowerCase()),
+                  ),
+                ),
+              if (shown.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Space.xl, Space.sm, Space.xl, Space.md),
+                  child: Text('No company matches that.', style: context.tt.bodyMedium),
+                ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: Space.sm),
                 child: Column(
                   children: [
-                    for (final c in manager.companies)
+                    for (final c in shown)
                       ListRow(
                         key: ValueKey('company-${c.id}'),
                         leading: InitialsAvatar(c.displayName, radius: 20),

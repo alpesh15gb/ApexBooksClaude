@@ -147,14 +147,11 @@ class _Detail extends ConsumerWidget {
         _Action(Icons.print_rounded, 'Print', AppColors.sky, () => guarded(context, () => printDoc(ref, doc))),
       if (type.hasItems)
         _Action(Icons.visibility_rounded, 'Preview', AppColors.violet, () => push(context, DocPreviewScreen(doc: doc))),
-      if (canPay)
-        _Action(Icons.payments_rounded, type == TxnType.purchaseBill ? 'Pay' : 'Record payment',
-            AppColors.positive, () => recordPaymentFor(context, doc, due)),
-      if (canConvert)
+      // Record payment and Convert have the big button below, Edit is in the bar.
+      if (canConvert && canPay)
         _Action(Icons.transform_rounded, 'Convert', AppColors.violet, () => convertDoc(context, doc)),
       if (type.hasItems)
         _Action(Icons.copy_all_rounded, 'Duplicate', AppColors.brand, () => duplicateDoc(context, doc)),
-      if (canEdit) _Action(Icons.edit_rounded, 'Edit', AppColors.inkSoft, () => editTxn(context, t)),
     ];
 
     final menu = PopupMenuButton<String>(
@@ -192,7 +189,7 @@ class _Detail extends ConsumerWidget {
             : null,
         title: Text(title),
         actions: [
-          if (!embedded && canEdit)
+          if (canEdit)
             IconButton(tooltip: 'Edit', icon: const Icon(Icons.edit_outlined), onPressed: () => editTxn(context, t)),
           menu,
           const SizedBox(width: Space.xs),
@@ -1014,12 +1011,12 @@ class _PhoneHeader extends StatelessWidget {
           const SizedBox(height: Space.sm),
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
+            child: ExcludeSemantics(child: LinearProgressIndicator(
               minHeight: 5,
               value: txn.total <= 0 ? 1 : ((txn.total - due) / txn.total).clamp(0.0, 1.0),
               color: AppColors.positive,
               backgroundColor: context.line,
-            ),
+            )),
           ),
         ] else if (type.isDraftLike && txn.status == 'active') ...[
           const SizedBox(height: 4),

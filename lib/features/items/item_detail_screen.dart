@@ -367,12 +367,12 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
           const SizedBox(height: Space.md),
           ClipRRect(
             borderRadius: BorderRadius.circular(Radii.pill),
-            child: LinearProgressIndicator(
+            child: ExcludeSemantics(child: LinearProgressIndicator(
               value: (stock / (item.lowStockAlert * 3)).clamp(0.0, 1.0),
               minHeight: 6,
               color: Colors.white,
               backgroundColor: Colors.white.withValues(alpha: 0.25),
-            ),
+            )),
           ),
         ],
       ]),
@@ -669,8 +669,8 @@ class _AdjustSheetState extends ConsumerState<_AdjustSheet> {
           for (final n in const [1, 5, 10])
             Padding(
               padding: const EdgeInsets.only(left: Space.xs),
-              child: ActionChip(
-                label: Text('+$n'),
+              child: ActionPill(
+                label: '+$n',
                 onPressed: () {
                   _qty.text = numInput(q + n);
                   _qty.selection = TextSelection.collapsed(offset: _qty.text.length);

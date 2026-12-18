@@ -37,6 +37,15 @@ String? validateUpi(String? v) {
   return upiPattern.hasMatch(s) ? null : 'Enter a UPI ID like yourname@bank';
 }
 
+/// A phone number for the business: 10 digits, with or without 0 or +91.
+String? validatePhone(String? v) {
+  if ((v ?? '').trim().isEmpty) return null;
+  var d = v!.replaceAll(RegExp(r'\D'), '');
+  if (d.length == 12 && d.startsWith('91')) d = d.substring(2);
+  if (d.length == 11 && d.startsWith('0')) d = d.substring(1);
+  return RegExp(r'^[1-9]\d{9}$').hasMatch(d) ? null : 'Enter a 10-digit phone number';
+}
+
 String? validateIfsc(String? v) {
   final s = v?.trim().toUpperCase() ?? '';
   if (s.isEmpty) return null;
@@ -259,8 +268,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                           ),
                         ),
                       ),
-                      if (_step < 2)
-                        Padding(
+                      Padding(
                           padding: const EdgeInsets.fromLTRB(Space.xxl, 0, Space.xxl, Space.xl),
                           child: Center(
                             child: ConstrainedBox(
@@ -291,7 +299,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     ),
                   ),
                 ),
-                if (_step < 2) StickyActionBar(child: _actions(wide)),
+                StickyActionBar(child: _actions(wide)),
               ],
             ),
           );
@@ -301,6 +309,37 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   Widget _actions(bool wide) {
+    if (_step == 2) {
+      final first = GradientButton(
+        label: 'Create your first invoice',
+        icon: Icons.receipt_long_rounded,
+        expand: !wide,
+        onPressed: _saving ? null : () => _finish(firstInvoice: true),
+      );
+      final home = OutlinedButton(
+        onPressed: _saving ? null : () => _finish(firstInvoice: false),
+        child: const Text('Go to dashboard'),
+      );
+      if (!wide) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [first, const SizedBox(height: Space.sm), home],
+        );
+      }
+      // Wraps onto a second line where the column is narrow.
+      return Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: Space.sm,
+        runSpacing: Space.sm,
+        children: [
+          TextButton(onPressed: _saving ? null : () => _go(1), child: const Text('Back')),
+          home,
+          first,
+        ],
+      );
+    }
     if (_step == 0) {
       return Row(
         children: [
@@ -391,6 +430,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         ),
         TextFormField(
           controller: _c['name'],
+          autovalidateMode: AutovalidateMode.onUserInteractionIfError,
           focusNode: _nameFocus,
           textCapitalization: TextCapitalization.words,
           textInputAction: TextInputAction.next,
@@ -400,6 +440,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         const SizedBox(height: Space.md),
         TextFormField(
           controller: _c['gstin'],
+          autovalidateMode: AutovalidateMode.onUserInteractionIfError,
           textCapitalization: TextCapitalization.characters,
           textInputAction: TextInputAction.next,
           maxLength: 15,
@@ -488,6 +529,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   Widget _phoneField() => TextFormField(
     controller: _c['phone'],
+    autovalidateMode: AutovalidateMode.onUserInteractionIfError,
+    validator: validatePhone,
     keyboardType: TextInputType.phone,
     textInputAction: TextInputAction.done,
     onFieldSubmitted: (_) => _next(),
@@ -524,7 +567,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 runSpacing: Space.xs,
                 children: [
                   for (final s in suggestions.toSet())
-                    ActionChip(label: Text(s), onPressed: () => _c['prefix']!.text = s),
+                    ActionPill(label: s, onPressed: () => _c['prefix']!.text = s),
                 ],
               ),
               const SizedBox(height: Space.md),
@@ -550,6 +593,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               const SizedBox(height: Space.md),
               TextFormField(
                 controller: _c['upiId'],
+                autovalidateMode: AutovalidateMode.onUserInteractionIfError,
                 keyboardType: TextInputType.emailAddress,
                 autocorrect: false,
                 decoration: const InputDecoration(labelText: 'UPI ID', hintText: 'yourname@okhdfcbank'),
@@ -612,6 +656,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                           Expanded(
                             child: TextFormField(
                               controller: _c['ifsc'],
+                              autovalidateMode: AutovalidateMode.onUserInteractionIfError,
                               textCapitalization: TextCapitalization.characters,
                               maxLength: 11,
                               decoration: const InputDecoration(labelText: 'IFSC', counterText: ''),
@@ -710,21 +755,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             ],
           ),
         ),
-        const SizedBox(height: Space.xl),
-        GradientButton(
-          label: 'Create your first invoice',
-          icon: Icons.receipt_long_rounded,
-          expand: true,
-          height: 54,
-          onPressed: _saving ? null : () => _finish(firstInvoice: true),
-        ),
-        const SizedBox(height: Space.md),
-        OutlinedButton(
-          onPressed: _saving ? null : () => _finish(firstInvoice: false),
-          child: const Text('Go to dashboard'),
-        ),
-        const SizedBox(height: Space.sm),
-        TextButton(onPressed: _saving ? null : () => _go(1), child: const Text('Back')),
       ],
     );
   }

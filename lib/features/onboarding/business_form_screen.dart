@@ -5,11 +5,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/gstin.dart';
 import '../../core/indian_states.dart';
 import '../../data/business.dart';
+import '../../data/db.dart';
 import '../../data/providers.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/pickers.dart';
 import '../../widgets/responsive.dart';
+import '../parties/money_kit.dart' show accountCaption;
 import 'onboarding_screen.dart';
 
 export 'onboarding_screen.dart' show businessTypes, OnboardingScreen;
@@ -81,6 +83,27 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
     setState(() {});
   }
 
+  /// Fills the bank fields from an account already set up in Cash & Bank.
+  Future<void> _useBankAccount(List<Account> accounts) async {
+    final a = accounts.length == 1
+        ? accounts.single
+        : await showChoiceSheet<Account>(
+            context,
+            title: 'Account to print on invoices',
+            selected: accounts.where((a) => a.accountNumber == _c['accountNo']!.text).firstOrNull,
+            options: [for (final a in accounts) ChoiceOption(a, a.name, subtitle: accountCaption(a))],
+          );
+    if (a == null || !mounted) return;
+    setState(() {
+      _c['accountNo']!.text = a.accountNumber;
+      _c['ifsc']!.text = a.ifsc;
+      _c['bankName']!.text = a.bankName;
+      if (_c['accountHolder']!.text.trim().isEmpty) _c['accountHolder']!.text = _c['name']!.text.trim();
+      if (_c['upiId']!.text.trim().isEmpty) _c['upiId']!.text = a.upiId;
+      _showBank = true;
+    });
+  }
+
   Future<void> _save() async {
     setState(() => _stateMissing = _stateCode.isEmpty);
     if (!_form.currentState!.validate() || _stateCode.isEmpty) {
@@ -119,6 +142,11 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
   Widget build(BuildContext context) {
     if (widget.onboarding) return const OnboardingScreen();
     final wide = isWide(context);
+    // Accounts in Cash & Bank that have details to print.
+    final bankAccounts = [
+      for (final a in ref.watch(snapshotProvider).value?.accounts ?? const <Account>[])
+        if (a.kind != 'cash' && a.accountNumber.isNotEmpty) a,
+    ];
     final gstinValid = Gstin.isValid(_c['gstin']!.text);
     Widget pair(Widget a, Widget b) => wide
         ? Row(
@@ -145,6 +173,7 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
       children: [
         TextFormField(
           controller: _c['name'],
+          autovalidateMode: AutovalidateMode.onUserInteractionIfError,
           textCapitalization: TextCapitalization.words,
           decoration: const InputDecoration(labelText: 'Business name *'),
           validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter your business name' : null,
@@ -152,6 +181,7 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
         pair(
           TextFormField(
             controller: _c['gstin'],
+            autovalidateMode: AutovalidateMode.onUserInteractionIfError,
             textCapitalization: TextCapitalization.characters,
             maxLength: 15,
             decoration: InputDecoration(
@@ -159,7 +189,6 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
               helperText: gstinValid ? 'Valid GSTIN' : 'State and PAN fill in from a valid GSTIN',
               helperStyle: gstinValid ? const TextStyle(color: AppColors.positive, fontWeight: FontWeight.w600) : null,
               counterText: '',
-              suffixIcon: gstinValid ? const Icon(Icons.check_circle_rounded, color: AppColors.positive) : null,
             ),
             onChanged: _onGstinChanged,
             validator: (v) => Gstin.validate(v),
@@ -222,6 +251,7 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
       children: [
         TextFormField(
           controller: _c['upiId'],
+          autovalidateMode: AutovalidateMode.onUserInteractionIfError,
           autocorrect: false,
           decoration: const InputDecoration(labelText: 'UPI ID', hintText: 'yourname@bank'),
           validator: validateUpi,
@@ -235,6 +265,16 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
             onChanged: (v) => setState(() => _showUpi = v),
           ),
         ),
+        if (bankAccounts.isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ActionPill(
+              key: const Key('use-bank-account'),
+              icon: Icons.account_balance_rounded,
+              label: 'Use an account from Cash & Bank',
+              onPressed: () => _useBankAccount(bankAccounts),
+            ),
+          ),
         pair(
           TextFormField(
             controller: _c['accountNo'],
@@ -244,6 +284,7 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
           ),
           TextFormField(
             controller: _c['ifsc'],
+            autovalidateMode: AutovalidateMode.onUserInteractionIfError,
             textCapitalization: TextCapitalization.characters,
             decoration: const InputDecoration(labelText: 'IFSC'),
             validator: validateIfsc,

@@ -359,7 +359,11 @@ class GradientButton extends StatelessWidget {
           ),
       ],
     );
-    return AnimatedOpacity(
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: enabled,
+      child: AnimatedOpacity(
       duration: Motion.fast,
       opacity: enabled ? 1 : 0.5,
       child: Container(
@@ -379,7 +383,7 @@ class GradientButton extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 

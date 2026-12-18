@@ -128,8 +128,8 @@ void main() {
 
     await tester.tap(find.widgetWithText(ChoiceChip, 'Rent'));
     await settle(tester);
-    // Prices in an expense include GST by default: 1180 at 18% is 1000 + 180.
-    await tester.enterText(find.byKey(const ValueKey('price-0')), '1180');
+    // Prices are without GST by default, like sales: 1000 at 18% adds 180.
+    await tester.enterText(find.byKey(const ValueKey('price-0')), '1000');
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('tax-0')));
     await settle(tester);

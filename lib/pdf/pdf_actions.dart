@@ -29,8 +29,13 @@ bool get isDesktop =>
     !kIsWeb &&
     const {TargetPlatform.linux, TargetPlatform.macOS, TargetPlatform.windows}.contains(defaultTargetPlatform);
 
-/// Label for the share action: desktop saves the file, mobile opens the share sheet.
-String get shareVerb => isDesktop ? 'Save' : 'Share';
+/// Label for the share action: desktop saves the file, a computer's browser
+/// downloads it, mobile opens the share sheet.
+String get shareVerb => isDesktop
+    ? 'Save'
+    : kIsWeb && !const {TargetPlatform.android, TargetPlatform.iOS}.contains(defaultTargetPlatform)
+        ? 'Download'
+        : 'Share';
 
 /// Hands a generated file to the user: a save dialog on desktop, the share
 /// sheet on mobile and a download on the web.

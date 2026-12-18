@@ -438,7 +438,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
               ]);
           if (v != null) _change(() => onChanged(v));
         },
-        child: Text(value ? 'Incl. GST' : 'Excl. GST'),
+        child: Text(value ? 'With GST' : 'Without GST'),
       );
 
   Widget _phone(BuildContext context, List<String> categories, ({double amount, double? percent}) m,

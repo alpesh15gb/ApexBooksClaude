@@ -154,6 +154,19 @@ class _TaxSplit extends StatelessWidget {
   }
 }
 
+/// GST returns open on last month, the one being filed. When that month has
+/// no sales or purchases but this month does, they open on this month.
+PeriodPreset gstOpeningPeriod(ReportData d) {
+  bool busy(PeriodPreset preset) {
+    final p = Period.of(preset);
+    return d.books.txns.any((t) => isActive(t) && typeOf(t).hasItems && inRange(t.date, p.from, p.to));
+  }
+
+  return !busy(PeriodPreset.lastMonth) && busy(PeriodPreset.thisMonth)
+      ? PeriodPreset.thisMonth
+      : PeriodPreset.lastMonth;
+}
+
 class Gstr1Screen extends StatelessWidget {
   const Gstr1Screen({super.key});
 
@@ -161,6 +174,7 @@ class Gstr1Screen extends StatelessWidget {
   Widget build(BuildContext context) => ReportPage(
         title: 'GSTR-1',
         initialPeriod: PeriodPreset.lastMonth,
+        openingPeriod: gstOpeningPeriod,
         csv: (d, p) => gstr1Csv(_g1(d, p)),
         builder: (context, d, p) {
           if (!d.business.isGstRegistered) return const _NotRegistered();
@@ -346,6 +360,7 @@ class Gstr3bScreen extends StatelessWidget {
   Widget build(BuildContext context) => ReportPage(
         title: 'GSTR-3B',
         initialPeriod: PeriodPreset.lastMonth,
+        openingPeriod: gstOpeningPeriod,
         csv: (d, p) {
           final r = _build(d, p);
           return [
