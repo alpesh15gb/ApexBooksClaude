@@ -137,7 +137,8 @@ class AccountCard extends StatelessWidget {
                 child: MoneyText(inr(balance), size: compact ? 18 : 24, color: Colors.white),
               ),
               if (trend != null && trend!.length > 1 && !compact)
-                Sparkline(values: trend!, color: Colors.white, width: 70, height: 28),
+                // Taps open the account, not the chart's tooltip.
+                IgnorePointer(child: Sparkline(values: trend!, color: Colors.white, width: 70, height: 28)),
             ]),
             const SizedBox(height: 2),
             Text(accountCaption(a),

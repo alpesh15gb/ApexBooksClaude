@@ -73,7 +73,7 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
     if (isPhone(context)) return _phone(context, s);
     return AppPage(
       title: 'Items',
-      subtitle: s == null ? null : '${s.items.length} products and services',
+      subtitle: s == null ? null : s.items.length == 1 ? '1 product or service' : '${s.items.length} products and services',
       actions: [
         IconButton(
           tooltip: _grid ? 'Show as list' : 'Show as grid',

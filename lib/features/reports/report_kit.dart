@@ -40,11 +40,16 @@ class ReportPage extends ConsumerStatefulWidget {
     this.csv,
     this.usePeriod = true,
     this.initialPeriod = PeriodPreset.thisMonth,
+    this.openingPeriod,
   });
 
   final String title;
   final bool usePeriod;
   final PeriodPreset initialPeriod;
+
+  /// Picks the first period shown once the books are loaded, in place of
+  /// [initialPeriod].
+  final PeriodPreset Function(ReportData data)? openingPeriod;
   final Widget Function(BuildContext context, ReportData data, Period period) builder;
 
   /// Rows (first row = header) to export as CSV or PDF.
@@ -58,6 +63,7 @@ enum _Export { csv, pdf }
 
 class _ReportPageState extends ConsumerState<ReportPage> {
   late Period _period = Period.of(widget.initialPeriod);
+  late bool _opened = widget.openingPeriod == null;
 
   String get _fileBase =>
       '${widget.title.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}'
@@ -171,6 +177,10 @@ class _ReportPageState extends ConsumerState<ReportPage> {
   @override
   Widget build(BuildContext context) {
     final data = ref.watch(reportDataProvider);
+    if (!_opened && data.value != null) {
+      _opened = true;
+      _period = Period.of(widget.openingPeriod!(data.value!));
+    }
     if (isPhone(context)) return _phone(context, data);
     return Scaffold(
       appBar: AppBar(

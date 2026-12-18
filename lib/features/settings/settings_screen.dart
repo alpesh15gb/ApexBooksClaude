@@ -667,7 +667,7 @@ class _ProfileHero extends StatelessWidget {
                 b.isGstRegistered ? 'GSTIN ${b.gstin}' : 'Not GST registered',
                 stateName(b.stateCode),
               ].where((s) => s.isNotEmpty).join(' · '),
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: Colors.white.withValues(alpha: 0.8)),
             ),
@@ -681,12 +681,12 @@ class _ProfileHero extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 160),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(Radii.pill),
-                child: LinearProgressIndicator(
+                child: ExcludeSemantics(child: LinearProgressIndicator(
                   value: done / total,
                   minHeight: 6,
                   color: Colors.white,
                   backgroundColor: Colors.white.withValues(alpha: 0.2),
-                ),
+                )),
               ),
             ),
           ]),
@@ -748,7 +748,7 @@ class _ProfileRow extends StatelessWidget {
                 width: 56,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(Radii.pill),
-                  child: LinearProgressIndicator(value: done / total, minHeight: 5),
+                  child: ExcludeSemantics(child: LinearProgressIndicator(value: done / total, minHeight: 5)),
                 ),
               ),
               const SizedBox(width: Space.sm),

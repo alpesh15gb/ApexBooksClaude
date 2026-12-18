@@ -47,6 +47,26 @@ class _AppShellState extends ConsumerState<AppShell> {
   void initState() {
     super.initState();
     _loadSidebar();
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    super.dispose();
+  }
+
+  /// The app-wide shortcuts. They don't depend on which control has the
+  /// focus: after a click on plain page content nothing may have it.
+  bool _onKey(KeyEvent e) {
+    if (e is! KeyDownEvent || !mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    for (final s in _shortcuts.entries) {
+      if (s.key.accepts(e, HardwareKeyboard.instance)) {
+        s.value();
+        return true;
+      }
+    }
+    return false;
   }
 
   Future<void> _loadSidebar() async {
@@ -131,9 +151,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       _built.add(current);
       const order = AppSection.values;
       final covered = _hasOpenScreen(current);
-      final frame = CallbackShortcuts(
-        bindings: _shortcuts,
-        child: Focus(
+      final frame = Focus(
           autofocus: true,
           child: Scaffold(
             body: Row(children: [
@@ -168,7 +186,6 @@ class _AppShellState extends ConsumerState<AppShell> {
                     onCreate: _create,
                   ),
           ),
-        ),
       );
       return PopScope(
         canPop: wide || !covered,
@@ -188,9 +205,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _go(AppSection.home);
       },
-      child: CallbackShortcuts(
-        bindings: _shortcuts,
-        child: Focus(
+      child: Focus(
           autofocus: true,
           child: Scaffold(
             extendBody: false,
@@ -205,7 +220,6 @@ class _AppShellState extends ConsumerState<AppShell> {
               onCreate: _create,
             ),
           ),
-        ),
       ),
     );
   }

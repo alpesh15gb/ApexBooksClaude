@@ -328,9 +328,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               scrollDirection: Axis.horizontal,
               itemCount: favs.length,
               separatorBuilder: (_, _) => const SizedBox(width: Space.sm),
-              itemBuilder: (context, i) => ActionChip(
-                avatar: Icon(favs[i].icon, size: 18, color: favs[i].color),
-                label: Text(_shortTitle(favs[i])),
+              itemBuilder: (context, i) => ActionPill(
+                icon: favs[i].icon,
+                label: _shortTitle(favs[i]),
                 onPressed: () => favs[i].open(context),
               ),
             ),

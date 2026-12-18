@@ -225,6 +225,31 @@ class SearchPill extends StatelessWidget {
   }
 }
 
+/// Small rounded button for a shortcut or suggestion. A button to assistive
+/// technology too; Material's chips announce themselves as checkboxes on the web.
+class ActionPill extends StatelessWidget {
+  const ActionPill({super.key, required this.label, required this.onPressed, this.icon});
+  final String label;
+  final IconData? icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = OutlinedButton.styleFrom(
+      minimumSize: const Size(0, 36),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      backgroundColor: context.panel,
+      textStyle: context.tt.labelMedium,
+      side: BorderSide(color: context.line),
+      shape: const StadiumBorder(),
+    );
+    final text = Text(label, maxLines: 1, overflow: TextOverflow.ellipsis);
+    return icon == null
+        ? OutlinedButton(style: style, onPressed: onPressed, child: text)
+        : OutlinedButton.icon(style: style, onPressed: onPressed, icon: Icon(icon, size: 18), label: text);
+  }
+}
+
 /// One option of a [FilterChipBar].
 class FilterOption<T> {
   const FilterOption(this.value, this.label, {this.count, this.icon});
@@ -251,7 +276,10 @@ class FilterChipBar<T> extends StatelessWidget {
           itemBuilder: (context, i) {
             final o = options[i];
             final sel = o.value == selected;
-            return AnimatedContainer(
+            return Semantics(
+              button: true,
+              selected: sel,
+              child: AnimatedContainer(
               duration: Motion.fast,
               decoration: BoxDecoration(
                 color: sel ? context.cs.onSurface : context.panel,
@@ -285,7 +313,7 @@ class FilterChipBar<T> extends StatelessWidget {
                   ),
                 ),
               ),
-            );
+            ));
           },
         ),
       );

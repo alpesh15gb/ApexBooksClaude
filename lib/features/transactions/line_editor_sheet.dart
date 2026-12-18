@@ -130,8 +130,8 @@ class _LineEditorState extends State<_LineEditor> {
               SegmentedButton<bool>(
                 showSelectedIcon: false,
                 segments: const [
-                  ButtonSegment(value: false, label: Text('Without tax')),
-                  ButtonSegment(value: true, label: Text('With tax')),
+                  ButtonSegment(value: false, label: Text('Without GST')),
+                  ButtonSegment(value: true, label: Text('With GST')),
                 ],
                 selected: {l.priceIncludesTax},
                 onSelectionChanged: (s) => setState(() {

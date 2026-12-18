@@ -129,9 +129,8 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
           padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
           child: Wrap(spacing: Space.xs, runSpacing: Space.xs, children: [
             for (final q in quick)
-              ActionChip(
-                label: Text(q),
-                visualDensity: VisualDensity.compact,
+              ActionPill(
+                label: q,
                 onPressed: () => _touch(() => _category.text = q),
               ),
           ]),
@@ -302,7 +301,7 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
         },
         iconAlignment: IconAlignment.end,
         icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
-        label: Text(_priceIncl ? 'Incl. GST' : 'Excl. GST'),
+        label: Text(_priceIncl ? 'With GST' : 'Without GST'),
       ),
       children: [
         for (final l in lines)

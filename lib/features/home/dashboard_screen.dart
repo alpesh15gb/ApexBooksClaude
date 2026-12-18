@@ -55,7 +55,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   business: (business?.name.isNotEmpty ?? false) ? business!.name : 'ApexBooks',
                   today: s.today,
                   wide: c.maxWidth >= 700,
-                  onSearch: () => openSearch(context),
                 );
                 final fresh = b.txns.isEmpty;
                 final getStarted = GetStartedPanel(hasParty: b.parties.isNotEmpty, hasItem: b.items.isNotEmpty);
