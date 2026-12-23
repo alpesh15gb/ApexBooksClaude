@@ -1340,8 +1340,9 @@ class QtyStepper extends StatelessWidget {
 /// table in docs/MOBILE.md). A converted estimate or order is closed, so grey.
 StatusTone toneFor(DocStatus s) => switch (s) {
       DocStatus.paid => StatusTone.success,
-      DocStatus.partial => StatusTone.warning,
-      DocStatus.unpaid || DocStatus.open => StatusTone.info,
+      DocStatus.partial => StatusTone.info,
+      DocStatus.unpaid => StatusTone.warning,
+      DocStatus.open => StatusTone.info,
       DocStatus.overdue => StatusTone.danger,
       DocStatus.converted || DocStatus.cancelled || DocStatus.done => StatusTone.neutral,
     };

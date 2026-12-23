@@ -23,9 +23,9 @@ StatusChip? purchaseStatusChip(Txn t, double due) {
   if (type != TxnType.purchaseBill) return null;
   return switch (payStatus(t, due)) {
     PayStatus.paid => const StatusChip('Paid', tone: StatusTone.success),
-    PayStatus.partial => StatusChip('Due ${inrShort(due)}', tone: StatusTone.warning),
+    PayStatus.partial => StatusChip('Due ${inrShort(due)}', tone: StatusTone.info),
     PayStatus.overdue => const StatusChip('Overdue', tone: StatusTone.danger),
-    PayStatus.unpaid => const StatusChip('Unpaid', tone: StatusTone.info),
+    PayStatus.unpaid => const StatusChip('Unpaid', tone: StatusTone.warning),
   };
 }
 
