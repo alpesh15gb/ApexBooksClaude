@@ -61,6 +61,9 @@ class _DocBrowserState extends ConsumerState<DocBrowser> {
   String _q = '';
   Period? _period;
   int? _selectedId;
+
+  /// The preview was closed, so the newest document isn't opened by itself.
+  bool _closed = false;
   final _search = TextEditingController();
 
   @override
@@ -76,6 +79,7 @@ class _DocBrowserState extends ConsumerState<DocBrowser> {
         _tab = i;
         if (!StatusFilter.forType(_type).contains(_status)) _status = StatusFilter.all;
         _selectedId = null;
+        _closed = false;
       });
 
   @override
@@ -92,7 +96,10 @@ class _DocBrowserState extends ConsumerState<DocBrowser> {
     final snap = ref.watch(snapshotProvider);
     return LayoutBuilder(builder: (context, c) {
       final split = c.maxWidth >= splitBreakpoint;
-      final list = _list(context, snap, split);
+      final type = _type;
+      final newest = _closed ? null : snap.value?.txns.where((t) => type == null || t.type == type.name).firstOrNull;
+      final shown = _selectedId ?? newest?.id;
+      final list = _list(context, snap, split, shown);
       if (!split) return list;
       return Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -102,7 +109,7 @@ class _DocBrowserState extends ConsumerState<DocBrowser> {
           Expanded(
             child: AnimatedSwitcher(
               duration: Motion.medium,
-              child: _selectedId == null
+              child: shown == null
                   ? EmptyIllustration(
                       key: const ValueKey('none'),
                       icon: Icons.preview_rounded,
@@ -110,10 +117,13 @@ class _DocBrowserState extends ConsumerState<DocBrowser> {
                       message: 'Its details, payments and actions show here.',
                     )
                   : TxnDetailScreen(
-                      key: ValueKey(_selectedId),
-                      txnId: _selectedId!,
+                      key: ValueKey(shown),
+                      txnId: shown,
                       embedded: true,
-                      onClosed: () => setState(() => _selectedId = null),
+                      onClosed: () => setState(() {
+                        _selectedId = null;
+                        _closed = true;
+                      }),
                     ),
             ),
           ),
@@ -122,7 +132,7 @@ class _DocBrowserState extends ConsumerState<DocBrowser> {
     });
   }
 
-  Widget _list(BuildContext context, AsyncValue<BooksSnapshot> snap, bool split) {
+  Widget _list(BuildContext context, AsyncValue<BooksSnapshot> snap, bool split, int? shown) {
     final type = _type;
     final wide = isWideScreen(context);
     final canCreate = type != null && type != TxnType.transfer;
@@ -211,13 +221,13 @@ class _DocBrowserState extends ConsumerState<DocBrowser> {
           loading: () => const SliverFillRemaining(child: SkeletonList()),
           error: (e, _) => SliverFillRemaining(
               child: EmptyIllustration(icon: Icons.error_outline, title: 'Could not load', message: '$e')),
-          data: (s) => _body(context, s, type, statuses, split),
+          data: (s) => _body(context, s, type, statuses, split, shown),
         ),
       ],
     );
   }
 
-  Widget _body(BuildContext context, BooksSnapshot s, TxnType? type, List<StatusFilter> statuses, bool split) {
+  Widget _body(BuildContext context, BooksSnapshot s, TxnType? type, List<StatusFilter> statuses, bool split, int? shown) {
     final now = DateTime.now();
     final ofType = type == null ? s.txns : s.txns.where((t) => t.type == type.name).toList();
     final inPeriod = _period == null
@@ -333,7 +343,7 @@ class _DocBrowserState extends ConsumerState<DocBrowser> {
                   txn: t,
                   snapshot: s,
                   showType: type == null,
-                  selected: _selectedId == t.id,
+                  selected: split && shown == t.id,
                   onTap: () {
                     if (split) {
                       setState(() => _selectedId = t.id);
@@ -433,38 +443,35 @@ class _SummaryHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = summary;
+    final noun = type.shortLabel.toLowerCase();
     return HeroCard(
-      padding: const EdgeInsets.all(Space.xl),
+      padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Expanded(
-            child: Text(_heroLabel(type),
-                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: Colors.white70)),
+            child: Text(
+                s.thisMonthCount == 0
+                    ? _heroLabel(type)
+                    : '${_heroLabel(type)} · ${s.thisMonthCount} ${s.thisMonthCount == 1 ? noun : '${noun}s'}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Colors.white70)),
           ),
           DeltaChip(s.delta, onDark: true, goodWhenUp: type.side != TxnSide.purchase),
         ]),
-        const SizedBox(height: Space.sm),
         Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
           Expanded(
             child: AnimatedNumber(
               value: s.thisMonth,
               format: inr,
-              builder: (_, v) => MoneyText(v, size: 32, color: Colors.white),
+              builder: (_, v) => MoneyText(v, size: 26, color: Colors.white),
             ),
           ),
           if (s.trend.any((v) => v > 0))
-            Sparkline(values: s.trend, color: Colors.white, width: 96, height: 36),
+            Sparkline(values: s.trend, color: Colors.white, width: 84, height: 28),
         ]),
-        const SizedBox(height: 4),
-        Text(
-          s.thisMonthCount == 0
-              ? 'Nothing yet this month'
-              : '${s.thisMonthCount} ${s.thisMonthCount == 1 ? type.shortLabel.toLowerCase() : '${type.shortLabel.toLowerCase()}s'}'
-                  '${s.lastMonth > 0 ? ' · last month ${inrShort(s.lastMonth)}' : ''}',
-          style: const TextStyle(color: Colors.white70, fontSize: 12.5),
-        ),
         if (onStatus != null) ...[
-          const SizedBox(height: Space.lg),
+          const SizedBox(height: Space.sm),
           Row(children: [
             Expanded(
               child: _HeroTile(
@@ -503,7 +510,7 @@ class _HeroTile extends StatelessWidget {
   Widget build(BuildContext context) => Pressable(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 6),
           decoration: BoxDecoration(
             color: Colors.white.withValues(alpha: 0.14),
             borderRadius: BorderRadius.circular(Radii.md),

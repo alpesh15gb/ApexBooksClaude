@@ -222,6 +222,20 @@ class TxnRepo {
     return (db.select(db.txnLines)..where((l) => l.txnId.isNotInQuery(binned))).get();
   }
 
+  /// Lines of documents dated [from] or later, not in the recycle bin.
+  Future<List<TxnLine>> linesSince(DateTime from) => _linesOf((t) =>
+      t.date.isBiggerOrEqualValue(from) & t.status.like(_bin).not());
+
+  /// Lines of these documents.
+  Future<List<TxnLine>> linesOfAll(Iterable<int> txnIds) => _linesOf((t) => t.id.isIn(txnIds));
+
+  Future<List<TxnLine>> _linesOf(Expression<bool> Function($TxnsTable t) where) {
+    final ids = db.selectOnly(db.txns)
+      ..addColumns([db.txns.id])
+      ..where(where(db.txns));
+    return (db.select(db.txnLines)..where((l) => l.txnId.isInQuery(ids))).get();
+  }
+
   /// Next serial number for a document type. Documents in the recycle bin
   /// keep their number, so it is never given to another one.
   ///

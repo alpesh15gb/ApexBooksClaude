@@ -11,6 +11,7 @@ import '../../pdf/pdf_actions.dart' show shareVerb;
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../nav.dart';
+import '../sales/sales_logic.dart';
 import '../sharing/share_actions.dart';
 import '../transactions/payment_form_screen.dart';
 import 'money_kit.dart';
@@ -748,7 +749,10 @@ class _StatsPanel extends StatelessWidget {
     final received = sum({TxnType.paymentIn}) + paidAt(TxnType.saleInvoice);
     final purchases = sum({TxnType.purchaseBill});
     final paid = sum({TxnType.paymentOut}) + paidAt(TxnType.purchaseBill);
-    final payments = mine.where((t) => typeOf(t).isPayment).toList();
+    // Money handed over with an invoice or bill is a payment too.
+    final payments = mine
+        .where((t) => t.status == 'active' && (typeOf(t).isPayment || (hasDue(typeOf(t)) && t.paid > 0)))
+        .toList();
     final lastPay = payments.isEmpty ? null : payments.first.date;
     final lastDoc = mine.isEmpty ? null : mine.first.date;
     return Panel(
@@ -855,7 +859,7 @@ class LedgerTable extends StatelessWidget {
                 flex: 4,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(e.label, style: context.tt.bodyMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  Text(dateShort(e.date), style: context.tt.bodySmall),
+                  Text(dateFmt(e.date), style: context.tt.bodySmall),
                 ]),
               ),
               Expanded(

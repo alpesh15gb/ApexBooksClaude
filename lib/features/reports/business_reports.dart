@@ -27,6 +27,7 @@ final _day = DateFormat('d MMM');
 final _mon = DateFormat('MMM yy');
 
 /// Groups values by day (periods up to 45 days) or month, oldest first.
+/// Months still to come are left out unless something is dated in them.
 List<ChartPoint> trendPoints(Iterable<Txn> docs, Period p, double Function(Txn) value) {
   final from = dateOnly(p.from), to = dateOnly(p.to);
   final days = to.difference(from).inDays + 1;
@@ -47,14 +48,19 @@ List<ChartPoint> trendPoints(Iterable<Txn> docs, Period p, double Function(Txn) 
     final i = (t.date.year - from.year) * 12 + t.date.month - from.month;
     if (i >= 0 && i < v.length) v[i] += value(t);
   }
-  return [for (var i = 0; i < months.length; i++) ChartPoint(_mon.format(months[i]), round2(v[i]))];
+  final now = DateTime.now();
+  var last = months.length;
+  while (last > 1 && months[last - 1].isAfter(now) && v[last - 1] == 0) {
+    last--;
+  }
+  return [for (var i = 0; i < last; i++) ChartPoint(_mon.format(months[i]), round2(v[i]))];
 }
 
 String _partyOr(Txn t, [String fallback = 'Cash']) => t.partyName.isEmpty ? fallback : t.partyName;
 
 String _status(PayStatus s) => switch (s) {
       PayStatus.paid => 'Paid',
-      PayStatus.partial => 'Partial',
+      PayStatus.partial => 'Partly paid',
       PayStatus.unpaid => 'Unpaid',
       PayStatus.overdue => 'Overdue',
     };
@@ -204,7 +210,7 @@ class _RegisterBodyState extends State<_RegisterBody> {
           for (final t in docs)
             narrow
                 ? [
-                    '${_partyOr(t)}\n${typeOf(t).shortLabel} ${docNumber(t)} · ${dateShort(t.date)}',
+                    '${_partyOr(t)}\n${typeOf(t).shortLabel} ${docNumber(t)} · ${dateFmt(t.date)}',
                     inrPlain(t.total),
                     st(t) == null ? 'Note' : _status(st(t)!),
                   ]
@@ -294,7 +300,7 @@ class DayBookReport extends StatelessWidget {
                 for (final t in docs)
                   narrow
                       ? [
-                          '${who(t)}\n${typeOf(t).shortLabel} ${docNumber(t)} · ${dateShort(t.date)}',
+                          '${who(t)}\n${typeOf(t).shortLabel} ${docNumber(t)} · ${dateFmt(t.date)}',
                           _cash(t) > 0 ? inrPlain(_cash(t)) : '',
                           _cash(t) < 0 ? inrPlain(-_cash(t)) : '',
                         ]
@@ -412,7 +418,7 @@ class CategoryReport extends StatelessWidget {
             rows: [
               for (final t in docs)
                 [
-                  '${t.category.isEmpty ? type.label : t.category}\n${[dateShort(t.date), if (t.partyName.isNotEmpty) t.partyName, if (t.notes.isNotEmpty) t.notes].join(' · ')}',
+                  '${t.category.isEmpty ? type.label : t.category}\n${[dateFmt(t.date), if (t.partyName.isNotEmpty) t.partyName, if (t.notes.isNotEmpty) t.notes].join(' · ')}',
                   t.paymentMode,
                   inrPlain(t.total),
                 ],
@@ -613,7 +619,7 @@ class ReceivableAgeingReport extends StatelessWidget {
               columns: const [ReportCol('Party / invoice', flex: 5), ReportCol('Age', flex: 2, numeric: true), ReportCol('Due', flex: 3, numeric: true)],
               rows: [
                 for (final t in open)
-                  ['${_partyOr(t)}\n${docNumber(t)} · ${dateShort(t.date)}', '${_age(t)}d', inrPlain(d.books.dueOf(t))],
+                  ['${_partyOr(t)}\n${docNumber(t)} · ${dateFmt(t.date)}', '${_age(t)}d', inrPlain(d.books.dueOf(t))],
               ],
               footer: ['${open.length} invoices', '', inrPlain(total)],
               onTap: (i) => openTxn(context, open[i]),

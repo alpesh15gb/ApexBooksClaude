@@ -182,6 +182,11 @@ class AppPrefs {
       );
 }
 
+/// Usual times customers get to pay, in days.
+const creditDayChoices = [0, 7, 15, 30, 45, 60];
+
+String creditDaysLabel(int days) => days <= 0 ? 'No due date' : 'Due $days days after the invoice date';
+
 class SettingsRepo {
   SettingsRepo(this.db);
   final AppDatabase db;

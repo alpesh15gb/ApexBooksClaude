@@ -101,37 +101,23 @@ class _SetupWithSignIn extends ConsumerWidget {
     if (sync == null) return const BusinessFormScreen(onboarding: true);
     return ListenableBuilder(
       listenable: sync,
-      builder: (context, _) => Stack(
-        children: [
-          const BusinessFormScreen(onboarding: true),
-          Positioned(
-            top: 0,
-            right: 0,
-            child: SafeArea(
-              child: Material(
-                type: MaterialType.transparency,
-                child: Padding(
-                  padding: const EdgeInsets.all(Space.sm),
-                  child: sync.signedIn
-                      ? Chip(
-                          key: const Key('setup-signed-in'),
-                          avatar: Icon(
-                            sync.state == SyncState.syncing ? Icons.sync_rounded : Icons.cloud_done_rounded,
-                            size: 18,
-                          ),
-                          label: Text(sync.state == SyncState.syncing ? 'Getting your books…' : sync.email ?? ''),
-                        )
-                      : FilledButton.tonalIcon(
-                          key: const Key('setup-sign-in'),
-                          onPressed: () => openSignIn(context),
-                          icon: const Icon(Icons.login_rounded, size: 18),
-                          label: const Text('Have an account? Sign in'),
-                        ),
+      builder: (context, _) => BusinessFormScreen(
+        onboarding: true,
+        account: sync.signedIn
+            ? Chip(
+                key: const Key('setup-signed-in'),
+                avatar: Icon(
+                  sync.state == SyncState.syncing ? Icons.sync_rounded : Icons.cloud_done_rounded,
+                  size: 18,
                 ),
+                label: Text(sync.state == SyncState.syncing ? 'Getting your books…' : sync.email ?? ''),
+              )
+            : FilledButton.tonalIcon(
+                key: const Key('setup-sign-in'),
+                onPressed: () => openSignIn(context),
+                icon: const Icon(Icons.login_rounded, size: 18),
+                label: const Text('Have an account? Sign in'),
               ),
-            ),
-          ),
-        ],
       ),
     );
   }

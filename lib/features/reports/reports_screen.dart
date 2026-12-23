@@ -258,10 +258,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(settingsMapProvider).value ?? const {};
+    final settings = ref.watch(settingsMapProvider).value ?? const <String, String>{};
     final pinned = (settings[_pinKey] ?? '').split(',').where((s) => s.isNotEmpty).toList();
     final gstRegistered = ref.watch(businessProvider).value?.isGstRegistered ?? false;
-    final dues = {for (final d in gstDueDates()) d.title: d};
+    final dues = {for (final d in gstDueDates(settings)) d.title: d};
 
     final shown = reportCatalog.where((r) => r.matches(_query)).toList();
     final groups = <String, List<ReportDef>>{};

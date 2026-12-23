@@ -82,8 +82,17 @@ class BooksPayload {
   final String hash;
 }
 
+/// Packs the books on another core where there is one, so the screen doesn't
+/// stop while typing on a phone with years of invoices.
 Future<BooksPayload> booksPayload(AppDatabase db) async {
-  final raw = utf8.encode(jsonEncode(await backupData(db)));
+  final books = await backupData(db);
+  // Starting another core costs more than packing a small set of books.
+  final rows = books.values.whereType<List<dynamic>>().fold(0, (n, l) => n + l.length);
+  return rows < 1000 ? _pack(books) : compute(_pack, books);
+}
+
+BooksPayload _pack(Map<String, dynamic> books) {
+  final raw = utf8.encode(jsonEncode(books));
   return BooksPayload(Uint8List.fromList(GZipEncoder().encodeBytes(raw)), sha256.convert(raw).toString());
 }
 
@@ -466,6 +475,7 @@ class SyncService extends ChangeNotifier {
     _attachedId = manager.current.id;
     _hashStale = true;
     _cachedHash = null;
+    _packed = null;
     _changes = manager.db.tableUpdates().listen((_) {
       _hashStale = true;
       if (!_applying) _schedulePush();
@@ -627,12 +637,17 @@ class SyncService extends ChangeNotifier {
     return c;
   }
 
+  /// The books as last packed, so finding out that they changed and then
+  /// uploading them does the work once.
+  BooksPayload? _packed;
+
   Future<String> _localHash(AppDatabase db) async {
     if (!_hashStale && _cachedHash != null) return _cachedHash!;
     _hashStale = false;
-    final h = (await booksPayload(db)).hash;
-    _cachedHash = h;
-    return h;
+    final p = await booksPayload(db);
+    _cachedHash = p.hash;
+    _packed = p;
+    return p.hash;
   }
 
   Future<void> _syncOpenCompany(SyncAccount a) async {
@@ -681,6 +696,7 @@ class SyncService extends ChangeNotifier {
 
   void _done() {
     _message = null;
+    _packed = null;
     _lastSynced = DateTime.now();
     _set(SyncState.synced);
   }
@@ -712,8 +728,10 @@ class SyncService extends ChangeNotifier {
   /// Uploads the open books. False when another device uploaded first.
   Future<bool> _push(SyncAccount a, Company company, AppDatabase db, {required bool force}) async {
     final link = _links[company.id]!;
+    final ready = _hashStale ? null : _packed;
     _hashStale = false;
-    final p = await booksPayload(db);
+    final p = ready ?? await booksPayload(db);
+    _packed = null;
     _cachedHash = p.hash;
     final listed = manager.companies.firstWhere((c) => c.id == company.id, orElse: () => company);
     final r = await api.upload(

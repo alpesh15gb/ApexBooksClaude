@@ -276,7 +276,7 @@ class Gstr1Screen extends StatelessWidget {
                 rows: [
                   for (final row in rows)
                     [
-                      '${row.txn.partyName}\n${[docNumber(row.txn), dateShort(row.txn.date), if (row.txn.partyGstin.isNotEmpty) row.txn.partyGstin].join(' · ')}',
+                      '${row.txn.partyName}\n${[docNumber(row.txn), dateFmt(row.txn.date), if (row.txn.partyGstin.isNotEmpty) row.txn.partyGstin].join(' · ')}',
                       inrPlain(row.byRate.values.map((a) => a.taxable).sum),
                       inrPlain(row.byRate.values.map((a) => a.tax).sum),
                     ],
@@ -690,7 +690,7 @@ class _NotRegistered extends StatelessWidget {
 }
 
 /// Exposed for the reports hub: next GSTR-1 and GSTR-3B due dates.
-List<DueDate> gstDueDates([DateTime? now]) {
+List<DueDate> gstDueDates(Map<String, String> settings, [DateTime? now]) {
   final today = dateOnly(now ?? DateTime.now());
-  return [for (final r in GstReturn.values) nextReturnDue(r.label, r.dueDay, today)];
+  return [for (final r in GstReturn.values) nextReturnDue(r, today, settings: settings)];
 }

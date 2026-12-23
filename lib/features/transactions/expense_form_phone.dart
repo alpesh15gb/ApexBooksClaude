@@ -403,6 +403,7 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
         add('Attach a photo of the bill', Icons.add_a_photo_outlined, () => _phonePickFiles(images: true)),
         add('Attach a file', Icons.attach_file_rounded, () => _phonePickFiles(images: false)),
       ],
+      if (BillAttachments.supported) const DeviceOnlyNote(),
       if (_newFiles.isNotEmpty || kept.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(kPhonePad, Space.sm, kPhonePad, Space.md),

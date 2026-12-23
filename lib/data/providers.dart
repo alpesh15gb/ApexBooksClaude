@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'books.dart';
@@ -29,6 +30,29 @@ final dbVersionProvider = StreamProvider<int>((ref) async* {
   }
 });
 
+/// Ticks when the books change: documents, parties, items, accounts or
+/// stock. A change of settings or of the edit history leaves every figure as
+/// it was, so it doesn't reload them.
+final booksVersionProvider = StreamProvider<int>((ref) async* {
+  final db = ref.watch(databaseProvider);
+  var version = 0;
+  yield version;
+  await for (final _ in db.tableUpdates(TableUpdateQuery.onAllTables(
+      [db.parties, db.items, db.accounts, db.txns, db.txnLines, db.stockAdjustments]))) {
+    yield ++version;
+  }
+});
+
+/// Ticks when a setting changes.
+final settingsVersionProvider = StreamProvider<int>((ref) async* {
+  final db = ref.watch(databaseProvider);
+  var version = 0;
+  yield version;
+  await for (final _ in db.tableUpdates(TableUpdateQuery.onTable(db.appSettings))) {
+    yield ++version;
+  }
+});
+
 final settingsRepoProvider = Provider((ref) => SettingsRepo(ref.watch(databaseProvider)));
 final partyRepoProvider = Provider((ref) => PartyRepo(ref.watch(databaseProvider)));
 final itemRepoProvider = Provider((ref) => ItemRepo(ref.watch(databaseProvider)));
@@ -37,7 +61,7 @@ final txnRepoProvider = Provider((ref) =>
     TxnRepo(ref.watch(databaseProvider), user: () => ref.read(syncServiceProvider)?.account?.user.email ?? ''));
 
 final settingsMapProvider = FutureProvider<Map<String, String>>((ref) async {
-  ref.watch(dbVersionProvider);
+  ref.watch(settingsVersionProvider);
   return ref.watch(settingsRepoProvider).all();
 });
 
@@ -96,7 +120,7 @@ class BooksSnapshot {
 }
 
 final snapshotProvider = FutureProvider<BooksSnapshot>((ref) async {
-  ref.watch(dbVersionProvider);
+  ref.watch(booksVersionProvider);
   final parties = ref.watch(partyRepoProvider);
   final items = ref.watch(itemRepoProvider);
   final accounts = ref.watch(accountRepoProvider);
@@ -119,7 +143,7 @@ final snapshotProvider = FutureProvider<BooksSnapshot>((ref) async {
 
 /// All document lines (for GST and item-wise reports).
 final allLinesProvider = FutureProvider<List<TxnLine>>((ref) async {
-  ref.watch(dbVersionProvider);
+  ref.watch(booksVersionProvider);
   return ref.watch(txnRepoProvider).allLines();
 });
 

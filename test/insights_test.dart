@@ -1,4 +1,5 @@
 import 'package:apexbooks/data/db.dart';
+import 'package:apexbooks/data/gst_filing.dart';
 import 'package:apexbooks/data/insights.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -135,14 +136,20 @@ void main() {
   });
 
   test('nextReturnDue rolls to next month after the due day', () {
-    final early = nextReturnDue('GSTR-1', 11, DateTime(2026, 12, 5));
+    final early = nextReturnDue(GstReturn.gstr1, DateTime(2026, 12, 5));
     expect(early.date, DateTime(2026, 12, 11));
     expect(early.daysLeft, 6);
     expect(early.period, 'Nov 2026');
 
-    final late = nextReturnDue('GSTR-3B', 20, DateTime(2026, 12, 21));
+    final late = nextReturnDue(GstReturn.gstr3b, DateTime(2026, 12, 21));
     expect(late.date, DateTime(2027, 1, 20));
     expect(late.period, 'Dec 2026');
+
+    // A month marked as filed is no longer due.
+    final filed = nextReturnDue(GstReturn.gstr1, DateTime(2026, 12, 5),
+        settings: {GstReturn.gstr1.key(DateTime(2026, 11)): '2026-12-04'});
+    expect(filed.date, DateTime(2027, 1, 11));
+    expect(filed.period, 'Dec 2026');
   });
 
   test('monthly sales net credit notes and skip cancelled documents', () {

@@ -3,6 +3,7 @@ import 'package:collection/collection.dart';
 import '../core/format.dart';
 import 'books.dart';
 import 'db.dart';
+import 'gst_filing.dart';
 import 'gst_reports.dart';
 import 'txn_type.dart';
 
@@ -228,10 +229,16 @@ double _purchaseSign(Txn t) => t.type == TxnType.purchaseBill.name
         : 0;
 
 /// Next due date for a monthly return filed on [day] of the following month.
-DueDate nextReturnDue(String title, int day, DateTime today) {
+/// When [settings] say that month is already filed, it is the one after.
+DueDate nextReturnDue(GstReturn r, DateTime today, {Map<String, String> settings = const {}}) {
+  final title = r.label, day = r.dueDay;
   var due = DateTime(today.year, today.month, day);
   if (dateOnly(today).isAfter(due)) due = DateTime(today.year, today.month + 1, day);
-  final period = DateTime(due.year, due.month - 1, 1);
+  var period = DateTime(due.year, due.month - 1, 1);
+  while (filedOn(settings, r, period) != null) {
+    due = DateTime(due.year, due.month + 1, day);
+    period = DateTime(due.year, due.month - 1, 1);
+  }
   return DueDate(title, monthYear(period), due, due.difference(dateOnly(today)).inDays);
 }
 
@@ -266,6 +273,7 @@ Insights buildInsights({
   required Map<int, double> partyBalance,
   required Map<int, double> dues,
   bool gstRegistered = false,
+  Map<String, String> settings = const {},
   DateTime? now,
   int monthCount = 12,
 }) {
@@ -423,7 +431,7 @@ Insights buildInsights({
   final expenseSorted = Map.fromEntries(expenseByCat.entries.sorted((a, b) => b.value.compareTo(a.value)));
 
   final gstDue = gstRegistered
-      ? [nextReturnDue('GSTR-1', 11, today), nextReturnDue('GSTR-3B', 20, today)]
+      ? [for (final r in GstReturn.values) nextReturnDue(r, today, settings: settings)]
       : <DueDate>[];
 
   final overdue = late(TxnType.saleInvoice);

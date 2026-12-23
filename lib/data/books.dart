@@ -271,8 +271,20 @@ List<LedgerEntry> accountStatement(Account account, List<Txn> txns,
   return entries;
 }
 
-bool inRange(DateTime d, DateTime from, DateTime to) =>
-    !d.isBefore(dateOnly(from)) && !d.isAfter(DateTime(to.year, to.month, to.day, 23, 59, 59));
+bool inRange(DateTime d, DateTime from, DateTime to) {
+  // Asked for every line of the books with the same two days, and working
+  // out the ends of a day is slow, so the last answer is kept.
+  if (!identical(from, _from) || !identical(to, _to)) {
+    _from = from;
+    _to = to;
+    _start = dateOnly(from);
+    _end = DateTime(to.year, to.month, to.day, 23, 59, 59);
+  }
+  return !d.isBefore(_start) && !d.isAfter(_end);
+}
+
+DateTime? _from, _to;
+late DateTime _start, _end;
 
 class DashboardSummary {
   DashboardSummary({

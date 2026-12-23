@@ -293,7 +293,7 @@ class PurchasesPhoneView extends ConsumerWidget {
     final (title, message) = switch (tab) {
       PurchaseTab.bills => (
           'Record your first purchase',
-          'Add a supplier bill to track stock coming in, GST you can claim and what you owe.'
+          'Add a supplier bill to track stock coming in and what you owe.'
         ),
       PurchaseTab.orders => ('No purchase orders', 'Send suppliers an order, then turn it into a bill when goods arrive.'),
       PurchaseTab.paymentsOut => ('No payments yet', 'Payments to suppliers settle their oldest bills first.'),

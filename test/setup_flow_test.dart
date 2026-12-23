@@ -167,6 +167,8 @@ void main() {
 
     // The preview shows a sample invoice and can change the default format.
     await tester.scrollUntilVisible(find.byKey(const Key('preview-formats')), -300, scrollable: page);
+    await tester.ensureVisible(find.byKey(const Key('preview-formats')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('preview-formats')));
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Document formats'), findsOneWidget);

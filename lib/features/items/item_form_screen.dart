@@ -185,7 +185,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
             .where((c) => c.isNotEmpty)
             .toSet()
             .toList() ??
-        const <String>[];
+        <String>[];
     categories.sort();
     final m = marginOf(
       salePrice: parseAmount(_sale.text),

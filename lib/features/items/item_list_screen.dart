@@ -145,7 +145,7 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
           child: EmptyIllustration(
             icon: Icons.inventory_2_rounded,
             title: 'Add your first item',
-            message: 'Products and services with HSN or SAC, GST rate and price make billing a few taps.',
+            message: 'Save the products and services you sell with their price, and billing takes a few taps.',
             action: FilledButton.icon(
               onPressed: _add,
               icon: const Icon(Icons.add_rounded),
@@ -231,7 +231,7 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
         EmptyIllustration(
           icon: Icons.inventory_2_rounded,
           title: 'Add your first item',
-          message: 'Products and services with HSN or SAC, GST rate and price make billing a few taps.',
+          message: 'Save the products and services you sell with their price, and billing takes a few taps.',
           action: GradientButton(label: 'Create an item', icon: Icons.add_rounded, onPressed: _add),
         ),
       ];
@@ -266,7 +266,7 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
             formatValue: inr,
             icon: Icons.inventory_rounded,
             color: AppColors.brand,
-            caption: 'At purchase price, before GST',
+            caption: 'At purchase price',
             onTap: () => setState(() => _stock = _StockFilter.all),
           ),
           StatCard(
@@ -474,7 +474,7 @@ class ItemRow extends StatelessWidget {
       subtitle: [
         inr(item.salePrice),
         if (item.hsn.isNotEmpty) '${service ? 'SAC' : 'HSN'} ${item.hsn}',
-        'GST ${gstLabel(item.taxRate)}',
+        if (item.taxRate > 0) 'GST ${gstLabel(item.taxRate)}',
         if (item.code.isNotEmpty) item.code,
       ].join(' · '),
       trailing: service
@@ -524,7 +524,7 @@ class ItemCard extends StatelessWidget {
             child: Text(item.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.titleSmall),
           ),
           const SizedBox(height: 2),
-          Text(item.category.isEmpty ? 'GST ${gstLabel(item.taxRate)}' : item.category,
+          Text(item.category.isEmpty && item.taxRate > 0 ? 'GST ${gstLabel(item.taxRate)}' : item.category,
               maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
           const SizedBox(height: Space.md),
           Row(crossAxisAlignment: CrossAxisAlignment.end, children: [

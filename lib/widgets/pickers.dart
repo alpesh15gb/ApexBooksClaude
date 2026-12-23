@@ -11,6 +11,7 @@ Future<T?> showSearchPicker<T>(
   String Function(T)? subtitleOf,
   T? selected,
   Widget? header,
+  bool autofocus = false,
 }) {
   return showModalBottomSheet<T>(
     context: context,
@@ -23,6 +24,7 @@ Future<T?> showSearchPicker<T>(
       subtitleOf: subtitleOf,
       selected: selected,
       header: header,
+      autofocus: autofocus,
     ),
   );
 }
@@ -35,8 +37,10 @@ class _SearchPickerSheet<T> extends StatefulWidget {
     this.subtitleOf,
     this.selected,
     this.header,
+    this.autofocus = false,
   });
 
+  final bool autofocus;
   final String title;
   final List<T> options;
   final String Function(T) labelOf;
@@ -70,7 +74,7 @@ class _SearchPickerSheetState<T> extends State<_SearchPickerSheet<T>> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: TextField(
-                autofocus: false,
+                autofocus: widget.autofocus,
                 decoration: const InputDecoration(
                     hintText: 'Search', prefixIcon: Icon(Icons.search)),
                 onChanged: (v) => setState(() => _q = v.trim().toLowerCase()),
@@ -135,7 +139,8 @@ Future<IndianState?> pickState(BuildContext context, {String? current}) =>
     showSearchPicker<IndianState>(
       context,
       title: 'Select state',
-      options: indianStates,
+      options: [...indianStates]..sort((a, b) => a.name.compareTo(b.name)),
+      autofocus: true,
       labelOf: (s) => s.name,
       subtitleOf: (s) => 'Code ${s.code}',
       selected: stateByCode(current),

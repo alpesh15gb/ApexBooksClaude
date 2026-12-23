@@ -61,6 +61,8 @@ class ItemDetailScreen extends ConsumerStatefulWidget {
 class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
   _HistFilter _filter = _HistFilter.all;
 
+  bool get _gst => ref.watch(businessProvider).value?.isGstRegistered ?? true;
+
   @override
   Widget build(BuildContext context) {
     final snap = ref.watch(snapshotProvider);
@@ -235,14 +237,15 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
           FormSection(title: 'Details', dividers: false, children: [
             const SizedBox(height: Space.xs),
             AmountLine('Sale price',
-                '${inr(item.salePrice)} ${item.salePriceInclTax ? 'incl.' : '+'} GST'),
+                item.taxRate <= 0 ? inr(item.salePrice) : '${inr(item.salePrice)} ${item.salePriceInclTax ? 'incl.' : '+'} GST'),
             AmountLine('Purchase price', item.purchasePrice <= 0 ? 'Not set' : inr(item.purchasePrice)),
             if (item.purchasePrice > 0)
               AmountLine('Margin',
                   '${inr(m.amount)}${m.percent == null ? '' : ' · ${m.percent!.toStringAsFixed(1)}%'}',
                   color: m.amount < 0 ? AppColors.negative : null),
-            AmountLine('GST rate', gstLabel(item.taxRate)),
-            AmountLine(isService ? 'SAC code' : 'HSN code', item.hsn.ifEmpty('Not set')),
+            if (_gst || item.taxRate > 0) AmountLine('GST rate', gstLabel(item.taxRate)),
+            if (_gst || item.hsn.isNotEmpty)
+              AmountLine(isService ? 'SAC code' : 'HSN code', item.hsn.ifEmpty('Not set')),
             if (item.unit.isNotEmpty) AmountLine('Unit', item.unit),
             if (item.mrp > 0) AmountLine('MRP', inr(item.mrp)),
             if (item.code.isNotEmpty) AmountLine('Item code', item.code),
@@ -356,7 +359,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
         const SizedBox(height: Space.sm),
         Text(
           isService
-              ? 'Sale price ${item.salePriceInclTax ? 'with' : 'before'} GST'
+              ? (item.taxRate <= 0 ? 'Sale price' : 'Sale price ${item.salePriceInclTax ? 'with' : 'before'} GST')
               : [
                   'Worth ${inr(value)} at cost',
                   if (item.lowStockAlert > 0) 'alert at ${qtyFmt(item.lowStockAlert)}',
@@ -387,14 +390,14 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
         value: inr(item.salePrice),
         icon: Icons.sell_rounded,
         color: AppColors.positive,
-        caption: item.salePriceInclTax ? 'With GST ${gstLabel(item.taxRate)}' : '+ GST ${gstLabel(item.taxRate)}',
+        caption: item.taxRate <= 0 ? null : item.salePriceInclTax ? 'With GST ${gstLabel(item.taxRate)}' : '+ GST ${gstLabel(item.taxRate)}',
       ),
       StatCard(
         label: 'Cost',
         value: inr(item.purchasePrice),
         icon: Icons.shopping_bag_rounded,
         color: AppColors.sky,
-        caption: item.purchasePrice <= 0 ? 'Not set' : (item.purchasePriceInclTax ? 'With GST' : 'Before GST'),
+        caption: item.purchasePrice <= 0 ? 'Not set' : (item.taxRate <= 0 ? null : item.purchasePriceInclTax ? 'With GST' : 'Before GST'),
       ),
       StatCard(
         label: 'Margin',
@@ -417,7 +420,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
       ],
     ];
     final series = sampleSeries(stockSeries(item.openingStock, item.createdAt, moves));
-    final fmt = DateFormat('dd MMM');
+    final fmt = DateFormat('d MMM');
     final points = [for (final e in series) ChartPoint(fmt.format(e.key), e.value)];
     if (points.length == 1) points.add(ChartPoint('Now', points.first.value));
     return Panel(
@@ -441,8 +444,8 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
   Widget _details(BuildContext context, Item item) => Panel(
         padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
         child: Column(children: [
-          InfoRow('GST rate', gstLabel(item.taxRate)),
-          InfoRow(item.itemType == 'service' ? 'SAC code' : 'HSN code', item.hsn.ifEmpty('Not set')),
+          if (_gst || item.taxRate > 0) InfoRow('GST rate', gstLabel(item.taxRate)),
+          if (_gst || item.hsn.isNotEmpty) InfoRow(item.itemType == 'service' ? 'SAC code' : 'HSN code', item.hsn.ifEmpty('Not set')),
           InfoRow('Unit', item.unit),
           if (item.mrp > 0) InfoRow('MRP', inr(item.mrp)),
           if (item.code.isNotEmpty) InfoRow('Item code', item.code),

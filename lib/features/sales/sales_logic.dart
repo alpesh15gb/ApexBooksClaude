@@ -1,6 +1,9 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../core/format.dart';
 import '../../data/books.dart';
 import '../../data/db.dart';
+import '../../data/providers.dart';
 import '../../data/txn_type.dart';
 
 // Pure logic behind the sales hub, the document lists and the invoice
@@ -38,7 +41,7 @@ enum DocStatus {
 enum StatusFilter {
   all('All'),
   unpaid('Unpaid'),
-  partial('Partial'),
+  partial('Partly paid'),
   overdue('Overdue'),
   paid('Paid'),
   open('Open'),
@@ -272,6 +275,15 @@ List<int> recentItemIds(List<Txn> txns, List<TxnLine> lines, TxnSide side, {int 
   }
   return seen.toList();
 }
+
+/// Items used last on the sale or purchase side, worked out once per change
+/// of the books and not on every key typed in a form.
+final recentItemsProvider = FutureProvider.family<List<int>, TxnSide>((ref, side) async {
+  final s = await ref.watch(snapshotProvider.future);
+  final latest = s.txns.where((t) => typeOf(t).hasItems && typeOf(t).side == side).take(60).toList();
+  final lines = await ref.watch(txnRepoProvider).linesOfAll([for (final t in latest) t.id]);
+  return recentItemIds(latest, lines, side, limit: 8);
+});
 
 /// Due date from the party's credit days, or null when they have none.
 DateTime? dueDateFor(DateTime date, int creditDays) =>

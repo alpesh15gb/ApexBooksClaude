@@ -226,7 +226,7 @@ class _ItemPickerSheetState extends ConsumerState<_ItemPickerSheet> {
   @override
   Widget build(BuildContext context) {
     final snap = ref.watch(snapshotProvider);
-    final allLines = ref.watch(allLinesProvider).value ?? const <TxnLine>[];
+    final lately = ref.watch(recentItemsProvider(widget.type.side)).value ?? const <int>[];
     final sale = widget.type.usesSalePrice;
     return AsyncBody(
       value: snap,
@@ -234,7 +234,7 @@ class _ItemPickerSheetState extends ConsumerState<_ItemPickerSheet> {
         final q = _q.toLowerCase();
         bool fits(Item i) =>
             q.isEmpty || i.name.toLowerCase().contains(q) || i.code.toLowerCase() == q || i.hsn.contains(q);
-        final recentIds = q.isEmpty ? recentItemIds(s.txns, allLines, widget.type.side) : const <int>[];
+        final recentIds = q.isEmpty ? lately.take(6).toList() : const <int>[];
         final recent = [for (final id in recentIds) ?s.itemById[id]].where(fits).toList();
         final rest = s.items.where((i) => fits(i) && !recentIds.contains(i.id)).toList();
         final picked = _qty.entries.where((e) => e.value > 0 && s.itemById[e.key] != null).toList();

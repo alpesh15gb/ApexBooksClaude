@@ -277,7 +277,9 @@ extension _PhoneDocForm on _TxnFormState {
                   : 'In $dueDays ${dueDays == 1 ? 'day' : 'days'}',
           onTap: _phonePickDue,
         ),
-      if (type != TxnType.estimate)
+      // A customer's order number is rarely needed, so for sales it waits
+      // under More details and the items come into view sooner.
+      if (type.side == TxnSide.purchase)
         PhoneTextField(
           label: _refLabel.replaceAll('.', ''),
           hint: 'Optional',
@@ -602,6 +604,13 @@ extension _PhoneDocForm on _TxnFormState {
           onTap: onTap,
         );
     return FormSection(title: 'More details', children: [
+      if (type != TxnType.estimate && type.side != TxnSide.purchase)
+        PhoneTextField(
+          label: _refLabel.replaceAll('.', ''),
+          hint: 'Optional',
+          controller: _refNo,
+          fieldKey: const Key('ref-no'),
+        ),
       if (_showNotes)
         PhoneTextField(
           label: 'Note for the ${type.partyRole.toLowerCase()} (printed)',
@@ -626,6 +635,7 @@ extension _PhoneDocForm on _TxnFormState {
       if (BillAttachments.supported) ...[
         add('Attach a photo', Icons.add_a_photo_outlined, () => _pickFiles(images: true)),
         add('Attach a file', Icons.attach_file_rounded, () => _pickFiles(images: false)),
+        const DeviceOnlyNote(),
       ],
       if (_newFiles.isNotEmpty || kept.isNotEmpty)
         Padding(

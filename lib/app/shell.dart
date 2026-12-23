@@ -286,11 +286,14 @@ class _Sidebar extends ConsumerWidget {
     final prefs = ref.watch(prefsProvider).value;
     final dark = context.isDark;
     final w = extended ? 248.0 : 80.0;
+    // Laptops at 768 px high: tighter rows, so every section stays in view.
+    final short = MediaQuery.sizeOf(context).height < 860;
 
     Widget item(AppSection s) => _NavItem(
           section: s,
           selected: s == current,
           extended: extended,
+          short: short,
           onTap: () => onSelect(s),
         );
 
@@ -380,7 +383,7 @@ class _Sidebar extends ConsumerWidget {
                 for (final (title, sections) in AppSection.sidebarGroups) ...[
                   if (title != null && extended)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(Space.md, Space.lg, 0, Space.xs),
+                      padding: EdgeInsets.fromLTRB(Space.md, short ? Space.sm : Space.lg, 0, short ? 0 : Space.xs),
                       child: Text(title.toUpperCase(),
                           style: context.tt.labelSmall
                               ?.copyWith(color: context.cs.onSurfaceVariant, letterSpacing: 1)),
@@ -393,16 +396,17 @@ class _Sidebar extends ConsumerWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.all(Space.md),
+            padding: EdgeInsets.symmetric(horizontal: Space.md, vertical: short ? Space.xs : Space.md),
             child: Column(children: [
               AccountSidebarButton(extended: extended),
-              const SizedBox(height: Space.sm),
+              SizedBox(height: short ? Space.xs : Space.sm),
               item(AppSection.settings),
-              const SizedBox(height: Space.xs),
+              SizedBox(height: short ? 0 : Space.xs),
               _NavButton(
                 icon: dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
                 label: dark ? 'Light mode' : 'Dark mode',
                 extended: extended,
+                short: short,
                 onTap: () => ref
                     .read(settingsRepoProvider)
                     .set('app.theme', dark ? 'light' : 'dark'),
@@ -417,7 +421,9 @@ class _Sidebar extends ConsumerWidget {
 }
 
 class _NavItem extends StatelessWidget {
-  const _NavItem({required this.section, required this.selected, required this.extended, required this.onTap});
+  const _NavItem(
+      {required this.section, required this.selected, required this.extended, required this.onTap, this.short = false});
+  final bool short;
   final AppSection section;
   final bool selected;
   final bool extended;
@@ -429,6 +435,7 @@ class _NavItem extends StatelessWidget {
         label: section.label,
         selected: selected,
         extended: extended,
+        short: short,
         onTap: onTap,
       );
 }
@@ -441,7 +448,10 @@ class _NavButton extends StatelessWidget {
     required this.onTap,
     this.selected = false,
     this.trailing,
+    this.short = false,
   });
+
+  final bool short;
 
   final IconData icon;
   final String label;
@@ -455,7 +465,7 @@ class _NavButton extends StatelessWidget {
     final fg = selected ? context.cs.primary : context.cs.onSurfaceVariant;
     final tile = AnimatedContainer(
       duration: Motion.fast,
-      margin: EdgeInsets.symmetric(vertical: extended ? 2 : 1),
+      margin: EdgeInsets.symmetric(vertical: extended && !short ? 2 : 1),
       decoration: BoxDecoration(
         color: selected ? context.cs.primaryContainer.withValues(alpha: context.isDark ? 0.6 : 0.8) : null,
         borderRadius: BorderRadius.circular(Radii.md),
@@ -466,7 +476,7 @@ class _NavButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(Radii.md),
           onTap: onTap,
           child: SizedBox(
-            height: extended ? 44 : 38,
+            height: extended && !short ? 44 : 38,
             child: Row(
               mainAxisAlignment: extended ? MainAxisAlignment.start : MainAxisAlignment.center,
               children: [

@@ -19,6 +19,7 @@ import '../companies/company_switcher.dart';
 import '../nav.dart';
 import '../sales/doc_preview_screen.dart';
 import '../transactions/recycle_bin_screen.dart';
+import '../transactions/taxed_docs_screen.dart';
 import '../onboarding/business_form_screen.dart';
 import '../sharing/messages.dart';
 import 'backup_screen.dart';
@@ -95,7 +96,8 @@ class _SettingsBody extends ConsumerWidget {
     final phone = isPhone(context);
     final template = InvoiceTemplate.fromSettings(settings);
     final last = lastBackupAt(settings);
-    final backup = backupStatus(last, DateTime.now());
+    final backup = backupStatus(last, DateTime.now(),
+        synced: ref.watch(syncServiceProvider)?.state == SyncState.synced);
     final companies = ref.watch(companyManagerProvider);
     final signature = (settings[signatureImageKey] ?? '').isEmpty ? null : settings[signatureImageKey];
     final logo = (settings[logoImageKey] ?? '').isEmpty ? null : settings[logoImageKey];
@@ -174,6 +176,40 @@ class _SettingsBody extends ConsumerWidget {
           value: b.showBankDetails && b.hasBankDetails,
           onChanged: !b.hasBankDetails ? null : (v) => _set(ref, 'business.showBankDetails', v ? '1' : '0'),
         ),
+        _TileRow(
+          key: const Key('credit-days'),
+          icon: Icons.event_available_rounded,
+          title: 'Time to pay',
+          subtitle: creditDaysLabel(prefs.creditDays),
+          onTap: () async {
+            final v = await showChoiceSheet<int>(context,
+                title: 'Time customers get to pay',
+                selected: prefs.creditDays,
+                options: [
+                  for (final d in {...creditDayChoices, prefs.creditDays})
+                    ChoiceOption(d, creditDaysLabel(d)),
+                ]);
+            if (v != null) await _set(ref, 'app.creditDays', '$v');
+          },
+        ),
+        if (!b.isGstRegistered)
+          _TileRow(
+            key: const Key('add-gstin'),
+            icon: Icons.verified_outlined,
+            title: "I've registered for GST",
+            subtitle: 'Add your GSTIN to charge GST. Until then it stays off your documents',
+            onTap: () => push(context, BusinessFormScreen(initial: b)),
+          ),
+        if (!b.isGstRegistered && taxedWithoutGstin(ref.watch(snapshotProvider).value).isNotEmpty)
+          _TileRow(
+            key: const Key('taxed-docs'),
+            icon: Icons.report_outlined,
+            iconColor: AppColors.warning,
+            title: 'Sales that charged GST',
+            subtitle: 'Made without a GSTIN: ${taxedWithoutGstin(ref.watch(snapshotProvider).value).length}. '
+                'Tap to check them',
+            onTap: () => push(context, const TaxedDocsScreen()),
+          ),
         _TileRow(
           icon: Icons.tag_rounded,
           title: 'Document numbering',

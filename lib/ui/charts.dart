@@ -308,6 +308,7 @@ class _BarPainter extends CustomPainter {
     final groups = second == null ? 1 : 2;
     final bw = math.min(28.0, slot * (groups == 1 ? 0.52 : 0.32));
     final tp = TextPainter(textDirection: TextDirection.ltr);
+    var every = 1;
     for (var i = 0; i < points.length; i++) {
       final cx = slot * i + slot / 2;
       final isLast = highlightLast && i == points.length - 1;
@@ -346,7 +347,12 @@ class _BarPainter extends CustomPainter {
               fontWeight: isLast ? FontWeight.w700 : FontWeight.w500,
               fontFamily: 'Inter'));
       tp.layout();
-      tp.paint(canvas, Offset(cx - tp.width / 2, size.height - bottom + 6));
+      if (i == 0) every = ((tp.width + 8) / slot).ceil().clamp(1, points.length);
+      // On a narrow screen only some months are named, counted back from
+      // the last one, so the names never run into each other.
+      if ((points.length - 1 - i) % every != 0) continue;
+      final x = (cx - tp.width / 2).clamp(0.0, math.max(0.0, size.width - tp.width)).toDouble();
+      tp.paint(canvas, Offset(x, size.height - bottom + 6));
     }
   }
 

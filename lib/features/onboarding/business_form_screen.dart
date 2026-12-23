@@ -19,10 +19,13 @@ export 'onboarding_screen.dart' show businessTypes, OnboardingScreen;
 /// Business profile: the first-run flow when [onboarding] is true, the
 /// profile editor (from Settings) otherwise.
 class BusinessFormScreen extends ConsumerStatefulWidget {
-  const BusinessFormScreen({super.key, this.initial, this.onboarding = false});
+  const BusinessFormScreen({super.key, this.account, this.initial, this.onboarding = false});
 
   final BusinessProfile? initial;
   final bool onboarding;
+
+  /// Sign in button for the first setup step.
+  final Widget? account;
 
   @override
   ConsumerState<BusinessFormScreen> createState() => _BusinessFormScreenState();
@@ -147,7 +150,7 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.onboarding) return const OnboardingScreen();
+    if (widget.onboarding) return OnboardingScreen(account: widget.account);
     final wide = isWide(context);
     // Accounts in Cash & Bank that have details to print.
     final bankAccounts = [

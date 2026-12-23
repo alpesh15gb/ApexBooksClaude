@@ -187,8 +187,8 @@ class BillAttachmentsPanel extends ConsumerWidget {
               Text(title, style: context.tt.titleSmall),
               Text(
                 files.isEmpty
-                    ? 'Keep a photo or PDF of the bill with this entry'
-                    : '${files.length} file${files.length == 1 ? '' : 's'} attached',
+                    ? 'Keep a photo or PDF of the bill. Files stay on this device only'
+                    : '${files.length} file${files.length == 1 ? '' : 's'} attached, kept on this device only',
                 style: context.tt.bodySmall,
               ),
             ]),
@@ -288,4 +288,16 @@ class _Thumb extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Says where attached files are kept, on the phone forms.
+class DeviceOnlyNote extends StatelessWidget {
+  const DeviceOnlyNote({super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
+        child: Text('Files stay on this device. They are not in backups or on your other devices.',
+            style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
+      );
 }

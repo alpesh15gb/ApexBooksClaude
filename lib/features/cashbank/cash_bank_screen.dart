@@ -101,6 +101,7 @@ class CashBankScreen extends ConsumerWidget {
                 ]),
               ),
             ),
+            _BelowZeroNote(s: s),
             const SizedBox(height: Space.lg),
             FadeSlideIn(
               index: 1,
@@ -204,6 +205,45 @@ class CashBankScreen extends ConsumerWidget {
   }
 }
 
+/// Explains an account that shows less than nothing, which mostly means the
+/// money it started with was never entered.
+class _BelowZeroNote extends StatelessWidget {
+  const _BelowZeroNote({required this.s});
+  final BooksSnapshot s;
+
+  @override
+  Widget build(BuildContext context) {
+    final low = s.accounts.where((a) => (s.accountBalance[a.id] ?? 0) < -0.009).toList();
+    if (low.isEmpty) return const SizedBox.shrink();
+    final a = low.first;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.md),
+      child: Panel(
+        key: const Key('below-zero'),
+        elevated: false,
+        color: AppColors.warning.withValues(alpha: 0.08),
+        onTap: () => push(context, AccountFormScreen(account: a)),
+        child: Row(children: [
+          const Icon(Icons.info_outline_rounded, color: AppColors.warning),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${a.name} is below zero', style: context.tt.titleSmall),
+              Text(
+                a.openingBalance == 0
+                    ? 'Enter the money it had when you started using ApexBooks.'
+                    : 'Check its opening balance, or look for a payment recorded from the wrong account.',
+                style: context.tt.bodySmall,
+              ),
+            ]),
+          ),
+          const Icon(Icons.chevron_right_rounded),
+        ]),
+      ),
+    );
+  }
+}
+
 /// Phone layout of [CashBankScreen].
 class _CashBankPhone extends ConsumerWidget {
   const _CashBankPhone({
@@ -248,6 +288,10 @@ class _CashBankPhone extends ConsumerWidget {
           SummaryItem('Cash', inr(cash), color: cash < 0 ? AppColors.negative : AppColors.positive),
           SummaryItem('Bank', inr(total - cash), color: total - cash < 0 ? AppColors.negative : AppColors.brand),
         ]),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: kPhonePad),
+          child: _BelowZeroNote(s: s),
+        ),
         ActionStrip(actions: [
           if (cashAcc != null && banks.isNotEmpty) ...[
             SheetAction(Icons.south_west_rounded, 'Deposit',
@@ -310,12 +354,12 @@ class _CashBankPhone extends ConsumerWidget {
     final delta = isTransfer ? 0.0 : s.accounts.fold<double>(0, (x, a) => x + accountDelta(t, a.id));
     final title = isTransfer
         ? '${from?.name ?? 'Account'} to ${to?.name ?? 'Account'}'
-        : party?.name ?? (t.notes.isNotEmpty ? t.notes : type.label);
+        : party?.name ?? [t.partyName, t.category, t.notes, type.label].firstWhere((v) => v.isNotEmpty);
     final where = isTransfer ? 'Transfer' : '${type.label} · ${from?.name ?? ''}';
     final color = isTransfer ? null : (delta >= 0 ? AppColors.positive : AppColors.negative);
     return PhoneListRow(
       title: title,
-      subtitle: '$where · ${dateShort(t.date)}',
+      subtitle: '$where · ${dateFmt(t.date)}',
       leading: IconBadge(
         isTransfer
             ? Icons.swap_horiz_rounded
@@ -347,7 +391,7 @@ class _MovementRow extends StatelessWidget {
     final delta = isTransfer ? 0.0 : s.accounts.fold<double>(0, (x, a) => x + accountDelta(t, a.id));
     final title = isTransfer
         ? '${from?.name ?? 'Account'} → ${to?.name ?? 'Account'}'
-        : party?.name ?? (t.notes.isNotEmpty ? t.notes : type.label);
+        : party?.name ?? [t.partyName, t.category, t.notes, type.label].firstWhere((v) => v.isNotEmpty);
     final where = isTransfer ? 'Transfer' : '${type.label} · ${from?.name ?? ''}';
     final color = isTransfer
         ? context.cs.onSurface

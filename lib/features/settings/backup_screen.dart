@@ -8,6 +8,7 @@ import '../../core/format.dart';
 import '../../data/backup.dart';
 import '../../data/import/legacy_apex_import.dart';
 import '../../data/providers.dart';
+import '../../data/sync/sync_service.dart';
 import '../../pdf/pdf_actions.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
@@ -96,8 +97,16 @@ String _replaceScope(WidgetRef ref) {
 }
 
 /// Colour, icon and words for a backup state.
-({Color color, IconData icon, String title, String message}) backupStatus(DateTime? last, DateTime now) =>
-    switch (backupHealth(last, now)) {
+({Color color, IconData icon, String title, String message}) backupStatus(DateTime? last, DateTime now, {bool synced = false}) =>
+    synced && backupHealth(last, now) != BackupHealth.fresh
+    ? (
+        color: AppColors.positive,
+        icon: Icons.cloud_done_rounded,
+        title: 'Kept in your account',
+        message: 'Your books are saved to your account after every change. '
+            'A backup file is an extra copy you hold yourself.',
+      )
+    : switch (backupHealth(last, now)) {
       BackupHealth.never => (
           color: AppColors.warning,
           icon: Icons.shield_outlined,
@@ -149,7 +158,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
     final snap = ref.watch(snapshotProvider).value;
     final now = DateTime.now();
     final last = lastBackupAt(settings);
-    final st = backupStatus(last, now);
+    final st = backupStatus(last, now, synced: ref.watch(syncServiceProvider)?.state == SyncState.synced);
     final wide = isWide(context);
 
     final status = FadeSlideIn(

@@ -17,6 +17,7 @@ import '../purchases/bill_attachments.dart';
 import '../purchases/purchase_logic.dart';
 import '../sales/sales_logic.dart';
 import 'doc_draft.dart';
+import 'doc_guards.dart';
 import 'doc_form/doc_frame.dart';
 import 'doc_form/line_grid.dart';
 import 'doc_form/line_item_card.dart';
@@ -85,6 +86,10 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   /// has tax in it.
   bool _gst = true;
 
+  /// Date and tax of the entry being edited, as it was saved.
+  DateTime? _savedDate;
+  bool _hadTax = false;
+
   void _touch(VoidCallback fn) => setState(fn);
 
   TxnType get type => widget.type;
@@ -127,7 +132,11 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       _accountId = t.accountId ?? _accountId;
       _mode = t.paymentMode;
       _interState = t.igst > 0 || t.interState;
-      if (t.cgst + t.sgst + t.igst > 0) _gst = true;
+      _hadTax = t.cgst + t.sgst + t.igst > 0;
+      if (_hadTax) {
+        _gst = true;
+        _savedDate = t.date;
+      }
       if (doc.lines.isNotEmpty) {
         _lines.addAll(doc.lines.map(LineDraft.fromLine));
         _priceIncl = _lines.every((l) => l.priceIncludesTax);
@@ -250,6 +259,11 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     if (lines.isEmpty || totals.total <= 0) {
       showSnack(context, 'Enter an amount');
       return;
+    }
+    if (totals.cgst + totals.sgst + totals.igst > 0 || _hadTax) {
+      final ok = await confirmFiled(context, ref, type, {_date, ?_savedDate},
+          doing: 'Saving this', confirm: 'Save anyway');
+      if (!ok || !mounted) return;
     }
     setState(() => _saving = true);
     final repo = ref.read(txnRepoProvider);

@@ -911,13 +911,12 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
       );
     }
     final snap = ref.watch(snapshotProvider).value;
-    final allLines = ref.watch(allLinesProvider).value ?? const <TxnLine>[];
+    final recent = ref.watch(recentItemsProvider(type.side)).value ?? const <int>[];
     final totals = _totals;
     final paid = _paidFor(totals);
 
     final items = <Item>[];
     if (snap != null) {
-      final recent = recentItemIds(snap.txns, allLines, type.side, limit: 8);
       items.addAll([for (final id in recent) ?snap.itemById[id]]);
       items.addAll(snap.items.where((i) => !recent.contains(i.id)));
     }
