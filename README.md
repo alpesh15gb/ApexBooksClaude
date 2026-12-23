@@ -182,4 +182,5 @@ The design system, navigation and the redesign plan are described in
 App code: all rights reserved by the repository owner unless a licence is added. The bundled
 DejaVu Sans font (used so the ₹ sign prints in PDFs) is under its own free licence, see
 `assets/fonts/DejaVu-LICENSE.txt`. The app's interface font, Inter, is under the SIL Open Font
-Licence 1.1, see `assets/fonts/inter/LICENSE-OFL.txt`.
+Licence 1.1, see `assets/fonts/inter/LICENSE-OFL.txt`. Its files hold only Latin letters, digits, currency
+signs and common symbols, which keeps the first load small; other scripts use the device's own fonts.
