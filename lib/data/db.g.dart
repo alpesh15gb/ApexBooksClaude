@@ -3249,7 +3249,8 @@ class Txn extends DataClass implements Insertable<Txn> {
   final String notes;
   final String terms;
 
-  /// active, converted or cancelled
+  /// active, converted or cancelled; with `deleted:` in front while the
+  /// document is in the recycle bin (see `isDeleted` in books.dart).
   final String status;
   final int? linkedTxnId;
   final DateTime createdAt;
@@ -4366,6 +4367,17 @@ class $TxnLinesTable extends TxnLines with TableInfo<$TxnLinesTable, TxnLine> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _unitCostMeta = const VerificationMeta(
+    'unitCost',
+  );
+  @override
+  late final GeneratedColumn<double> unitCost = GeneratedColumn<double>(
+    'unit_cost',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -4387,6 +4399,7 @@ class $TxnLinesTable extends TxnLines with TableInfo<$TxnLinesTable, TxnLine> {
     sgst,
     igst,
     total,
+    unitCost,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -4524,6 +4537,12 @@ class $TxnLinesTable extends TxnLines with TableInfo<$TxnLinesTable, TxnLine> {
         total.isAcceptableOrUnknown(data['total']!, _totalMeta),
       );
     }
+    if (data.containsKey('unit_cost')) {
+      context.handle(
+        _unitCostMeta,
+        unitCost.isAcceptableOrUnknown(data['unit_cost']!, _unitCostMeta),
+      );
+    }
     return context;
   }
 
@@ -4609,6 +4628,10 @@ class $TxnLinesTable extends TxnLines with TableInfo<$TxnLinesTable, TxnLine> {
         DriftSqlType.double,
         data['${effectivePrefix}total'],
       )!,
+      unitCost: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}unit_cost'],
+      ),
     );
   }
 
@@ -4638,6 +4661,11 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
   final double sgst;
   final double igst;
   final double total;
+
+  /// What one unit of the item cost when this line was saved, so a later
+  /// price change doesn't alter past profit. Null on lines saved before
+  /// this was kept; those use the item's current purchase price.
+  final double? unitCost;
   const TxnLine({
     required this.id,
     required this.txnId,
@@ -4658,6 +4686,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
     required this.sgst,
     required this.igst,
     required this.total,
+    this.unitCost,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -4683,6 +4712,9 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
     map['sgst'] = Variable<double>(sgst);
     map['igst'] = Variable<double>(igst);
     map['total'] = Variable<double>(total);
+    if (!nullToAbsent || unitCost != null) {
+      map['unit_cost'] = Variable<double>(unitCost);
+    }
     return map;
   }
 
@@ -4709,6 +4741,9 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
       sgst: Value(sgst),
       igst: Value(igst),
       total: Value(total),
+      unitCost: unitCost == null && nullToAbsent
+          ? const Value.absent()
+          : Value(unitCost),
     );
   }
 
@@ -4737,6 +4772,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
       sgst: serializer.fromJson<double>(json['sgst']),
       igst: serializer.fromJson<double>(json['igst']),
       total: serializer.fromJson<double>(json['total']),
+      unitCost: serializer.fromJson<double?>(json['unitCost']),
     );
   }
   @override
@@ -4762,6 +4798,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
       'sgst': serializer.toJson<double>(sgst),
       'igst': serializer.toJson<double>(igst),
       'total': serializer.toJson<double>(total),
+      'unitCost': serializer.toJson<double?>(unitCost),
     };
   }
 
@@ -4785,6 +4822,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
     double? sgst,
     double? igst,
     double? total,
+    Value<double?> unitCost = const Value.absent(),
   }) => TxnLine(
     id: id ?? this.id,
     txnId: txnId ?? this.txnId,
@@ -4805,6 +4843,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
     sgst: sgst ?? this.sgst,
     igst: igst ?? this.igst,
     total: total ?? this.total,
+    unitCost: unitCost.present ? unitCost.value : this.unitCost,
   );
   TxnLine copyWithCompanion(TxnLinesCompanion data) {
     return TxnLine(
@@ -4833,6 +4872,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
       sgst: data.sgst.present ? data.sgst.value : this.sgst,
       igst: data.igst.present ? data.igst.value : this.igst,
       total: data.total.present ? data.total.value : this.total,
+      unitCost: data.unitCost.present ? data.unitCost.value : this.unitCost,
     );
   }
 
@@ -4857,7 +4897,8 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
           ..write('cgst: $cgst, ')
           ..write('sgst: $sgst, ')
           ..write('igst: $igst, ')
-          ..write('total: $total')
+          ..write('total: $total, ')
+          ..write('unitCost: $unitCost')
           ..write(')'))
         .toString();
   }
@@ -4883,6 +4924,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
     sgst,
     igst,
     total,
+    unitCost,
   );
   @override
   bool operator ==(Object other) =>
@@ -4906,7 +4948,8 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
           other.cgst == this.cgst &&
           other.sgst == this.sgst &&
           other.igst == this.igst &&
-          other.total == this.total);
+          other.total == this.total &&
+          other.unitCost == this.unitCost);
 }
 
 class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
@@ -4929,6 +4972,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
   final Value<double> sgst;
   final Value<double> igst;
   final Value<double> total;
+  final Value<double?> unitCost;
   const TxnLinesCompanion({
     this.id = const Value.absent(),
     this.txnId = const Value.absent(),
@@ -4949,6 +4993,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
     this.sgst = const Value.absent(),
     this.igst = const Value.absent(),
     this.total = const Value.absent(),
+    this.unitCost = const Value.absent(),
   });
   TxnLinesCompanion.insert({
     this.id = const Value.absent(),
@@ -4970,6 +5015,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
     this.sgst = const Value.absent(),
     this.igst = const Value.absent(),
     this.total = const Value.absent(),
+    this.unitCost = const Value.absent(),
   }) : txnId = Value(txnId),
        name = Value(name);
   static Insertable<TxnLine> custom({
@@ -4992,6 +5038,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
     Expression<double>? sgst,
     Expression<double>? igst,
     Expression<double>? total,
+    Expression<double>? unitCost,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -5013,6 +5060,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
       if (sgst != null) 'sgst': sgst,
       if (igst != null) 'igst': igst,
       if (total != null) 'total': total,
+      if (unitCost != null) 'unit_cost': unitCost,
     });
   }
 
@@ -5036,6 +5084,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
     Value<double>? sgst,
     Value<double>? igst,
     Value<double>? total,
+    Value<double?>? unitCost,
   }) {
     return TxnLinesCompanion(
       id: id ?? this.id,
@@ -5057,6 +5106,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
       sgst: sgst ?? this.sgst,
       igst: igst ?? this.igst,
       total: total ?? this.total,
+      unitCost: unitCost ?? this.unitCost,
     );
   }
 
@@ -5120,6 +5170,9 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
     if (total.present) {
       map['total'] = Variable<double>(total.value);
     }
+    if (unitCost.present) {
+      map['unit_cost'] = Variable<double>(unitCost.value);
+    }
     return map;
   }
 
@@ -5144,7 +5197,390 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
           ..write('cgst: $cgst, ')
           ..write('sgst: $sgst, ')
           ..write('igst: $igst, ')
-          ..write('total: $total')
+          ..write('total: $total, ')
+          ..write('unitCost: $unitCost')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $TxnHistoryTable extends TxnHistory
+    with TableInfo<$TxnHistoryTable, TxnEvent> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $TxnHistoryTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _txnIdMeta = const VerificationMeta('txnId');
+  @override
+  late final GeneratedColumn<int> txnId = GeneratedColumn<int>(
+    'txn_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES txns (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _atMeta = const VerificationMeta('at');
+  @override
+  late final GeneratedColumn<DateTime> at = GeneratedColumn<DateTime>(
+    'at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _actionMeta = const VerificationMeta('action');
+  @override
+  late final GeneratedColumn<String> action = GeneratedColumn<String>(
+    'action',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _detailMeta = const VerificationMeta('detail');
+  @override
+  late final GeneratedColumn<String> detail = GeneratedColumn<String>(
+    'detail',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _byUserMeta = const VerificationMeta('byUser');
+  @override
+  late final GeneratedColumn<String> byUser = GeneratedColumn<String>(
+    'by_user',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, txnId, at, action, detail, byUser];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'txn_history';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<TxnEvent> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('txn_id')) {
+      context.handle(
+        _txnIdMeta,
+        txnId.isAcceptableOrUnknown(data['txn_id']!, _txnIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_txnIdMeta);
+    }
+    if (data.containsKey('at')) {
+      context.handle(_atMeta, at.isAcceptableOrUnknown(data['at']!, _atMeta));
+    } else if (isInserting) {
+      context.missing(_atMeta);
+    }
+    if (data.containsKey('action')) {
+      context.handle(
+        _actionMeta,
+        action.isAcceptableOrUnknown(data['action']!, _actionMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_actionMeta);
+    }
+    if (data.containsKey('detail')) {
+      context.handle(
+        _detailMeta,
+        detail.isAcceptableOrUnknown(data['detail']!, _detailMeta),
+      );
+    }
+    if (data.containsKey('by_user')) {
+      context.handle(
+        _byUserMeta,
+        byUser.isAcceptableOrUnknown(data['by_user']!, _byUserMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  TxnEvent map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return TxnEvent(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      txnId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}txn_id'],
+      )!,
+      at: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}at'],
+      )!,
+      action: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}action'],
+      )!,
+      detail: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}detail'],
+      )!,
+      byUser: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}by_user'],
+      )!,
+    );
+  }
+
+  @override
+  $TxnHistoryTable createAlias(String alias) {
+    return $TxnHistoryTable(attachedDatabase, alias);
+  }
+}
+
+class TxnEvent extends DataClass implements Insertable<TxnEvent> {
+  final int id;
+  final int txnId;
+  final DateTime at;
+  final String action;
+
+  /// What changed, in words. Empty when the action says it all.
+  final String detail;
+
+  /// Signed-in account that did it; empty when nobody was signed in.
+  final String byUser;
+  const TxnEvent({
+    required this.id,
+    required this.txnId,
+    required this.at,
+    required this.action,
+    required this.detail,
+    required this.byUser,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['txn_id'] = Variable<int>(txnId);
+    map['at'] = Variable<DateTime>(at);
+    map['action'] = Variable<String>(action);
+    map['detail'] = Variable<String>(detail);
+    map['by_user'] = Variable<String>(byUser);
+    return map;
+  }
+
+  TxnHistoryCompanion toCompanion(bool nullToAbsent) {
+    return TxnHistoryCompanion(
+      id: Value(id),
+      txnId: Value(txnId),
+      at: Value(at),
+      action: Value(action),
+      detail: Value(detail),
+      byUser: Value(byUser),
+    );
+  }
+
+  factory TxnEvent.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return TxnEvent(
+      id: serializer.fromJson<int>(json['id']),
+      txnId: serializer.fromJson<int>(json['txnId']),
+      at: serializer.fromJson<DateTime>(json['at']),
+      action: serializer.fromJson<String>(json['action']),
+      detail: serializer.fromJson<String>(json['detail']),
+      byUser: serializer.fromJson<String>(json['byUser']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'txnId': serializer.toJson<int>(txnId),
+      'at': serializer.toJson<DateTime>(at),
+      'action': serializer.toJson<String>(action),
+      'detail': serializer.toJson<String>(detail),
+      'byUser': serializer.toJson<String>(byUser),
+    };
+  }
+
+  TxnEvent copyWith({
+    int? id,
+    int? txnId,
+    DateTime? at,
+    String? action,
+    String? detail,
+    String? byUser,
+  }) => TxnEvent(
+    id: id ?? this.id,
+    txnId: txnId ?? this.txnId,
+    at: at ?? this.at,
+    action: action ?? this.action,
+    detail: detail ?? this.detail,
+    byUser: byUser ?? this.byUser,
+  );
+  TxnEvent copyWithCompanion(TxnHistoryCompanion data) {
+    return TxnEvent(
+      id: data.id.present ? data.id.value : this.id,
+      txnId: data.txnId.present ? data.txnId.value : this.txnId,
+      at: data.at.present ? data.at.value : this.at,
+      action: data.action.present ? data.action.value : this.action,
+      detail: data.detail.present ? data.detail.value : this.detail,
+      byUser: data.byUser.present ? data.byUser.value : this.byUser,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TxnEvent(')
+          ..write('id: $id, ')
+          ..write('txnId: $txnId, ')
+          ..write('at: $at, ')
+          ..write('action: $action, ')
+          ..write('detail: $detail, ')
+          ..write('byUser: $byUser')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, txnId, at, action, detail, byUser);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TxnEvent &&
+          other.id == this.id &&
+          other.txnId == this.txnId &&
+          other.at == this.at &&
+          other.action == this.action &&
+          other.detail == this.detail &&
+          other.byUser == this.byUser);
+}
+
+class TxnHistoryCompanion extends UpdateCompanion<TxnEvent> {
+  final Value<int> id;
+  final Value<int> txnId;
+  final Value<DateTime> at;
+  final Value<String> action;
+  final Value<String> detail;
+  final Value<String> byUser;
+  const TxnHistoryCompanion({
+    this.id = const Value.absent(),
+    this.txnId = const Value.absent(),
+    this.at = const Value.absent(),
+    this.action = const Value.absent(),
+    this.detail = const Value.absent(),
+    this.byUser = const Value.absent(),
+  });
+  TxnHistoryCompanion.insert({
+    this.id = const Value.absent(),
+    required int txnId,
+    required DateTime at,
+    required String action,
+    this.detail = const Value.absent(),
+    this.byUser = const Value.absent(),
+  }) : txnId = Value(txnId),
+       at = Value(at),
+       action = Value(action);
+  static Insertable<TxnEvent> custom({
+    Expression<int>? id,
+    Expression<int>? txnId,
+    Expression<DateTime>? at,
+    Expression<String>? action,
+    Expression<String>? detail,
+    Expression<String>? byUser,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (txnId != null) 'txn_id': txnId,
+      if (at != null) 'at': at,
+      if (action != null) 'action': action,
+      if (detail != null) 'detail': detail,
+      if (byUser != null) 'by_user': byUser,
+    });
+  }
+
+  TxnHistoryCompanion copyWith({
+    Value<int>? id,
+    Value<int>? txnId,
+    Value<DateTime>? at,
+    Value<String>? action,
+    Value<String>? detail,
+    Value<String>? byUser,
+  }) {
+    return TxnHistoryCompanion(
+      id: id ?? this.id,
+      txnId: txnId ?? this.txnId,
+      at: at ?? this.at,
+      action: action ?? this.action,
+      detail: detail ?? this.detail,
+      byUser: byUser ?? this.byUser,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (txnId.present) {
+      map['txn_id'] = Variable<int>(txnId.value);
+    }
+    if (at.present) {
+      map['at'] = Variable<DateTime>(at.value);
+    }
+    if (action.present) {
+      map['action'] = Variable<String>(action.value);
+    }
+    if (detail.present) {
+      map['detail'] = Variable<String>(detail.value);
+    }
+    if (byUser.present) {
+      map['by_user'] = Variable<String>(byUser.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TxnHistoryCompanion(')
+          ..write('id: $id, ')
+          ..write('txnId: $txnId, ')
+          ..write('at: $at, ')
+          ..write('action: $action, ')
+          ..write('detail: $detail, ')
+          ..write('byUser: $byUser')
           ..write(')'))
         .toString();
   }
@@ -5706,6 +6142,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $AccountsTable accounts = $AccountsTable(this);
   late final $TxnsTable txns = $TxnsTable(this);
   late final $TxnLinesTable txnLines = $TxnLinesTable(this);
+  late final $TxnHistoryTable txnHistory = $TxnHistoryTable(this);
   late final $StockAdjustmentsTable stockAdjustments = $StockAdjustmentsTable(
     this,
   );
@@ -5720,6 +6157,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     accounts,
     txns,
     txnLines,
+    txnHistory,
     stockAdjustments,
     appSettings,
   ];
@@ -5731,6 +6169,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('txn_lines', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'txns',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('txn_history', kind: UpdateKind.delete)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(

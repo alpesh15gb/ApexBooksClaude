@@ -15,16 +15,18 @@ import 'report_pdf.dart';
 
 /// Everything a report needs, loaded together.
 class ReportData {
-  ReportData(this.books, this.lines, this.business);
+  ReportData(this.books, this.lines, this.business, [this.settings = const {}]);
   final BooksSnapshot books;
   final List<TxnLine> lines;
   final BusinessProfile business;
+  final Map<String, String> settings;
 }
 
 final reportDataProvider = FutureProvider<ReportData>((ref) async => ReportData(
       await ref.watch(snapshotProvider.future),
       await ref.watch(allLinesProvider.future),
       await ref.watch(businessProvider.future),
+      await ref.watch(settingsMapProvider.future),
     ));
 
 /// Standard report page: title with the period underneath, period chips,

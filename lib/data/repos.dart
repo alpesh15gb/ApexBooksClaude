@@ -1,6 +1,10 @@
 import 'package:drift/drift.dart';
 
+import '../core/format.dart';
+import 'books.dart';
+import 'business.dart';
 import 'db.dart';
+import 'gst_reports.dart' show unitCostOf;
 import 'txn_type.dart';
 
 class PartyRepo {
@@ -59,11 +63,32 @@ class ItemRepo {
 
   Future<int> save(ItemsCompanion c) async {
     if (c.id.present) {
+      await _keepOldCost(c);
       await (db.update(db.items)..where((i) => i.id.equals(c.id.value)))
           .write(c);
       return c.id.value;
     }
     return db.into(db.items).insert(c);
+  }
+
+  /// Before an item's cost changes, writes the old cost on past sales that
+  /// don't hold their own yet, so earlier profit stays as it was.
+  Future<void> _keepOldCost(ItemsCompanion c) async {
+    final old = await byId(c.id.value);
+    if (old == null || old.purchasePrice <= 0) return;
+    final now = old.copyWithCompanion(c);
+    if (now.purchasePrice == old.purchasePrice &&
+        now.purchasePriceInclTax == old.purchasePriceInclTax &&
+        now.taxRate == old.taxRate) {
+      return;
+    }
+    final registered = (await SettingsRepo(db).business()).isGstRegistered;
+    final sales = db.selectOnly(db.txns)
+      ..addColumns([db.txns.id])
+      ..where(db.txns.type.isIn([TxnType.saleInvoice.name, TxnType.saleReturn.name]));
+    await (db.update(db.txnLines)
+          ..where((l) => l.itemId.equals(old.id) & l.unitCost.isNull() & l.txnId.isInQuery(sales)))
+        .write(TxnLinesCompanion(unitCost: Value(unitCostOf(old, registered: registered))));
   }
 
   Future<bool> delete(int id) async {
@@ -138,18 +163,34 @@ class TxnWithLines {
 }
 
 class TxnRepo {
-  TxnRepo(this.db);
+  TxnRepo(this.db, {this.user});
   final AppDatabase db;
 
+  /// The signed-in account, written in the history of each document.
+  final String Function()? user;
+
+  static const _bin = '$deletedPrefix%';
+
+  /// Every document except those in the recycle bin, newest first.
   Future<List<Txn>> all() => (db.select(db.txns)
+        ..where((t) => t.status.like(_bin).not())
         ..orderBy([
           (t) => OrderingTerm.desc(t.date),
           (t) => OrderingTerm.desc(t.id),
         ]))
       .get();
 
+  /// Documents in the recycle bin, last deleted first.
+  Future<List<Txn>> deleted() => (db.select(db.txns)
+        ..where((t) => t.status.like(_bin))
+        ..orderBy([
+          (t) => OrderingTerm.desc(t.updatedAt),
+          (t) => OrderingTerm.desc(t.id),
+        ]))
+      .get();
+
   Future<List<Txn>> byType(TxnType type) => (db.select(db.txns)
-        ..where((t) => t.type.equals(type.name))
+        ..where((t) => t.type.equals(type.name) & t.status.like(_bin).not())
         ..orderBy([
           (t) => OrderingTerm.desc(t.date),
           (t) => OrderingTerm.desc(t.id),
@@ -173,17 +214,39 @@ class TxnRepo {
     return (db.select(db.txnLines)..where((l) => l.txnId.isIn(ids))).get();
   }
 
-  Future<List<TxnLine>> allLines() => db.select(db.txnLines).get();
+  /// Lines of every document except those in the recycle bin.
+  Future<List<TxnLine>> allLines() {
+    final binned = db.selectOnly(db.txns)
+      ..addColumns([db.txns.id])
+      ..where(db.txns.status.like(_bin));
+    return (db.select(db.txnLines)..where((l) => l.txnId.isNotInQuery(binned))).get();
+  }
 
-  /// Next serial number for a document type.
-  Future<int> nextNumber(TxnType type) async {
+  /// Next serial number for a document type. Documents in the recycle bin
+  /// keep their number, so it is never given to another one.
+  ///
+  /// Numbers run on when the prefix changes, unless the user chose to start
+  /// again at 1 for [prefix] (see [restartNumbering]).
+  Future<int> nextNumber(TxnType type, {String? prefix}) async {
     final maxExpr = db.txns.number.max();
+    final restart = prefix == null
+        ? null
+        : await (db.select(db.appSettings)..where((s) => s.key.equals(restartKey(type)))).getSingleOrNull();
+    var where = db.txns.type.equals(type.name);
+    if (prefix != null && restart?.value == prefix) where = where & db.txns.prefix.equals(prefix);
     final row = await (db.selectOnly(db.txns)
           ..addColumns([maxExpr])
-          ..where(db.txns.type.equals(type.name)))
+          ..where(where))
         .getSingle();
     return (row.read(maxExpr) ?? 0) + 1;
   }
+
+  static String restartKey(TxnType type) => 'numbering.restart.${type.name}';
+
+  /// Numbers documents of [type] from 1 within [prefix], for a new
+  /// financial year.
+  Future<void> restartNumbering(TxnType type, String prefix) =>
+      SettingsRepo(db).set(restartKey(type), prefix);
 
   Future<bool> numberTaken(TxnType type, String prefix, int number,
       {int? exceptId}) async {
@@ -201,6 +264,7 @@ class TxnRepo {
   Future<int> save(TxnsCompanion txn, List<TxnLinesCompanion> lines,
       {int? convertedFromId}) {
     return db.transaction(() async {
+      final before = txn.id.present ? await load(txn.id.value) : null;
       int id;
       if (txn.id.present) {
         id = txn.id.value;
@@ -210,30 +274,101 @@ class TxnRepo {
       } else {
         id = await db.into(db.txns).insert(txn);
       }
+      final costs = await _unitCosts(txn, lines, before);
       var order = 0;
       for (final l in lines) {
-        await db.into(db.txnLines).insert(
-            l.copyWith(txnId: Value(id), sortOrder: Value(order++), id: const Value.absent()));
+        await db.into(db.txnLines).insert(l.copyWith(
+            txnId: Value(id),
+            sortOrder: Value(order++),
+            id: const Value.absent(),
+            unitCost: l.itemId.present ? Value(costs[l.itemId.value]) : const Value.absent()));
+      }
+      final after = (await load(id))!;
+      if (before == null) {
+        await _log(id, 'created', inr(after.txn.total));
+      } else {
+        final what = describeChanges(before, after);
+        if (what.isNotEmpty) await _log(id, 'edited', what);
       }
       if (convertedFromId != null) {
         await (db.update(db.txns)..where((t) => t.id.equals(convertedFromId)))
             .write(TxnsCompanion(
                 status: const Value('converted'), linkedTxnId: Value(id)));
+        await _log(convertedFromId, 'converted', '${after.type.shortLabel} ${docNumber(after.txn)}');
       }
       return id;
     });
   }
 
-  Future<void> setStatus(int id, String status) =>
+  /// Cost per unit to keep on each line of a sale or sale return: what was
+  /// kept before for the same item, else its purchase price today.
+  Future<Map<int?, double?>> _unitCosts(TxnsCompanion txn, List<TxnLinesCompanion> lines, TxnWithLines? before) async {
+    final type = txn.type.present ? txn.type.value : before?.txn.type;
+    if (type != TxnType.saleInvoice.name && type != TxnType.saleReturn.name) return const {};
+    final ids = {for (final l in lines) if (l.itemId.present && l.itemId.value != null) l.itemId.value!};
+    if (ids.isEmpty) return const {};
+    final items = await (db.select(db.items)..where((i) => i.id.isIn(ids))).get();
+    final registered = (await SettingsRepo(db).business()).isGstRegistered;
+    final kept = {
+      for (final l in before?.lines ?? const <TxnLine>[])
+        if (l.itemId != null && l.unitCost != null) l.itemId: l.unitCost,
+    };
+    return {
+      for (final i in items)
+        // No price yet stays open, so filling it in later still counts.
+        i.id: kept[i.id] ?? (i.purchasePrice > 0 ? unitCostOf(i, registered: registered) : null),
+    };
+  }
+
+  Future<void> _log(int id, String action, [String detail = '']) => db.into(db.txnHistory).insert(
+      TxnHistoryCompanion.insert(txnId: id, at: DateTime.now(), action: action, detail: Value(detail), byUser: Value(user?.call() ?? '')));
+
+  /// What happened to a document, oldest first.
+  Future<List<TxnEvent>> history(int id) => (db.select(db.txnHistory)
+        ..where((h) => h.txnId.equals(id))
+        ..orderBy([(h) => OrderingTerm.asc(h.at), (h) => OrderingTerm.asc(h.id)]))
+      .get();
+
+  Future<void> setStatus(int id, String status) => db.transaction(() async {
+        await _setStatus(id, status);
+        await _log(id, status == 'active' ? 'restored' : status);
+      });
+
+  Future<void> _setStatus(int id, String status) =>
       (db.update(db.txns)..where((t) => t.id.equals(id)))
           .write(TxnsCompanion(status: Value(status), updatedAt: Value(DateTime.now())));
 
+  /// Moves a document to the recycle bin. It stops counting everywhere but
+  /// keeps its lines and its number.
   Future<void> delete(int id) => db.transaction(() async {
+        final t = await (db.select(db.txns)..where((t) => t.id.equals(id))).getSingleOrNull();
+        if (t == null || isDeleted(t)) return;
+        await _setStatus(id, '$deletedPrefix${t.status}');
+        // An estimate or order converted into this one is open again. It
+        // keeps the link, so restoring this document closes it again.
+        await (db.update(db.txns)..where((x) => x.linkedTxnId.equals(id) & x.status.equals('converted')))
+            .write(const TxnsCompanion(status: Value('active')));
+        await _log(id, 'deleted');
+      });
+
+  /// Takes a document out of the recycle bin, as it was before.
+  Future<void> restore(int id) => db.transaction(() async {
+        final t = await (db.select(db.txns)..where((t) => t.id.equals(id))).getSingleOrNull();
+        if (t == null || !isDeleted(t)) return;
+        await _setStatus(id, t.status.substring(deletedPrefix.length));
+        await (db.update(db.txns)..where((x) => x.linkedTxnId.equals(id) & x.status.equals('active')))
+            .write(const TxnsCompanion(status: Value('converted')));
+        await _log(id, 'restored');
+      });
+
+  /// Removes a document for good. There is no way back from this.
+  Future<void> deleteForever(int id) => db.transaction(() async {
+        await (db.delete(db.txnHistory)..where((h) => h.txnId.equals(id))).go();
         await (db.delete(db.txnLines)..where((l) => l.txnId.equals(id))).go();
-        // Un-link any document that was converted into this one.
+        await (db.update(db.txns)..where((t) => t.linkedTxnId.equals(id) & t.status.equals('converted')))
+            .write(const TxnsCompanion(status: Value('active')));
         await (db.update(db.txns)..where((t) => t.linkedTxnId.equals(id)))
-            .write(const TxnsCompanion(
-                status: Value('active'), linkedTxnId: Value(null)));
+            .write(const TxnsCompanion(linkedTxnId: Value(null)));
         await (db.delete(db.txns)..where((t) => t.id.equals(id))).go();
       });
 
@@ -267,4 +402,39 @@ class TxnRepo {
         r.read(db.stockAdjustments.itemId)!: r.read(sum) ?? 0,
     };
   }
+}
+
+/// The differences between two versions of a document, in words, for its
+/// history: "Total ₹5,430.00 to ₹20,711.00. Added Rice 5 kg."
+String describeChanges(TxnWithLines before, TxnWithLines after) {
+  final a = before.txn, b = after.txn;
+  final out = <String>[
+    if (docNumber(a) != docNumber(b)) 'Number ${docNumber(a)} to ${docNumber(b)}',
+    if (dateOnly(a.date) != dateOnly(b.date)) 'Date ${dateFmt(a.date)} to ${dateFmt(b.date)}',
+    if (a.partyName != b.partyName)
+      '${before.type.partyRole} ${a.partyName.isEmpty ? 'none' : a.partyName} to ${b.partyName.isEmpty ? 'none' : b.partyName}',
+    if ((a.total - b.total).abs() > 0.009) 'Total ${inr(a.total)} to ${inr(b.total)}',
+    if ((a.paid - b.paid).abs() > 0.009) '${before.type.paidLabel} ${inr(a.paid)} to ${inr(b.paid)}',
+  ];
+  final old = [...before.lines];
+  final added = <String>[], changed = <String>[];
+  for (final l in after.lines) {
+    final i = old.indexWhere((x) => x.name == l.name);
+    if (i < 0) {
+      added.add(l.name);
+      continue;
+    }
+    final x = old.removeAt(i);
+    if (x.qty != l.qty) {
+      changed.add('${l.name} quantity ${qtyFmt(x.qty)} to ${qtyFmt(l.qty)}');
+    } else if (x.rate != l.rate) {
+      changed.add('${l.name} rate ${inr(x.rate)} to ${inr(l.rate)}');
+    } else if (x.taxRate != l.taxRate || x.discountPercent != l.discountPercent) {
+      changed.add('${l.name} tax or discount');
+    }
+  }
+  if (added.isNotEmpty) out.add('Added ${added.join(', ')}');
+  if (old.isNotEmpty) out.add('Removed ${old.map((l) => l.name).join(', ')}');
+  out.addAll(changed);
+  return out.join('. ');
 }

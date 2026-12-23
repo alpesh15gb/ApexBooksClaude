@@ -9,6 +9,14 @@ import 'txn_type.dart';
 
 bool isActive(Txn t) => t.status == 'active';
 
+/// Put in front of a document's status while it is in the recycle bin. The
+/// old status stays behind it, so Restore brings the document back as it
+/// was. Nothing counts a document whose status isn't `active`, so it drops
+/// out of balances, stock and reports at once.
+const deletedPrefix = 'deleted:';
+
+bool isDeleted(Txn t) => t.status.startsWith(deletedPrefix);
+
 TxnType typeOf(Txn t) => TxnType.parse(t.type);
 
 String docNumber(Txn t) =>

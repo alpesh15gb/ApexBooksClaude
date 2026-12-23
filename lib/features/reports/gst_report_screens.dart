@@ -1,4 +1,5 @@
 import 'package:collection/collection.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/sections.dart';
@@ -6,9 +7,12 @@ import '../../core/format.dart';
 import '../../core/gst.dart';
 import '../../core/indian_states.dart';
 import '../../data/books.dart';
+import '../../data/gst_filing.dart';
 import '../../data/gst_reports.dart';
 import '../../data/insights.dart';
+import '../../data/providers.dart';
 import '../../ui/ui.dart';
+import '../../widgets/common.dart';
 import '../../widgets/period.dart';
 import '../nav.dart';
 import 'report_kit.dart';
@@ -19,7 +23,7 @@ import 'report_kit.dart';
 String _pos(String code) => code.isEmpty ? '' : '$code-${stateName(code)}';
 
 Gstr1Report _g1(ReportData d, Period p) =>
-    buildGstr1(d.books.txns, d.lines, from: p.from, to: p.to, businessState: d.business.stateCode);
+    buildGstr1(d.books.txns, d.lines, from: p.from, to: p.to, businessState: d.business.stateCode, deleted: d.books.deleted);
 
 /// Every GSTR-1 section as CSV rows, in the order the portal lists them.
 List<List<Object?>> gstr1Csv(Gstr1Report r) {
@@ -40,6 +44,22 @@ List<List<Object?>> gstr1Csv(Gstr1Report r) {
               n2(e.value.sgst),
             ],
       ];
+  List<List<Object?>> hsnRows(String title, HsnTotals hsn) => [
+        [title],
+        ['HSN/SAC', 'UQC', 'Rate', 'Total quantity', 'Taxable value', 'IGST', 'CGST', 'SGST', 'Total value'],
+        for (final e in hsn.entries)
+          [
+            e.key.$1,
+            e.key.$2,
+            n2(e.key.$3),
+            qtyFmt(e.value.qty),
+            n2(e.value.taxable),
+            n2(e.value.igst),
+            n2(e.value.cgst),
+            n2(e.value.sgst),
+            n2(e.value.value),
+          ],
+      ];
   const docHead = ['GSTIN/UIN', 'Party', 'Number', 'Date', 'Invoice value', 'Place of supply', 'Rate', 'Taxable value', 'IGST', 'CGST', 'SGST'];
   return [
     ['B2B invoices'],
@@ -59,62 +79,126 @@ List<List<Object?>> gstr1Csv(Gstr1Report r) {
     docHead,
     ...docRows(r.cdnr),
     [],
+    ['Credit notes to unregistered against B2C large invoices'],
+    docHead,
+    ...docRows(r.cdnur),
+    [],
     ['Nil rated / exempt'],
-    ['Taxable value', n2(r.nilRated.taxable)],
+    ['Supply', 'Taxable value'],
+    for (final e in r.nil.entries) [e.key.label, n2(e.value)],
+    ['Total', n2(r.nilTotal)],
     [],
-    ['HSN summary'],
-    ['HSN/SAC', 'UQC', 'Rate', 'Total quantity', 'Taxable value', 'IGST', 'CGST', 'SGST', 'Total value'],
-    for (final e in r.hsn.entries)
-      [
-        e.key.$1,
-        e.key.$2,
-        n2(e.key.$3),
-        qtyFmt(e.value.qty),
-        n2(e.value.taxable),
-        n2(e.value.igst),
-        n2(e.value.cgst),
-        n2(e.value.sgst),
-        n2(e.value.value),
-      ],
+    ...hsnRows('HSN summary: B2B', r.hsnB2b),
     [],
-    ['Documents issued', r.docCount],
+    ...hsnRows('HSN summary: B2C', r.hsnB2c),
+    [],
+    ['Documents issued'],
+    ['Document', 'From', 'To', 'Total', 'Cancelled', 'Net issued'],
+    for (final x in r.series) [x.label, x.firstNumber, x.lastNumber, x.total, x.cancelled, x.net],
   ];
 }
 
-/// Banner with the filing due date of the return for the chosen period.
-class _DueBanner extends StatelessWidget {
-  const _DueBanner({required this.title, required this.day, required this.p});
-  final String title;
-  final int day;
+/// Banner with the filing due date of the return for the chosen period, and
+/// the button that marks it as filed.
+class _DueBanner extends ConsumerWidget {
+  const _DueBanner({required this.ret, required this.settings, required this.p});
+  final GstReturn ret;
+  final Map<String, String> settings;
   final Period p;
 
   @override
-  Widget build(BuildContext context) {
-    // A monthly return for month M is due on [day] of month M+1.
-    final due = DateTime(p.to.year, p.to.month + 1, day);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final months = filingMonths(p.from, p.to);
+    final filed = [for (final m in months) ?filedOn(settings, ret, m)];
+    final done = months.isNotEmpty && filed.length == months.length;
+    // A monthly return for month M is due on its day of month M+1.
+    final due = DateTime(p.to.year, p.to.month + 1, ret.dueDay);
     final today = dateOnly(DateTime.now());
     final left = due.difference(today).inDays;
-    final color = left < 0
-        ? context.cs.onSurfaceVariant
+    final ended = p.to.isBefore(today);
+    final color = done
+        ? AppColors.positive
         : left <= 3
             ? AppColors.negative
             : left <= 7
                 ? AppColors.warning
-                : AppColors.positive;
-    final when = left < 0
-        ? 'was due ${dateFmt(due)}'
-        : left == 0
-            ? 'is due today'
-            : 'is due ${dateFmt(due)}, in $left ${left == 1 ? 'day' : 'days'}';
+                : AppColors.brand;
+    final name = '${ret.label} for ${months.length > 1 ? '${monthYear(p.from)} to ${monthYear(p.to)}' : monthYear(p.to)}';
+    final text = done
+        ? '$name is marked as filed on ${dateFmt(filed.last)}.'
+        : left < 0
+            ? '$name was due ${dateFmt(due)}.'
+            : left == 0
+                ? '$name is due today.'
+                : '$name is due ${dateFmt(due)}, in $left ${left == 1 ? 'day' : 'days'}.';
+    Future<void> mark(bool on) => ref.read(settingsRepoProvider).setMany({
+          for (final m in months) ret.key(m): on ? today.toIso8601String().substring(0, 10) : '',
+        });
     return Panel(
       padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
       child: Row(children: [
-        IconBadge(Icons.event_rounded, color: color),
+        IconBadge(done ? Icons.task_alt_rounded : Icons.event_rounded, color: color),
         const SizedBox(width: Space.md),
         Expanded(
-          child: Text('$title for ${monthYear(p.to)} $when.',
-              style: context.tt.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(text, style: context.tt.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+            if (months.isNotEmpty && (done || ended))
+              TextButton(
+                key: const Key('mark-filed'),
+                style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 40)),
+                onPressed: () => mark(!done),
+                child: Text(done ? 'Not filed yet? Undo' : 'I have filed it'),
+              ),
+          ]),
         ),
+      ]),
+    );
+  }
+}
+
+/// What to look at before filing GSTR-1: missing details, and whether the
+/// sections add up to the invoices.
+class _Gstr1Checks extends StatelessWidget {
+  const _Gstr1Checks({required this.r, required this.issues});
+  final Gstr1Report r;
+  final List<GstIssue> issues;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget line(bool ok, String text) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(ok ? Icons.check_circle_rounded : Icons.error_rounded,
+                size: 18, color: ok ? AppColors.positive : AppColors.warning),
+            const SizedBox(width: Space.sm),
+            Expanded(child: Text(text, style: context.tt.bodyMedium)),
+          ]),
+        );
+    return ReportSection(
+      title: 'Check before filing',
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        line(
+            r.matchesBooks,
+            r.matchesBooks
+                ? 'The sections add up to your sales for the period: ${inr(r.booksTaxable)} and ${inr(r.booksTax)} GST.'
+                : 'The sections come to ${inr(r.total.taxable)} and ${inr(r.total.tax)} GST, but your invoices come to '
+                    '${inr(r.booksTaxable)} and ${inr(r.booksTax)} GST. Open and save the invoices of this period again.'),
+        if (issues.isEmpty) line(true, 'Every item has an HSN or SAC code, and every GSTIN looks right.'),
+        if (r.untaxedCharges.abs() > 0.009)
+          line(false,
+              'Extra charges of ${inr(r.untaxedCharges)} were billed without GST and are not in this return. '
+              'GST usually applies to charges like delivery and packing.'),
+        for (final i in issues.take(8))
+          ListRow(
+            title: '${docNumber(i.txn)} · ${i.txn.partyName.isEmpty ? 'Cash sale' : i.txn.partyName}',
+            subtitle: i.problem,
+            onTap: () => openTxn(context, i.txn),
+          ),
+        if (issues.length > 8)
+          Padding(
+            padding: const EdgeInsets.only(top: Space.sm),
+            child: Text('And ${issues.length - 8} more.', style: context.tt.bodySmall),
+          ),
       ]),
     );
   }
@@ -181,7 +265,7 @@ class Gstr1Screen extends StatelessWidget {
           final r = _g1(d, p);
           final total = r.total;
           final b2cs = r.b2cs.entries.toList();
-          final hsn = r.hsn.entries.toList();
+          final issues = gstr1Issues(d.books.txns, d.lines, from: p.from, to: p.to);
 
           ReportTable docTable(List<Gstr1DocRow> rows) => ReportTable(
                 columns: const [
@@ -214,8 +298,8 @@ class Gstr1Screen extends StatelessWidget {
             ('4A', 'B2B invoices', r.b2b.length, tx(r.b2b), AppColors.brand),
             ('5A', 'B2C large', r.b2cl.length, tx(r.b2cl), AppColors.violet),
             ('7', 'B2C small', null, r.b2cs.values.map((a) => a.taxable).sum, AppColors.accent),
-            ('9B', 'Credit/debit notes', r.cdnr.length, tx(r.cdnr), AppColors.warning),
-            ('8', 'Nil rated / exempt', null, r.nilRated.taxable, AppColors.muted),
+            ('9B', 'Credit notes', r.cdnr.length + r.cdnur.length, -tx(r.cdnr) - tx(r.cdnur), AppColors.warning),
+            ('8', 'Nil rated / exempt', null, r.nilTotal, AppColors.muted),
           ];
 
           return DefaultTabController(
@@ -237,7 +321,8 @@ class Gstr1Screen extends StatelessWidget {
                   // Summary
                   ReportList(
                     top: [
-                      _DueBanner(title: 'GSTR-1', day: 11, p: p),
+                      _DueBanner(ret: GstReturn.gstr1, settings: d.settings, p: p),
+                      _Gstr1Checks(r: r, issues: issues),
                       StatStrip([
                         ('Taxable value', total.taxable, AppColors.brand),
                         ('Total tax', total.tax, AppColors.positive),
@@ -254,9 +339,27 @@ class Gstr1Screen extends StatelessWidget {
                         for (final s in sections) ['${s.$1}  ${s.$2}', s.$3 == null ? '' : '${s.$3}', inrPlain(s.$4)],
                         ['13  Documents issued', '${r.docCount}', ''],
                       ],
+                      footer: ['Total', '', inrPlain(total.taxable)],
                     ),
-                    after: const [
-                      ReportNote('Use Export to download every section as CSV or PDF. '
+                    after: [
+                      if (r.series.isNotEmpty)
+                        ReportSection(
+                          title: 'Documents issued',
+                          subtitle: 'Cancelled counts documents you cancelled or deleted',
+                          child: ReportTable(
+                            columns: const [
+                              ReportCol('Numbers', flex: 5),
+                              ReportCol('Total', flex: 2, numeric: true),
+                              ReportCol('Cancelled', flex: 3, numeric: true),
+                              ReportCol('Net', flex: 2, numeric: true),
+                            ],
+                            rows: [
+                              for (final x in r.series)
+                                ['${x.label}\n${x.firstNumber} to ${x.lastNumber}', '${x.total}', '${x.cancelled}', '${x.net}'],
+                            ],
+                          ),
+                        ),
+                      const ReportNote('Use Export to download every section as CSV or PDF. '
                           'Check the figures against your books before filing on the GST portal.'),
                     ],
                   ),
@@ -305,42 +408,21 @@ class Gstr1Screen extends StatelessWidget {
                                   ],
                                 ),
                         ),
-                  docTab(r.cdnr, 'No credit or debit notes to registered parties',
-                      note: 'Credit notes to unregistered buyers are netted into B2C small.'),
+                  docTab([...r.cdnr, ...r.cdnur], 'No credit notes to list',
+                      note: 'Credit notes to unregistered buyers are taken out of B2C small, unless they are against a B2C large invoice.'),
                   // HSN
-                  hsn.isEmpty
+                  r.hsnB2b.isEmpty && r.hsnB2c.isEmpty
                       ? const EmptyIllustration(icon: Icons.qr_code_2_rounded, title: 'No outward supplies in this period')
                       : ReportList(
                           top: [
-                            if (hsn.any((e) => e.key.$1.isEmpty))
-                              const ReportNote('Some items have no HSN or SAC code. Add one on each item before filing.'),
+                            const ReportNote('The portal asks for sales to registered (B2B) and other buyers (B2C) separately.'),
+                            if (r.hsnB2b.isNotEmpty) ...[
+                              const SectionHeader('B2B'),
+                              _hsnTable(r.hsnB2b),
+                            ],
+                            if (r.hsnB2c.isNotEmpty) const SectionHeader('B2C'),
                           ],
-                          table: ReportTable(
-                            columns: const [
-                              ReportCol('HSN/SAC', flex: 3),
-                              ReportCol('Qty', flex: 3, numeric: true),
-                              ReportCol('Rate', flex: 2, numeric: true),
-                              ReportCol('Taxable', flex: 3, numeric: true),
-                              ReportCol('Tax', flex: 3, numeric: true),
-                            ],
-                            rows: [
-                              for (final e in hsn)
-                                [
-                                  e.key.$1.isEmpty ? '(none)' : e.key.$1,
-                                  '${qtyFmt(e.value.qty)} ${e.key.$2}',
-                                  rateLabel(e.key.$3),
-                                  inrPlain(e.value.taxable),
-                                  inrPlain(e.value.tax),
-                                ],
-                            ],
-                            footer: [
-                              'Total',
-                              '',
-                              '',
-                              inrPlain(hsn.map((e) => e.value.taxable).sum),
-                              inrPlain(hsn.map((e) => e.value.tax).sum),
-                            ],
-                          ),
+                          table: r.hsnB2c.isEmpty ? null : _hsnTable(r.hsnB2c),
                         ),
                 ]),
               ),
@@ -350,11 +432,76 @@ class Gstr1Screen extends StatelessWidget {
       );
 }
 
+ReportTable _hsnTable(HsnTotals hsn) => ReportTable(
+      columns: const [
+        ReportCol('HSN/SAC', flex: 3),
+        ReportCol('Qty', flex: 3, numeric: true),
+        ReportCol('Rate', flex: 2, numeric: true),
+        ReportCol('Taxable', flex: 3, numeric: true),
+        ReportCol('Tax', flex: 3, numeric: true),
+      ],
+      rows: [
+        for (final e in hsn.entries)
+          [
+            e.key.$1.isEmpty ? '(none)' : e.key.$1,
+            '${qtyFmt(e.value.qty)} ${e.key.$2}',
+            rateLabel(e.key.$3),
+            inrPlain(e.value.taxable),
+            inrPlain(e.value.tax),
+          ],
+      ],
+      footer: [
+        'Total',
+        '',
+        '',
+        inrPlain(hsn.values.map((e) => e.taxable).sum),
+        inrPlain(hsn.values.map((e) => e.tax).sum),
+      ],
+    );
+
+/// Lets the user type the credit brought forward into a month.
+Future<void> _editOpeningCredit(BuildContext context, WidgetRef ref, DateTime month, TaxHeads now) async {
+  final fields = [for (final v in [now.igst, now.cgst, now.sgst]) TextEditingController(text: numInput(v))];
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Credit brought forward'),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('Copy the balance of your electronic credit ledger on the GST portal at the start of ${monthYear(month)}. '
+              'Later months bring forward what is left over.'),
+          for (final (i, l) in const ['IGST', 'CGST', 'SGST'].indexed)
+            Padding(
+              padding: const EdgeInsets.only(top: Space.md),
+              child: AmountField(controller: fields[i], label: l),
+            ),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+      ],
+    ),
+  );
+  if (ok == true) {
+    final v = [for (final f in fields) parseAmount(f.text)];
+    await ref
+        .read(settingsRepoProvider)
+        .set(openingCreditKey(month), encodeCredit((igst: v[0], cgst: v[1], sgst: v[2])));
+  }
+}
+
 class Gstr3bScreen extends StatelessWidget {
   const Gstr3bScreen({super.key});
 
   static Gstr3bReport _build(ReportData d, Period p) =>
-      buildGstr3b(d.books.txns, d.lines, from: p.from, to: p.to, businessState: d.business.stateCode);
+      buildGstr3b(d.books.txns, d.lines,
+          from: p.from, to: p.to, businessState: d.business.stateCode, opening: _opening(d, p).credit);
+
+  static ({TaxHeads credit, bool typed, DateTime? since}) _opening(ReportData d, Period p) =>
+      filingMonths(p.from, p.to).isEmpty
+          ? (credit: noCredit, typed: false, since: null)
+          : openingCredit(d.settings, p.from, d.books.txns, d.lines, businessState: d.business.stateCode);
 
   @override
   Widget build(BuildContext context) => ReportPage(
@@ -371,6 +518,7 @@ class Gstr3bScreen extends StatelessWidget {
               ['3.2 Inter-state to unregistered: ${_pos(e.key)}', n2(e.value.taxable), n2(e.value.igst), '', ''],
             ['4(A)(5) All other ITC', '', n2(r.itc.igst), n2(r.itc.cgst), n2(r.itc.sgst)],
             ['Tax on purchases from unregistered suppliers (not claimed)', '', n2(r.ineligibleItc.igst), n2(r.ineligibleItc.cgst), n2(r.ineligibleItc.sgst)],
+            ['Credit brought forward', '', n2(r.opening.igst), n2(r.opening.cgst), n2(r.opening.sgst)],
             ['6.1 Tax payable in cash', '', n2(r.payable.igst), n2(r.payable.cgst), n2(r.payable.sgst)],
             ['ITC carried forward', '', n2(r.itcCarryForward.igst), n2(r.itcCarryForward.cgst), n2(r.itcCarryForward.sgst)],
           ];
@@ -381,7 +529,8 @@ class Gstr3bScreen extends StatelessWidget {
           final cash = r.payable.igst + r.payable.cgst + r.payable.sgst;
           final carry = r.itcCarryForward.igst + r.itcCarryForward.cgst + r.itcCarryForward.sgst;
           final out = r.outward.tax;
-          final itc = r.itc.tax;
+          final since = _opening(d, p).since;
+          final itc = r.itc.tax + r.opening.igst + r.opening.cgst + r.opening.sgst;
           final top = [out, itc, cash].fold<double>(0, (a, b) => a > b ? a : b);
 
           Widget heads(String label, ({double igst, double cgst, double sgst}) t, {bool strong = false, Color? color}) => Padding(
@@ -417,7 +566,7 @@ class Gstr3bScreen extends StatelessWidget {
 
           return ReportList(
             top: [
-              _DueBanner(title: 'GSTR-3B', day: 20, p: p),
+              _DueBanner(ret: GstReturn.gstr3b, settings: d.settings, p: p),
               HeroCard(
                 gradient: cash > 0 ? AppGradients.brand : AppGradients.tint(AppColors.positive),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -484,6 +633,19 @@ class Gstr3bScreen extends StatelessWidget {
                 child: Column(children: [
                   headRow(),
                   heads('All other ITC', (igst: r.itc.igst, cgst: r.itc.cgst, sgst: r.itc.sgst), strong: true, color: AppColors.positive),
+                  heads('Brought forward', r.opening),
+                  if (filingMonths(p.from, p.to).isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Consumer(
+                        builder: (context, ref, _) => TextButton.icon(
+                          key: const Key('opening-credit'),
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          label: Text(since == null ? 'Add credit from before' : 'Change credit brought forward'),
+                          onPressed: () => _editOpeningCredit(context, ref, p.from, r.opening),
+                        ),
+                      ),
+                    ),
                   if (r.ineligibleItc.tax > 0)
                     Padding(
                       padding: const EdgeInsets.only(top: Space.sm),
@@ -503,8 +665,8 @@ class Gstr3bScreen extends StatelessWidget {
                 ]),
               ),
               const ReportNote(
-                  'Input credit is set off in the order the GST law sets: IGST first against IGST, then CGST and SGST; CGST and SGST credit are not used against each other. '
-                  'This is a working summary and does not include reverse charge, imports or opening credit.'),
+                  'Input credit is set off in the order the GST law sets: IGST credit first, shared between CGST and SGST so you pay the least cash. CGST and SGST credit are not used against each other. '
+                  'This is a working summary and does not include reverse charge or imports.'),
             ],
           );
         },
@@ -530,5 +692,5 @@ class _NotRegistered extends StatelessWidget {
 /// Exposed for the reports hub: next GSTR-1 and GSTR-3B due dates.
 List<DueDate> gstDueDates([DateTime? now]) {
   final today = dateOnly(now ?? DateTime.now());
-  return [nextReturnDue('GSTR-1', 11, today), nextReturnDue('GSTR-3B', 20, today)];
+  return [for (final r in GstReturn.values) nextReturnDue(r.label, r.dueDay, today)];
 }

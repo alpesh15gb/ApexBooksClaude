@@ -104,7 +104,8 @@ class Txns extends Table {
   TextColumn get notes => text().withDefault(const Constant(''))();
   TextColumn get terms => text().withDefault(const Constant(''))();
 
-  /// active, converted or cancelled
+  /// active, converted or cancelled; with `deleted:` in front while the
+  /// document is in the recycle bin (see `isDeleted` in books.dart).
   TextColumn get status => text().withDefault(const Constant('active'))();
   IntColumn get linkedTxnId => integer().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
@@ -132,6 +133,27 @@ class TxnLines extends Table {
   RealColumn get sgst => real().withDefault(const Constant(0))();
   RealColumn get igst => real().withDefault(const Constant(0))();
   RealColumn get total => real().withDefault(const Constant(0))();
+
+  /// What one unit of the item cost when this line was saved, so a later
+  /// price change doesn't alter past profit. Null on lines saved before
+  /// this was kept; those use the item's current purchase price.
+  RealColumn get unitCost => real().nullable()();
+}
+
+/// What happened to a document and when: created, edited, cancelled,
+/// deleted and so on.
+@DataClassName('TxnEvent')
+class TxnHistory extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get txnId => integer().references(Txns, #id, onDelete: KeyAction.cascade)();
+  DateTimeColumn get at => dateTime()();
+  TextColumn get action => text()();
+
+  /// What changed, in words. Empty when the action says it all.
+  TextColumn get detail => text().withDefault(const Constant(''))();
+
+  /// Signed-in account that did it; empty when nobody was signed in.
+  TextColumn get byUser => text().withDefault(const Constant(''))();
 }
 
 class StockAdjustments extends Table {
@@ -165,6 +187,7 @@ bool get isDesktopPlatform =>
   Accounts,
   Txns,
   TxnLines,
+  TxnHistory,
   StockAdjustments,
   AppSettings,
 ])
@@ -190,7 +213,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -198,6 +221,12 @@ class AppDatabase extends _$AppDatabase {
           await m.createAll();
           await into(accounts).insert(
               AccountsCompanion.insert(name: 'Cash in Hand', kind: const Value('cash')));
+        },
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await m.addColumn(txnLines, txnLines.unitCost);
+            await m.createTable(txnHistory);
+          }
         },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');

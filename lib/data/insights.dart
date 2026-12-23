@@ -347,7 +347,7 @@ Insights buildInsights({
     }
   }
 
-  final pl = buildProfitLoss(txns, lines, items, from: monthStart, to: today);
+  final pl = buildProfitLoss(txns, lines, items, from: monthStart, to: today, registered: gstRegistered);
 
   // ---- Balances ----
   final toCollect = round2(partyBalance.values.where((v) => v > 0).sum);

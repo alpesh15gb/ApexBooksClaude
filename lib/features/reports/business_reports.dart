@@ -643,15 +643,15 @@ class StockSummaryReport extends StatelessWidget {
         title: lowOnly ? 'Low stock' : 'Stock summary',
         usePeriod: false,
         csv: (d, p) => [
-          ['Item', 'HSN', 'Unit', 'Stock qty', 'Purchase price (ex-tax)', 'Stock value', 'Sale price', 'Low stock level'],
+          ['Item', 'HSN', 'Unit', 'Stock qty', d.business.isGstRegistered ? 'Purchase price (ex-tax)' : 'Purchase price', 'Stock value', 'Sale price', 'Low stock level'],
           for (final i in _items(d))
             [
               i.name,
               i.hsn,
               i.unit,
               qtyFmt(d.books.stock[i.id] ?? 0),
-              n2(purchaseCostExTax(i)),
-              n2((d.books.stock[i.id] ?? 0) * purchaseCostExTax(i)),
+              n2(_cost(d, i)),
+              n2((d.books.stock[i.id] ?? 0) * _cost(d, i)),
               n2(i.salePrice),
               qtyFmt(i.lowStockAlert),
             ],
@@ -667,7 +667,7 @@ class StockSummaryReport extends StatelessWidget {
             );
           }
           double qty(Item i) => d.books.stock[i.id] ?? 0;
-          double value(Item i) => qty(i) * purchaseCostExTax(i);
+          double value(Item i) => qty(i) * _cost(d, i);
           final total = items.map(value).sum;
           final saleValue = items.map((i) => qty(i) * i.salePrice).sum;
           final low = items.where((i) => _isLow(d, i)).length;
@@ -837,6 +837,9 @@ class ItemWiseReport extends StatelessWidget {
 // ---------------------------------------------------------------------------
 // Profit and loss
 
+/// Cost of one unit: without GST the business can claim back.
+double _cost(ReportData d, Item i) => unitCostOf(i, registered: d.business.isGstRegistered);
+
 /// Profit and loss statement.
 class ProfitLossReport extends StatelessWidget {
   const ProfitLossReport({super.key});
@@ -846,10 +849,10 @@ class ProfitLossReport extends StatelessWidget {
         title: 'Profit & Loss',
         initialPeriod: PeriodPreset.thisFy,
         csv: (d, p) {
-          final pl = buildProfitLoss(d.books.txns, d.lines, d.books.allItems, from: p.from, to: p.to);
+          final pl = buildProfitLoss(d.books.txns, d.lines, d.books.allItems, registered: d.business.isGstRegistered, from: p.from, to: p.to);
           return [
             ['Particulars', 'Amount'],
-            ['Sales (taxable value)', n2(pl.sales)],
+            [d.business.isGstRegistered ? 'Sales (taxable value)' : 'Sales', n2(pl.sales)],
             ['Less: sale returns', n2(pl.saleReturns)],
             ['Add: other charges on invoices', n2(pl.otherCharges)],
             ['Net sales', n2(pl.netSales)],
@@ -865,7 +868,7 @@ class ProfitLossReport extends StatelessWidget {
           ];
         },
         builder: (context, d, p) {
-          final pl = buildProfitLoss(d.books.txns, d.lines, d.books.allItems, from: p.from, to: p.to);
+          final pl = buildProfitLoss(d.books.txns, d.lines, d.books.allItems, registered: d.business.isGstRegistered, from: p.from, to: p.to);
           final profit = pl.netProfit;
           final margin = pl.netSales == 0 ? null : profit / pl.netSales * 100;
           final good = profit >= 0;
@@ -882,7 +885,7 @@ class ProfitLossReport extends StatelessWidget {
                     (
                       m,
                       buildProfitLoss(d.books.txns, d.lines, d.books.allItems,
-                          from: m.isBefore(p.from) ? p.from : m,
+                          registered: d.business.isGstRegistered, from: m.isBefore(p.from) ? p.from : m,
                           to: DateTime(m.year, m.month + 1, 0).isAfter(p.to) ? p.to : DateTime(m.year, m.month + 1, 0)),
                     ),
                 ];
@@ -914,7 +917,7 @@ class ProfitLossReport extends StatelessWidget {
                       ),
                       const SizedBox(height: Space.sm),
                       Text(
-                        margin == null ? 'No sales in this period' : '${margin.toStringAsFixed(1)}% of net sales · before GST',
+                        margin == null ? 'No sales in this period' : '${margin.toStringAsFixed(1)}% of net sales${d.business.isGstRegistered ? ' · before GST' : ''}',
                         style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 12),
                       ),
                     ]),
@@ -983,12 +986,12 @@ class ProfitLossReport extends StatelessWidget {
                   Text('Statement', style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                   const SizedBox(height: Space.sm),
                   _StatementHead('Income'),
-                  StatementRow('Sales (taxable value)', pl.sales, indent: true),
+                  StatementRow(d.business.isGstRegistered ? 'Sales (taxable value)' : 'Sales', pl.sales, indent: true),
                   if (pl.saleReturns != 0) StatementRow('Sale returns', pl.saleReturns, minus: true, indent: true),
                   if (pl.otherCharges != 0) StatementRow('Other charges on invoices', pl.otherCharges, indent: true),
                   StatementRow('Net sales', pl.netSales, strong: true),
                   _StatementHead('Direct costs'),
-                  StatementRow('Items sold at purchase price', pl.costOfGoodsSold, minus: true, indent: true),
+                  StatementRow('Cost of items sold', pl.costOfGoodsSold, minus: true, indent: true),
                   if (pl.directCosts != 0)
                     StatementRow('Services and non-stock purchases', pl.directCosts, minus: true, indent: true),
                   StatementRow('Gross profit', pl.grossProfit, strong: true),

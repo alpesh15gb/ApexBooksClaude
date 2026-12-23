@@ -33,7 +33,8 @@ final settingsRepoProvider = Provider((ref) => SettingsRepo(ref.watch(databasePr
 final partyRepoProvider = Provider((ref) => PartyRepo(ref.watch(databaseProvider)));
 final itemRepoProvider = Provider((ref) => ItemRepo(ref.watch(databaseProvider)));
 final accountRepoProvider = Provider((ref) => AccountRepo(ref.watch(databaseProvider)));
-final txnRepoProvider = Provider((ref) => TxnRepo(ref.watch(databaseProvider)));
+final txnRepoProvider = Provider((ref) =>
+    TxnRepo(ref.watch(databaseProvider), user: () => ref.read(syncServiceProvider)?.account?.user.email ?? ''));
 
 final settingsMapProvider = FutureProvider<Map<String, String>>((ref) async {
   ref.watch(dbVersionProvider);
@@ -56,6 +57,7 @@ class BooksSnapshot {
     required this.accounts,
     required this.txns,
     required this.stock,
+    this.deleted = const [],
   }) : partyBalance = partyBalances(allParties, txns),
        accountBalance = accountBalances(accounts, txns),
        dues = documentDues(allParties, txns);
@@ -69,6 +71,9 @@ class BooksSnapshot {
 
   /// All documents, newest first.
   final List<Txn> txns;
+
+  /// Documents in the recycle bin, last deleted first.
+  final List<Txn> deleted;
   final Map<int, double> stock;
   final Map<int, double> partyBalance;
   final Map<int, double> accountBalance;
@@ -107,6 +112,7 @@ final snapshotProvider = FutureProvider<BooksSnapshot>((ref) async {
     allItems: allItems,
     accounts: await accounts.all(),
     txns: await txns.all(),
+    deleted: await txns.deleted(),
     stock: stockLevels(allItems, movements, adjustments),
   );
 });
@@ -115,6 +121,12 @@ final snapshotProvider = FutureProvider<BooksSnapshot>((ref) async {
 final allLinesProvider = FutureProvider<List<TxnLine>>((ref) async {
   ref.watch(dbVersionProvider);
   return ref.watch(txnRepoProvider).allLines();
+});
+
+/// What happened to one document, oldest first.
+final txnHistoryProvider = FutureProvider.family<List<TxnEvent>, int>((ref, id) async {
+  ref.watch(dbVersionProvider);
+  return ref.watch(txnRepoProvider).history(id);
 });
 
 final txnDetailProvider = FutureProvider.family<TxnWithLines?, int>((ref, id) async {
