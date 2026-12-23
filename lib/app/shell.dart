@@ -99,7 +99,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     final cur = ref.read(sectionProvider);
     if (cur == s) {
       // Tapping the current section again returns to its first screen.
-      _navKeys[s]?.currentState?.popUntil((r) => r.isFirst);
+      final nav = _navKeys[s]?.currentState;
+      if (nav != null) popToFirst(nav);
     }
     ref.read(sectionProvider.notifier).go(s);
   }

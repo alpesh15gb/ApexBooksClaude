@@ -27,7 +27,11 @@ class DocFrame extends StatelessWidget {
     this.tabs,
     this.onSave,
     this.trailing = const [],
+    this.confirmClose,
   });
+
+  /// Whether the form holds unsaved work; closing then asks first.
+  final bool Function()? confirmClose;
 
   /// Short document name, e.g. "Sale" or "Payment-In".
   final String title;
@@ -85,7 +89,8 @@ class DocFrame extends StatelessWidget {
         child: Focus(autofocus: true, child: body),
       );
     }
-    return body;
+    final guard = confirmClose;
+    return guard == null ? body : UnsavedGuard(isDirty: guard, child: body);
   }
 }
 

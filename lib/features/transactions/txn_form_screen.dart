@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +10,7 @@ import '../../core/gst.dart';
 import '../../core/indian_states.dart';
 import '../../data/business.dart';
 import '../../data/db.dart';
+import '../../data/form_drafts.dart';
 import '../../data/providers.dart';
 import '../../data/repos.dart';
 import '../../data/txn_type.dart';
@@ -19,6 +22,7 @@ import '../nav.dart';
 import '../purchases/bill_attachments.dart';
 import '../sales/sales_logic.dart';
 import 'doc_draft.dart';
+import 'doc_guards.dart';
 import 'doc_form/doc_frame.dart';
 import 'doc_form/line_grid.dart';
 import 'doc_form/line_item_card.dart';
@@ -26,6 +30,7 @@ import 'doc_form/party_field.dart';
 import 'line_editor_sheet.dart';
 import 'pickers.dart' show showItemPicker, showPartyPicker;
 import 'txn_detail_screen.dart';
+import 'unsaved_docs.dart';
 
 part 'txn_form_phone.dart';
 
@@ -46,6 +51,7 @@ class TxnFormScreen extends StatefulWidget {
     this.convertFromId,
     this.returnOfId,
     this.convertFromIdForCopy,
+    this.draftId,
   });
 
   final TxnType type;
@@ -60,6 +66,14 @@ class TxnFormScreen extends StatefulWidget {
 
   /// Document to copy as a new one of the same type (Duplicate).
   final int? convertFromIdForCopy;
+
+  /// Unsaved document to carry on with.
+  final String? draftId;
+
+  /// A new document started from nothing, whose typing is kept if the app
+  /// closes. The others can be started again from their source.
+  bool get isPlainNew =>
+      editId == null && convertFromId == null && returnOfId == null && convertFromIdForCopy == null;
 
   @override
   State<TxnFormScreen> createState() => _TxnFormScreenState();
@@ -88,6 +102,7 @@ class _Tab {
   final int serial;
   final Key key;
   bool Function()? isDirty;
+  VoidCallback? discard;
 }
 
 class _TxnFormScreenState extends State<TxnFormScreen> {
@@ -116,9 +131,10 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
           message: 'This ${formTitle(widget.type).toLowerCase()} has not been saved yet.',
           confirm: 'Close');
       if (!ok || !mounted) return;
+      tab.discard?.call();
     }
     if (_tabs.length == 1) {
-      Navigator.maybePop(context);
+      Navigator.pop(context);
       return;
     }
     setState(() {
@@ -145,6 +161,13 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
     });
     _savedSnack(id, label);
     return true;
+  }
+
+  /// Puts an unsaved document in the place of the empty form on screen.
+  void _continueDraft(_Tab tab, String draftId) {
+    final i = _tabs.indexOf(tab);
+    if (i < 0) return;
+    setState(() => _tabs[i] = _Tab(TxnFormScreen(type: widget.type, draftId: draftId), tab.serial));
   }
 
   void _savedSnack(int id, String label) {
@@ -198,6 +221,18 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
   @override
   Widget build(BuildContext context) {
     final strip = _strip(context);
+    return UnsavedGuard(
+      isDirty: () => _tabs.any((t) => t.isDirty?.call() ?? false),
+      onDiscard: () {
+        for (final t in _tabs) {
+          t.discard?.call();
+        }
+      },
+      child: _stack(strip),
+    );
+  }
+
+  Widget _stack(Widget? strip) {
     return IndexedStack(
       index: _active,
       children: [
@@ -213,7 +248,10 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
                 child: _TxnForm(
                   spec: _tabs[i].form,
                   tabs: strip,
-                  registerDirty: (f) => _tabs[i].isDirty = f,
+                  registerDirty: (dirty, discard) => _tabs[i]
+                    ..isDirty = dirty
+                    ..discard = discard,
+                  onContinueDraft: (id) => _continueDraft(_tabs[i], id),
                   onSaved: (id, label, {required andNew}) => _onSaved(_tabs[i], id, label, andNew: andNew),
                 ),
               ),
@@ -273,11 +311,18 @@ typedef _SavedCallback = bool Function(int id, String label, {required bool andN
 final Map<TxnSide, bool> _lastPriceIncl = {};
 
 class _TxnForm extends ConsumerStatefulWidget {
-  const _TxnForm({required this.spec, required this.tabs, required this.registerDirty, required this.onSaved});
+  const _TxnForm({
+    required this.spec,
+    required this.tabs,
+    required this.registerDirty,
+    required this.onContinueDraft,
+    required this.onSaved,
+  });
 
   final TxnFormScreen spec;
   final Widget? tabs;
-  final ValueChanged<bool Function()> registerDirty;
+  final void Function(bool Function() isDirty, VoidCallback discard) registerDirty;
+  final ValueChanged<String> onContinueDraft;
   final _SavedCallback onSaved;
 
   @override
@@ -336,18 +381,127 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
   @override
   void initState() {
     super.initState();
-    widget.registerDirty(() => _dirty);
+    widget.registerDirty(() => _dirty, _dropDraft);
+    _drafts = spec.isPlainNew ? ref.read(formDraftsProvider) : null;
+    _draftVersion = ref.read(draftVersionProvider.notifier);
+    if (_drafts != null) {
+      _drafts!.open.add(_draftId);
+      for (final c in _texts) {
+        c.addListener(_keepDraft);
+      }
+    }
     _init();
   }
 
+  // ---------------------------------------------------------------- unsaved
+
+  /// Business can charge GST, or this document already has it. Without it
+  /// the form has no tax fields at all.
+  bool _gst = true;
+
+  late final _texts = [_refNo, _partyText, _phone, _charges, _paid, _notes, _terms];
+  late final String _draftId = spec.draftId ?? 'd${DateTime.now().microsecondsSinceEpoch}';
+  FormDrafts? _drafts;
+  late final DraftVersion _draftVersion;
+  Timer? _draftTimer;
+  bool _done = false;
+
+  /// The form as it was opened, to tell whether anything was changed.
+  String _baseline = '';
+
+  Map<String, Object?> _state() => {
+        'prefix': _prefix,
+        'number': _number,
+        'refNo': _refNo.text,
+        'date': _date.toIso8601String(),
+        'dueDate': _dueDate?.toIso8601String(),
+        'partyId': _party?.id,
+        'party': _partyText.text,
+        'phone': _phone.text,
+        'cash': _cash,
+        'placeOfSupply': _placeOfSupply,
+        'lines': [for (final l in _realLines) l.toJson()],
+        'charges': _charges.text,
+        'roundOff': _roundOff,
+        'paid': _paid.text,
+        'fullyPaid': _fullyPaid,
+        'accountId': _accountId,
+        'mode': _mode,
+        'notes': _notes.text,
+        'terms': _terms.text,
+      };
+
   bool get _dirty =>
       !_loading &&
-      _originalId == null &&
-      (_party != null || _partyText.text.trim().isNotEmpty || _lines.any((l) => !l.isBlank));
+      !_done &&
+      (_newFiles.isNotEmpty || _dropFiles.isNotEmpty || spec.draftId != null || jsonEncode(_state()) != _baseline);
+
+  /// Keeps what was typed on this device shortly after each change.
+  void _keepDraft() {
+    if (_drafts == null || _loading || _done) return;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 700), _writeDraft);
+  }
+
+  void _writeDraft() {
+    if (_done) return;
+    if (_dirty) {
+      _drafts?.write(_draftId, type, {..._state(), 'priceIncl': _priceIncl});
+    } else {
+      _drafts?.clear(_draftId);
+    }
+  }
+
+  /// Forgets the kept copy: the document was saved or thrown away.
+  void _dropDraft() {
+    _done = true;
+    _draftTimer?.cancel();
+    _drafts?.clear(_draftId);
+  }
+
+  Future<void> _restoreDraft(FormDraft d) async {
+    final m = d.state;
+    DateTime? day(String k) => DateTime.tryParse(m[k] as String? ?? '');
+    final repo = ref.read(txnRepoProvider);
+    _prefix = m['prefix'] as String? ?? _prefix;
+    _number = m['number'] as int? ?? _number;
+    // The number may have gone to another document meanwhile.
+    if (await repo.numberTaken(type, _prefix, _number)) {
+      _number = await repo.nextNumber(type, prefix: _prefix);
+    }
+    _refNo.text = m['refNo'] as String? ?? '';
+    _date = day('date') ?? _date;
+    _dueDate = day('dueDate');
+    final partyId = m['partyId'] as int?;
+    if (partyId != null) _party = await ref.read(partyRepoProvider).byId(partyId);
+    _partyText.text = m['party'] as String? ?? '';
+    _phone.text = m['phone'] as String? ?? '';
+    _cash = m['cash'] as bool? ?? false;
+    _placeOfSupply = m['placeOfSupply'] as String? ?? _placeOfSupply;
+    _lines.addAll([for (final l in m['lines'] as List? ?? const []) LineDraft.fromJson(l as Map<String, dynamic>)]);
+    _charges.text = m['charges'] as String? ?? '';
+    _roundOff = m['roundOff'] as bool? ?? _roundOff;
+    _paid.text = m['paid'] as String? ?? '';
+    _fullyPaid = m['fullyPaid'] as bool? ?? false;
+    _accountId = m['accountId'] as int? ?? _accountId;
+    _mode = m['mode'] as String? ?? _mode;
+    _notes.text = m['notes'] as String? ?? '';
+    _terms.text = m['terms'] as String? ?? '';
+    _priceIncl = m['priceIncl'] as bool? ?? _priceIncl;
+  }
 
   @override
   void dispose() {
-    for (final c in [_refNo, _partyText, _phone, _charges, _paid, _notes, _terms]) {
+    if (_draftTimer?.isActive ?? false) {
+      _draftTimer!.cancel();
+      _writeDraft();
+    }
+    _drafts?.open.remove(_draftId);
+    if (_drafts != null) {
+      final version = _draftVersion;
+      Future(version.bump).ignore();
+    }
+    for (final c in _texts) {
       c.dispose();
     }
     super.dispose();
@@ -355,6 +509,12 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
 
   /// [setState] for the phone layout, which lives in an extension.
   void _update(VoidCallback f) => setState(f);
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _keepDraft();
+  }
 
   LineDraft _blank() => LineDraft(name: '', qty: 0, priceIncludesTax: _priceIncl);
 
@@ -403,7 +563,10 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
       _oldFiles = await BillAttachments.list(t.id);
     } else {
       _prefix = _prefs.prefixFor(type);
-      _number = await repo.nextNumber(type);
+      _number = await repo.nextNumber(type, prefix: _prefix);
+      _dueDate = _defaultDue();
+      final draft = spec.draftId == null ? null : await _drafts?.byId(spec.draftId!);
+      if (draft != null) await _restoreDraft(draft);
       final fromId = spec.convertFromId ?? spec.returnOfId ?? spec.convertFromIdForCopy;
       if (fromId != null) {
         source = await repo.load(fromId);
@@ -430,13 +593,23 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
         _applyPartyDefaults();
       }
     }
+    final registered = _business.isGstRegistered;
+    final taxed = source?.lines.any((l) => l.taxRate > 0) ?? false;
+    // A document that already charged GST, and a return of one, keeps it.
+    _gst = registered || (taxed && (spec.editId != null || spec.returnOfId != null));
     if (source != null) {
       _lines.addAll(source.lines.map(LineDraft.fromLine));
+      if (!_gst) {
+        for (final l in _lines) {
+          l.taxRate = 0;
+        }
+      }
       if (_lines.isNotEmpty) _priceIncl = _lines.every((l) => l.priceIncludesTax);
     }
     if (_lines.isEmpty) _lines.addAll([_blank(), _blank()]);
     _showNotes = _notes.text.isNotEmpty;
     _showTerms = _terms.text.isNotEmpty;
+    _baseline = jsonEncode(_state());
     if (mounted) setState(() => _loading = false);
   }
 
@@ -451,7 +624,48 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
     _placeOfSupply = p.stateCode.isNotEmpty ? p.stateCode : _business.stateCode;
     if (p.creditDays > 0 && (type == TxnType.saleInvoice || type == TxnType.purchaseBill)) {
       _dueDate = dueDateFor(_date, p.creditDays);
+    } else if (spec.editId == null) {
+      _dueDate = _defaultDue();
     }
+  }
+
+  /// Due date from the usual payment term in Settings, for sales.
+  DateTime? _defaultDue() => type == TxnType.saleInvoice && _prefs.creditDays > 0
+      ? dueDateFor(_date, _prefs.creditDays)
+      : null;
+
+  /// Moves extra charges into a line of their own, so GST can be charged on
+  /// them at the rate of the goods they come with.
+  void _chargesToLine() {
+    final amount = parseAmount(_charges.text);
+    if (amount <= 0) return;
+    final byRate = <double, double>{};
+    for (final l in _realLines) {
+      byRate[l.taxRate] = (byRate[l.taxRate] ?? 0) + l.calc(_inter).taxable;
+    }
+    final rate = byRate.isEmpty ? 18.0 : byRate.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+    setState(() {
+      _lines
+        ..removeWhere((l) => l.isBlank)
+        ..add(LineDraft(
+          name: 'Delivery and other charges',
+          rate: amount,
+          taxRate: rate > 0 ? rate : 18,
+          priceIncludesTax: _priceIncl,
+        ));
+      _charges.clear();
+    });
+  }
+
+  /// What the customer will owe with this sale, when it goes over their
+  /// credit limit; null otherwise.
+  double? _overLimit(BooksSnapshot? snap, double due) {
+    final p = _party;
+    if (snap == null || p == null || type != TxnType.saleInvoice || p.creditLimit <= 0 || due <= 0.009) return null;
+    final o = _original;
+    final counted = o != null && o.partyId == p.id && o.status == 'active' ? round2(o.total - o.paid) : 0.0;
+    final after = round2((snap.partyBalance[p.id] ?? 0) - counted + due);
+    return after > p.creditLimit + 0.009 ? after : null;
   }
 
   List<LineDraft> get _realLines => [for (final l in _lines) if (!l.isBlank) l];
@@ -547,9 +761,36 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
     final repo = ref.read(txnRepoProvider);
     final totals = _totals;
     final paid = _paidFor(totals);
+    final free = [for (final l in lines) if (l.qty <= 0 || l.rate <= 0) l];
+    if (free.isNotEmpty && type != TxnType.deliveryChallan) {
+      final go = await confirmDialog(context,
+          title: free.length == 1 ? 'Nothing charged for an item' : 'Nothing charged for ${free.length} items',
+          message: '${[
+            for (final l in free.take(5)) '${l.name}: ${l.qty <= 0 ? 'quantity is 0' : 'price is ₹0'}',
+            if (free.length > 5) 'and ${free.length - 5} more',
+          ].join('\n')}\n\nSave it like this?',
+          confirm: 'Save anyway',
+          destructive: false);
+      if (!go || !mounted) return;
+    }
     if (paid > totals.total + 0.009) {
       showSnack(context, '${type.paidLabel} amount is more than the total');
       return;
+    }
+    if (!await confirmFiled(context, ref, type, [_date, ?_original?.date],
+        doing: 'Saving this', confirm: 'Save anyway')) {
+      return;
+    }
+    if (!mounted) return;
+    final over = _overLimit(ref.read(snapshotProvider).value, round2(totals.total - paid));
+    if (over != null) {
+      final go = await confirmDialog(context,
+          title: 'Over the credit limit',
+          message: '${_party!.name} will owe you ${inr(over)}. '
+              'You set their limit to ${inr(_party!.creditLimit)}.',
+          confirm: 'Save anyway',
+          destructive: false);
+      if (!go || !mounted) return;
     }
     if (await repo.numberTaken(type, _prefix, _number, exceptId: _originalId)) {
       if (!mounted) return;
@@ -617,6 +858,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
       [for (final l in lines) l.toCompanion(_inter)],
       convertedFromId: spec.convertFromId,
     );
+    _dropDraft();
     // Images and documents picked in the form.
     if (BillAttachments.supported && (_newFiles.isNotEmpty || _dropFiles.isNotEmpty)) {
       try {
@@ -719,6 +961,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
         onSaveNew: spec.editId == null ? () => _save(andNew: true) : null,
       ),
       children: [
+        _unsaved(const EdgeInsets.only(bottom: Space.lg)),
         DocTopSection(left: _partyBlock(context, snap), right: _metaRows(context)),
         const SizedBox(height: Space.lg),
         LinesEditor(
@@ -730,6 +973,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
           onChanged: () => setState(() {}),
           items: items,
           stock: snap?.stock ?? const {},
+          gst: _gst,
           onNewItem: (name) async {
             final id = await openNewItem(context, name: name);
             if (id is! int) return null;
@@ -741,6 +985,23 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
       ],
     );
   }
+
+  /// Offers unsaved documents of this kind while this one is still empty.
+  Widget _unsaved(EdgeInsets padding) => !spec.isPlainNew || spec.draftId != null || _dirty
+      ? const SizedBox.shrink()
+      : UnsavedDocs(type: type, padding: padding, onContinue: (d) => widget.onContinueDraft(d.id));
+
+  /// "Owes ₹x of a ₹y limit" once this sale goes over it.
+  Widget? _limitNote(BuildContext context, double? over) => over == null
+      ? null
+      : Row(key: const Key('over-limit'), mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.warning_amber_rounded, size: 18, color: AppColors.warning),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text('Will owe ${inr(over)}, over the ${inr(_party!.creditLimit)} limit',
+                style: context.tt.bodySmall?.copyWith(color: AppColors.warning, fontWeight: FontWeight.w600)),
+          ),
+        ]);
 
   Widget _partyBlock(BuildContext context, BooksSnapshot? snap) {
     final role = type.partyRole;
@@ -771,11 +1032,14 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
       decoration: boxDecoration(context, 'Phone No.'),
     );
     final info = <String>[
-      if (_party != null) _party!.gstin.isNotEmpty ? 'GSTIN ${_party!.gstin}' : 'Unregistered',
+      if (_party != null && (_gst || _party!.gstin.isNotEmpty))
+        _party!.gstin.isNotEmpty ? 'GSTIN ${_party!.gstin}' : 'Unregistered',
       if (_party != null && _party!.billingAddress.isNotEmpty) _party!.billingAddress.replaceAll('\n', ', '),
       if (_party == null && _partyOptional) '${type.cashName}: no ${role.toLowerCase()} account needed',
     ];
     final hasBalance = balance != null && balance.abs() > 0.009;
+    final totals = _totals;
+    final limit = _limitNote(context, _overLimit(snap, round2(totals.total - _paidFor(totals))));
     return LayoutBuilder(builder: (context, c) {
       final row = c.maxWidth >= 520;
       return Column(
@@ -795,7 +1059,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
             const SizedBox(height: Space.md),
             phone,
           ],
-          if (info.isNotEmpty || hasBalance) ...[
+          if (info.isNotEmpty || hasBalance || limit != null) ...[
             const SizedBox(height: Space.sm),
             Wrap(
               spacing: Space.md,
@@ -811,6 +1075,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
                         style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
                   ),
                 if (hasBalance) BalanceText(balance, showLabel: true),
+                ?limit,
               ],
             ),
           ],
@@ -877,7 +1142,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
           label: _refLabel,
           child: MetaText(controller: _refNo, hint: 'Optional', fieldKey: const Key('ref-no')),
         ),
-      MetaRow(
+      if (_gst) MetaRow(
         label: 'State of Supply',
         child: MetaPicker(
           text: state.isEmpty ? null : '$state · ${_inter ? 'IGST' : 'CGST + SGST'}',
@@ -973,11 +1238,11 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TotalLine('Taxable amount', inr(totals.taxable)),
+        TotalLine(_gst ? 'Taxable amount' : 'Subtotal', inr(totals.taxable)),
         if (totals.discount > 0) TotalLine('Discount', '− ${inr(totals.discount)}'),
-        if (_inter)
+        if (_gst && _inter)
           TotalLine('IGST', inr(totals.igst))
-        else ...[
+        else if (_gst) ...[
           TotalLine('CGST', inr(totals.cgst)),
           TotalLine('SGST', inr(totals.sgst)),
         ],
@@ -998,6 +1263,15 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
             ),
           ],
         ),
+        if (_gst && parseAmount(_charges.text) > 0)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              key: const Key('charges-gst'),
+              onPressed: _chargesToLine,
+              child: const Text('Charge GST on this'),
+            ),
+          ),
         Row(
           children: [
             Checkbox(
@@ -1052,7 +1326,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
             const SizedBox(height: Space.sm),
             Row(
               children: [
-                Expanded(child: Text('Payment type', style: muted)),
+                Expanded(child: Text(type.accountLabel, style: muted)),
                 SizedBox(
                   width: 180,
                   child: SmallDropdown<int>(

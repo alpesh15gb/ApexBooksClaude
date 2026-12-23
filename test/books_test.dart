@@ -3,6 +3,7 @@ import 'package:apexbooks/core/gstin.dart';
 import 'package:apexbooks/data/backup.dart';
 import 'package:apexbooks/data/db.dart';
 import 'package:apexbooks/data/gst_reports.dart';
+import 'package:apexbooks/data/business.dart';
 import 'package:apexbooks/data/providers.dart';
 import 'package:apexbooks/data/repos.dart';
 import 'package:apexbooks/data/txn_type.dart';
@@ -86,6 +87,7 @@ void main() {
   setUp(() async {
     db = memoryDb();
     cash = (await (db.select(db.accounts)).getSingle()).id;
+    await SettingsRepo(db).set('business.gstin', '27AAPFU0939F1ZV');
     customer = await db.into(db.parties).insert(PartiesCompanion.insert(
         name: 'Mehta Stores', gstin: const Value('27AAPFU0939F1ZV'), stateCode: const Value('27')));
     supplier = await db.into(db.parties).insert(PartiesCompanion.insert(
@@ -191,6 +193,7 @@ void main() {
           date: date,
           partyId: Value(supplier),
           partyName: const Value('Bengaluru Metals'),
+          partyGstin: Value(supplierGstin),
           taxable: Value(taxable),
           igst: Value(taxable * 0.18),
           total: Value(taxable * 1.18),

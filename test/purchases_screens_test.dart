@@ -51,6 +51,7 @@ Future<void> seed(AppDatabase db) async {
   await db.batch((b) => b.insertAll(db.appSettings, [
         AppSettingsCompanion.insert(key: 'business.name', value: 'Shree Traders'),
         AppSettingsCompanion.insert(key: 'business.stateCode', value: '27'),
+        AppSettingsCompanion.insert(key: 'business.gstin', value: '27AAPFU0939F1ZV'),
       ]));
   final supplier = await PartyRepo(db).save(
       PartiesCompanion.insert(name: 'Gupta Wholesale', partyType: const Value('supplier')));
@@ -128,12 +129,13 @@ void main() {
 
     await tester.tap(find.widgetWithText(ChoiceChip, 'Rent'));
     await settle(tester);
-    // Prices are without GST by default, like sales: 1000 at 18% adds 180.
-    await tester.enterText(find.byKey(const ValueKey('price-0')), '1000');
+    // One amount with the GST inside it, no grid until it is split.
+    expect(find.byKey(const ValueKey('price-0')), findsNothing);
+    await tester.enterText(find.byKey(const Key('expense-amount')), '1180');
     await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('tax-0')));
+    await tester.tap(find.byKey(const Key('expense-gst')));
     await settle(tester);
-    await tester.tap(find.text('GST 18%').last);
+    await tester.tap(find.text('Includes GST 18%').last);
     await settle(tester);
     expect(find.text('₹90.00'), findsNWidgets(2)); // CGST + SGST
 

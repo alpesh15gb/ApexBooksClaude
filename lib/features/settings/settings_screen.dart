@@ -18,6 +18,7 @@ import '../account/sign_in_screen.dart';
 import '../companies/company_switcher.dart';
 import '../nav.dart';
 import '../sales/doc_preview_screen.dart';
+import '../transactions/recycle_bin_screen.dart';
 import '../onboarding/business_form_screen.dart';
 import '../sharing/messages.dart';
 import 'backup_screen.dart';
@@ -42,7 +43,8 @@ const numberedTypes = [
 final nextNumbersProvider = FutureProvider<Map<TxnType, int>>((ref) async {
   ref.watch(dbVersionProvider);
   final repo = ref.watch(txnRepoProvider);
-  return {for (final t in numberedTypes) t: await repo.nextNumber(t)};
+  final prefs = await ref.watch(prefsProvider.future);
+  return {for (final t in numberedTypes) t: await repo.nextNumber(t, prefix: prefs.prefixFor(t))};
 });
 
 /// Largest signature image accepted, in bytes.
@@ -282,6 +284,17 @@ class _SettingsBody extends ConsumerWidget {
       icon: Icons.storage_rounded,
       color: AppColors.sky,
       children: [
+        _TileRow(
+          key: const Key('settings-bin'),
+          icon: Icons.restore_from_trash_rounded,
+          title: 'Recycle bin',
+          subtitle: switch (ref.watch(snapshotProvider).value?.deleted.length ?? 0) {
+            0 => 'Empty. Documents you delete come here first',
+            1 => '1 deleted document',
+            final n => '$n deleted documents',
+          },
+          onTap: () => push(context, const RecycleBinScreen()),
+        ),
         if (companies != null)
           ListenableBuilder(
             listenable: companies,
@@ -508,7 +521,7 @@ class _SettingsBody extends ConsumerWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Document numbering', style: ctx.tt.titleLarge),
                   const SizedBox(height: 2),
-                  Text('The prefix prints before the number. Numbers keep counting up from your last document.',
+                  Text('The prefix prints before the number. Numbers carry on from your last document unless you start again from 1.',
                       style: ctx.tt.bodySmall),
                 ]),
               ),
@@ -532,7 +545,20 @@ class _SettingsBody extends ConsumerWidget {
         initial: current,
         helper: 'Printed before the number, e.g. INV-25/',
         caps: true);
-    if (value != null) await _set(ref, 'prefix.${t.name}', value);
+    if (value == null || value == current) return;
+    final repo = ref.read(txnRepoProvider);
+    final next = await repo.nextNumber(t, prefix: value);
+    await _set(ref, 'prefix.${t.name}', value);
+    // A new prefix usually starts a new year or series.
+    if (next <= 1 || !context.mounted) return;
+    final restart = await confirmDialog(context,
+        title: 'Start again from 1?',
+        message: 'The next ${t.shortLabel.toLowerCase()} can be ${value}1, or carry on as $value$next. '
+            'Most businesses start again from 1 each financial year.',
+        confirm: 'Start from ${value}1',
+        cancel: 'Carry on',
+        destructive: false);
+    if (restart) await repo.restartNumbering(t, value);
   }
 
   Future<void> _editFooter(BuildContext context, WidgetRef ref, String current) async {

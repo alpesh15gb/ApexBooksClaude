@@ -41,6 +41,32 @@ class LineDraft {
 
   LineCalc calc(bool interState) => calcLine(input, interState: interState);
 
+  Map<String, Object?> toJson() => {
+        'itemId': itemId,
+        'name': name,
+        'description': description,
+        'hsn': hsn,
+        'unit': unit,
+        'qty': qty,
+        'rate': rate,
+        'discountPercent': discountPercent,
+        'taxRate': taxRate,
+        'priceIncludesTax': priceIncludesTax,
+      };
+
+  factory LineDraft.fromJson(Map<String, dynamic> m) => LineDraft(
+        itemId: m['itemId'] as int?,
+        name: m['name'] as String? ?? '',
+        description: m['description'] as String? ?? '',
+        hsn: m['hsn'] as String? ?? '',
+        unit: m['unit'] as String? ?? '',
+        qty: (m['qty'] as num?)?.toDouble() ?? 0,
+        rate: (m['rate'] as num?)?.toDouble() ?? 0,
+        discountPercent: (m['discountPercent'] as num?)?.toDouble() ?? 0,
+        taxRate: (m['taxRate'] as num?)?.toDouble() ?? 0,
+        priceIncludesTax: m['priceIncludesTax'] as bool? ?? false,
+      );
+
   LineDraft copy() => LineDraft(
         itemId: itemId,
         name: name,
@@ -81,13 +107,16 @@ class LineDraft {
   /// The item's own description fills the line's description. A line that
   /// moves to another item loses the old item's description, but a note
   /// typed before any item was picked is kept when the item has none.
-  void applyItem(Item i, {required bool salePrice, required bool includesTax}) {
+  ///
+  /// With [taxed] off, for a business that can't charge GST, the item's
+  /// price is used as it is and no tax is added.
+  void applyItem(Item i, {required bool salePrice, required bool includesTax, bool taxed = true}) {
     if (i.description.isNotEmpty || (itemId != null && itemId != i.id)) description = i.description;
     itemId = i.id;
     name = i.name;
     hsn = i.hsn;
     unit = i.unit;
-    taxRate = i.taxRate;
+    taxRate = taxed ? i.taxRate : 0;
     final price = salePrice ? i.salePrice : i.purchasePrice;
     final itemIncl = salePrice ? i.salePriceInclTax : i.purchasePriceInclTax;
     rate = convertPrice(price, taxRate, from: itemIncl, to: includesTax);
@@ -133,6 +162,13 @@ class LineDraft {
       total: Value(c.total),
     );
   }
+}
+
+/// Moves a line within [lines] from one place to another.
+void moveLine(List<LineDraft> lines, int from, int to) {
+  if (from < 0 || from >= lines.length) return;
+  final l = lines.removeAt(from);
+  lines.insert(to.clamp(0, lines.length), l);
 }
 
 /// Converts a unit price between tax-inclusive and tax-exclusive.

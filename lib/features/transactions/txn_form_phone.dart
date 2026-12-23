@@ -26,7 +26,6 @@ extension _PhoneDocForm on _TxnFormState {
       title: spec.editId != null ? 'Edit ${formTitle(type).toLowerCase()}' : 'New ${formTitle(type).toLowerCase()}',
       subtitle: badge ?? '$_prefix$_number',
       accent: colorFor(type),
-      confirmClose: () => _dirty,
       bottomBar: PhoneActionBar(
         amount: inr(totals.total),
         caption: caption,
@@ -40,6 +39,7 @@ extension _PhoneDocForm on _TxnFormState {
             : null,
       ),
       children: [
+        _unsaved(const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.sm)),
         _phoneParty(context, snap),
         _phoneDetails(context),
         _phoneItems(context, items),
@@ -83,9 +83,11 @@ extension _PhoneDocForm on _TxnFormState {
     if (p != null) {
       final balance = snap?.partyBalance[p.id];
       final info = [
-        p.gstin.isNotEmpty ? 'GSTIN ${p.gstin}' : 'Unregistered',
+        if (_gst || p.gstin.isNotEmpty) p.gstin.isNotEmpty ? 'GSTIN ${p.gstin}' : 'Unregistered',
         if (p.phone.isNotEmpty) p.phone,
       ].join(' · ');
+      final totals = _totals;
+      final limit = _limitNote(context, _overLimit(snap, round2(totals.total - _paidFor(totals))));
       return FormSection(title: role, children: [
         InkWell(
           key: const Key('pick-party'),
@@ -101,11 +103,12 @@ extension _PhoneDocForm on _TxnFormState {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: context.tt.titleSmall?.copyWith(fontSize: 15.5, fontWeight: FontWeight.w700)),
-                  Text(info,
+                  if (info.isNotEmpty) Text(info,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
                   if (balance != null && balance.abs() > 0.009) BalanceText(balance, showLabel: true),
+                  ?limit,
                 ]),
               ),
               TextButton(onPressed: _phonePickParty, child: const Text('Change')),
@@ -281,7 +284,7 @@ extension _PhoneDocForm on _TxnFormState {
           controller: _refNo,
           fieldKey: const Key('ref-no'),
         ),
-      FieldTile(
+      if (_gst) FieldTile(
         key: const Key('place-of-supply'),
         label: 'Place of supply',
         value: state.isEmpty ? null : state,
@@ -297,14 +300,14 @@ extension _PhoneDocForm on _TxnFormState {
   // ------------------------------------------------------------ items
 
   Future<void> _phoneAddItems(List<Item> items) async {
-    final picked = await showItemPicker(context, type: type);
+    final picked = await showItemPicker(context, type: type, gst: _gst);
     if (picked == null || picked.isEmpty || !mounted) return;
     _update(() {
       _lines.removeWhere((l) => l.isBlank);
       for (final p in picked) {
         if (p.itemId != null) {
           final item = items.where((i) => i.id == p.itemId).firstOrNull;
-          if (item != null) p.applyItem(item, salePrice: type.usesSalePrice, includesTax: _priceIncl);
+          if (item != null) p.applyItem(item, salePrice: type.usesSalePrice, includesTax: _priceIncl, taxed: _gst);
         }
         p.priceIncludesTax = _priceIncl;
         final same =
@@ -320,7 +323,7 @@ extension _PhoneDocForm on _TxnFormState {
   }
 
   Future<void> _phoneAddCustom() async {
-    final res = await showLineEditor(context, LineDraft(name: '', priceIncludesTax: _priceIncl), interState: _inter);
+    final res = await showLineEditor(context, LineDraft(name: '', priceIncludesTax: _priceIncl), interState: _inter, gst: _gst);
     if (res?.line == null || res!.deleted || !mounted) return;
     _update(() {
       _lines.removeWhere((l) => l.isBlank);
@@ -329,7 +332,7 @@ extension _PhoneDocForm on _TxnFormState {
   }
 
   Future<void> _phoneEditLine(LineDraft line) async {
-    final res = await showLineEditor(context, line, interState: _inter);
+    final res = await showLineEditor(context, line, interState: _inter, gst: _gst);
     if (res == null || !mounted) return;
     final i = _lines.indexOf(line);
     if (i < 0) return;
@@ -342,6 +345,22 @@ extension _PhoneDocForm on _TxnFormState {
     });
   }
 
+  void _phoneRemoveLine(LineDraft l) {
+    final i = _lines.indexOf(l);
+    _update(() => _lines.remove(l));
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text('Removed ${l.name}'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () {
+            if (mounted) _update(() => _lines.insert(i.clamp(0, _lines.length), l));
+          },
+        ),
+      ));
+  }
+
   Widget _phoneItems(BuildContext context, List<Item> items) {
     final lines = _realLines;
     var qty = 0.0;
@@ -351,7 +370,7 @@ extension _PhoneDocForm on _TxnFormState {
     final accent = context.cs.primary;
     return FormSection(
       title: 'Items',
-      trailing: TextButton.icon(
+      trailing: !_gst ? null : TextButton.icon(
         key: const Key('price-mode'),
         onPressed: () async {
           final v = await showChoiceSheet<bool>(context,
@@ -368,13 +387,15 @@ extension _PhoneDocForm on _TxnFormState {
         label: Text(_priceIncl ? 'With GST' : 'Without GST'),
       ),
       children: [
-        for (final l in lines)
-          LineItemCard(
-            line: l,
+        if (lines.isNotEmpty)
+          PhoneLines(
+            lines: lines,
             interState: _inter,
-            onTap: () => _phoneEditLine(l),
-            onQty: (q) => _update(() => l.qty = q),
-            onRemove: () => _update(() => _lines.remove(l)),
+            gst: _gst,
+            onTap: _phoneEditLine,
+            onQty: (l, q) => _update(() => l.qty = q),
+            onRemove: _phoneRemoveLine,
+            onMove: (from, to) => _update(() => moveLine(_lines, _lines.indexOf(lines[from]), _lines.indexOf(lines[to]))),
           ),
         if (lines.isEmpty)
           Padding(
@@ -426,11 +447,11 @@ extension _PhoneDocForm on _TxnFormState {
     final due = round2(totals.total - paid);
     return FormSection(title: 'Summary', dividers: false, children: [
       const SizedBox(height: Space.xs),
-      AmountLine('Taxable amount', inr(totals.taxable)),
+      AmountLine(_gst ? 'Taxable amount' : 'Subtotal', inr(totals.taxable)),
       if (totals.discount > 0) AmountLine('Discount', '− ${inr(totals.discount)}'),
-      if (_inter)
+      if (_gst && _inter)
         AmountLine('IGST', inr(totals.igst))
-      else ...[
+      else if (_gst) ...[
         AmountLine('CGST', inr(totals.cgst)),
         AmountLine('SGST', inr(totals.sgst)),
       ],
@@ -452,6 +473,16 @@ extension _PhoneDocForm on _TxnFormState {
           ),
         ),
       ),
+      if (_gst && parseAmount(_charges.text) > 0)
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            key: const Key('charges-gst'),
+            onPressed: _chargesToLine,
+            style: TextButton.styleFrom(minimumSize: const Size(0, kTapTarget)),
+            child: const Text('Charge GST on this'),
+          ),
+        ),
       SwitchTile(
         title: 'Round off',
         subtitle: totals.roundOff == 0 ? null : '${totals.roundOff > 0 ? '+' : ''}${numInput(totals.roundOff)}',
@@ -528,11 +559,11 @@ extension _PhoneDocForm on _TxnFormState {
         if (accounts.isNotEmpty)
           FieldTile(
             key: const Key('payment-account'),
-            label: type.cashSign > 0 ? 'Received in' : 'Paid from',
+            label: type.accountLabel,
             value: account == null ? null : '${account.name}${account.kind == 'cash' ? '' : ' · $_mode'}',
             onTap: () async {
               final id = await showChoiceSheet<int>(context,
-                  title: type.cashSign > 0 ? 'Received in' : 'Paid from',
+                  title: type.accountLabel,
                   selected: account?.id,
                   options: [
                     for (final a in accounts)

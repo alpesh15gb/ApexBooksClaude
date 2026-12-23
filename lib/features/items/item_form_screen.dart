@@ -45,6 +45,13 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
 
   bool get _isEdit => widget.item != null;
 
+  /// A business that isn't registered can't charge GST, so it isn't asked
+  /// for rates or HSN codes.
+  bool get _gst => ref.watch(businessProvider).value?.isGstRegistered ?? true;
+
+  /// HSN code whose usual rate was taken over.
+  String? _rateFrom;
+
   @override
   void initState() {
     super.initState();
@@ -62,7 +69,8 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
     _desc = TextEditingController(text: i?.description ?? '');
     _type = i?.itemType ?? 'product';
     _unit = i?.unit ?? 'PCS';
-    _tax = i?.taxRate ?? 18;
+    final registered = ref.read(businessProvider).value?.isGstRegistered ?? true;
+    _tax = i?.taxRate ?? (registered ? 18 : 0);
     _saleIncl = i?.salePriceInclTax ?? false;
     _purchaseIncl = i?.purchasePriceInclTax ?? false;
     _more = (i?.mrp ?? 0) > 0 || (i?.code ?? '').isNotEmpty || (i?.category ?? '').isNotEmpty ||
@@ -149,6 +157,15 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
     return out.take(4).toList();
   }
 
+  String _hsnHint(double rate) =>
+      _tax == rate ? 'Usual GST ${rateLabel(rate)}, same as now' : 'Usual GST ${rateLabel(rate)}, now ${rateLabel(_tax)}';
+
+  void _useHsn((String, String, double) h) => _change(() {
+        _hsn.text = h.$1;
+        _tax = h.$3;
+        _rateFrom = h.$1;
+      });
+
   Widget _inclToggle(bool value, ValueChanged<bool> onChanged) => SegmentedButton<bool>(
         showSelectedIcon: false,
         style: const ButtonStyle(visualDensity: VisualDensity.compact),
@@ -188,7 +205,9 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
       },
       child: Focus(
         autofocus: true,
-        child: Scaffold(
+        child: UnsavedGuard(
+          isDirty: () => _dirty && !_saving,
+          child: Scaffold(
           appBar: AppBar(title: Text(_isEdit ? 'Edit item' : 'New item')),
           bottomNavigationBar: StickyActionBar(
             child: Row(children: [
@@ -268,8 +287,9 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                       ),
                     ),
                   ]),
+                  if (_gst) ...[
                   const SizedBox(height: Space.sm),
-                  _inclToggle(_saleIncl, (v) => setState(() => _saleIncl = v)),
+                  _inclToggle(_saleIncl, (v) => _change(() => _saleIncl = v)),
                   const SizedBox(height: Space.lg),
                   Text('GST rate', style: context.tt.labelLarge),
                   const SizedBox(height: Space.sm),
@@ -278,10 +298,12 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                       ChoiceChip(
                         label: Text(rateLabel(r)),
                         selected: _tax == r,
-                        onSelected: (_) => setState(() => _tax = r),
+                        onSelected: (_) => _change(() => _tax = r),
                       ),
                   ]),
+                  ],
                 ]),
+                if (_gst) ...[
                 const SizedBox(height: Space.lg),
                 _panel(context, isService ? 'SAC code' : 'HSN code', Icons.qr_code_2_rounded, [
                   TextFormField(
@@ -302,22 +324,21 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                         dense: true,
                         leading: IconBadge(Icons.auto_awesome_rounded, color: AppColors.violet, size: 30),
                         title: '${h.$1} · ${h.$2}',
-                        subtitle: 'Usual GST ${rateLabel(h.$3)}',
-                        trailing: Icon(Icons.add_circle_outline_rounded, color: context.cs.primary),
-                        onTap: () => setState(() {
-                          _hsn.text = h.$1;
-                          _tax = h.$3;
-                        }),
+                        subtitle: _hsnHint(h.$3),
+                        trailing: Text('Use ${rateLabel(h.$3)}',
+                            style: context.tt.labelLarge?.copyWith(color: context.cs.primary)),
+                        onTap: () => _useHsn(h),
                       ),
                     Text('Check the rate with your accountant; rates depend on the exact product.',
                         style: context.tt.bodySmall),
                   ],
                 ]),
+                ],
                 const SizedBox(height: Space.lg),
                 _panel(context, isService ? 'Cost' : 'Stock', isService ? Icons.payments_rounded : Icons.inventory_rounded, [
                   AmountField(controller: _purchase, label: 'Purchase price'),
-                  const SizedBox(height: Space.sm),
-                  _inclToggle(_purchaseIncl, (v) => setState(() => _purchaseIncl = v)),
+                  if (_gst) const SizedBox(height: Space.sm),
+                  if (_gst) _inclToggle(_purchaseIncl, (v) => _change(() => _purchaseIncl = v)),
                   if (!isService) ...[
                     const SizedBox(height: Space.md),
                     Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -420,6 +441,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
             ),
           ),
         ),
+        ),
       ),
     );
   }
@@ -493,7 +515,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
             },
           ),
         ]),
-        FormSection(title: 'Price and tax', children: [
+        FormSection(title: _gst ? 'Price and tax' : 'Price', children: [
           PhoneTextField(
             label: 'Sale price',
             controller: _sale,
@@ -502,7 +524,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
             hint: '0',
             keyboardType: money,
             inputFormatters: amountFormatters,
-            suffix: _inclButton(_saleIncl, (v) => _saleIncl = v, const Key('sale-incl')),
+            suffix: !_gst ? null : _inclButton(_saleIncl, (v) => _saleIncl = v, const Key('sale-incl')),
           ),
           PhoneTextField(
             label: 'Purchase price',
@@ -512,12 +534,13 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
             hint: '0',
             keyboardType: money,
             inputFormatters: amountFormatters,
-            suffix: _inclButton(_purchaseIncl, (v) => _purchaseIncl = v, const Key('purchase-incl')),
+            suffix: !_gst ? null : _inclButton(_purchaseIncl, (v) => _purchaseIncl = v, const Key('purchase-incl')),
           ),
-          FieldTile(
+          if (_gst) FieldTile(
             key: const Key('item-gst'),
             label: 'GST rate',
             value: rateLabel(_tax),
+            caption: _rateFrom != null && _rateFrom == _hsn.text.trim() ? 'Usual rate for $_rateFrom. Check with your accountant.' : null,
             onTap: () async {
               final v = await showChoiceSheet<double>(context,
                   title: 'GST rate', selected: _tax, options: [for (final r in gstRates) ChoiceOption(r, rateLabel(r))]);
@@ -534,25 +557,23 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
               if (u != null) _change(() => _unit = u);
             },
           ),
-          PhoneTextField(
+          if (_gst) PhoneTextField(
             label: isService ? 'SAC code' : 'HSN code',
             controller: _hsn,
             fieldKey: const Key('item-hsn'),
             hint: 'Needed on GST invoices',
             keyboardType: TextInputType.number,
           ),
-          for (final h in suggestions)
+          if (_gst) for (final h in suggestions)
             ListTile(
               minTileHeight: kTapTarget + 8,
               contentPadding: const EdgeInsets.symmetric(horizontal: kPhonePad),
               leading: Icon(Icons.auto_awesome_rounded, color: AppColors.violet, size: 20),
               title: Text('${h.$1} · ${h.$2}', maxLines: 2, overflow: TextOverflow.ellipsis),
-              subtitle: Text('Usual GST ${rateLabel(h.$3)}. Check with your accountant.'),
-              trailing: Icon(Icons.add_circle_outline_rounded, color: context.cs.primary),
-              onTap: () => _change(() {
-                _hsn.text = h.$1;
-                _tax = h.$3;
-              }),
+              subtitle: Text(_hsnHint(h.$3)),
+              trailing: Text('Use ${rateLabel(h.$3)}',
+                  style: context.tt.labelLarge?.copyWith(color: context.cs.primary)),
+              onTap: () => _useHsn(h),
             ),
         ]),
         if (!isService)

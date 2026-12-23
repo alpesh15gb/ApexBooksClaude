@@ -15,6 +15,7 @@ import '../data/repos.dart';
 import '../data/txn_type.dart';
 
 part 'invoice_pdf_gst.dart';
+part 'invoice_pdf_ruled.dart';
 part 'invoice_pdf_minimal.dart';
 
 /// Fonts that include the ₹ sign.
@@ -39,6 +40,8 @@ enum InvoiceTemplate {
   gstDetailed('GST detailed', 'Boxed layout with CGST and SGST columns and an HSN summary'),
   modern('Modern', 'Brand colour band and bold totals'),
   minimal('Minimal', 'Plain black and white, prints cleanly on any printer'),
+  ruled('Ruled', 'Full page bill with ruled columns, in black and white'),
+  ruledColour('Ruled colour', 'Full page bill with ruled columns and a navy heading'),
   compact('Thermal 80 mm', 'Receipt for 3 inch thermal roll printers'),
   thermal58('Thermal 58 mm', 'Receipt for 2 inch thermal roll printers');
 
@@ -172,9 +175,16 @@ class _DocData {
 
   /// False when no line carries any tax, so tax columns can be left out.
   bool get hasTax => t.cgst + t.sgst + t.igst != 0 || lines.any((l) => l.taxRate != 0);
+
+  /// Whether the document has anything to do with GST: the business is
+  /// registered, or tax was charged when it was made. Without it no format
+  /// prints a tax column, tax rows, HSN codes or the place of supply.
+  bool get gst => b.isGstRegistered || hasTax;
+  bool get hasHsn => gst && lines.any((l) => l.hsn.isNotEmpty);
   bool get hasLineDiscount => lines.any((l) => l.discount != 0);
   /// Place of supply as "Maharashtra (27)", the way GST returns write it.
   String get placeOfSupplyWithCode {
+    if (!gst) return '';
     final st = stateByCode(t.placeOfSupply);
     return st == null ? t.placeOfSupply : '${st.name} (${t.placeOfSupply})';
   }
@@ -192,9 +202,9 @@ class _DocData {
   bool get showPaid => !type.isDraftLike && t.paid > 0;
   String get partyHeading => purchaseSide ? 'Supplier' : 'Bill to';
   String get partyName => t.partyName.isEmpty ? 'Cash' : t.partyName;
-  String get partyState => stateName(t.placeOfSupply);
+  String get partyState => gst ? stateName(t.placeOfSupply) : '';
   String get businessState => stateByCode(b.stateCode)?.label ?? '';
-  String get placeOfSupply => t.placeOfSupply.isEmpty ? '' : (stateByCode(t.placeOfSupply)?.label ?? t.placeOfSupply);
+  String get placeOfSupply => !gst || t.placeOfSupply.isEmpty ? '' : (stateByCode(t.placeOfSupply)?.label ?? t.placeOfSupply);
   String get dueLabel => type == TxnType.estimate ? 'Valid till' : 'Due date';
   String get contactLine =>
       [if (b.phone.isNotEmpty) 'Phone: ${b.phone}', if (b.email.isNotEmpty) b.email].join('  |  ');
@@ -218,11 +228,23 @@ class _DocData {
             ],
   ];
 
-  static const itemHeaders = ['#', 'Item', 'HSN/SAC', 'Qty', 'Rate', 'Disc.', 'Taxable', 'GST', 'Amount'];
+  /// Columns to print, as places in the full table: tax ones only with GST.
+  late final List<int> _cols = [
+    for (var i = 0; i < _allHeaders.length; i++)
+      if (gst || (i != 2 && i != 6 && i != 7)) i,
+  ];
+
+  static const _allHeaders = ['#', 'Item', 'HSN/SAC', 'Qty', 'Rate', 'Disc.', 'Taxable', 'GST', 'Amount'];
+
+  List<String> get itemHeaders => [for (final c in _cols) _allHeaders[c]];
+  Map<int, pw.TableColumnWidth> get itemWidths => {for (final (i, c) in _cols.indexed) i: _itemWidths[c]!};
+  Map<int, pw.Alignment> get itemAlignments => {for (final (i, c) in _cols.indexed) i: _itemAlignments[c]!};
 
   List<List<String>> get itemRows => [
-    for (var i = 0; i < lines.length; i++)
-      [
+    for (var i = 0; i < lines.length; i++) [for (final c in _cols) _itemRow(i)[c]],
+  ];
+
+  List<String> _itemRow(int i) => [
         '${i + 1}',
         lines[i].description.isEmpty ? lines[i].name : '${lines[i].name}\n${lines[i].description}',
         lines[i].hsn,
@@ -232,14 +254,16 @@ class _DocData {
         inrPlain(lines[i].taxable),
         '${rateLabel(lines[i].taxRate)}\n${inrPlain(lines[i].cgst + lines[i].sgst + lines[i].igst)}',
         inrPlain(lines[i].total),
-      ],
-  ];
+      ];
 
   /// Rows shown above the grand total.
   List<(String, String)> get subtotalRows => [
+    if (!gst && (t.discount > 0 || t.additionalCharges != 0 || t.roundOff != 0))
+      ('Subtotal', inr(round2(t.taxable + t.discount))),
     if (t.discount > 0) ('Discount', '- ${inr(t.discount)}'),
-    ('Taxable amount', inr(t.taxable)),
-    if (t.interState) ('IGST', inr(t.igst)) else ...[('CGST', inr(t.cgst)), ('SGST', inr(t.sgst))],
+    if (gst) ('Taxable amount', inr(t.taxable)),
+    if (gst && t.interState) ('IGST', inr(t.igst)),
+    if (gst && !t.interState) ...[('CGST', inr(t.cgst)), ('SGST', inr(t.sgst))],
     if (t.additionalCharges != 0) ('Additional charges', inr(t.additionalCharges)),
     if (t.roundOff != 0) ('Round off', inr(t.roundOff)),
   ];
@@ -286,7 +310,14 @@ Future<Uint8List> buildDocumentPdf(
 }) async {
   final d = _DocData(b, doc);
   final pdf = pw.Document(title: '${d.title} ${d.number}', author: b.name);
+  if (template == InvoiceTemplate.ruled || template == InvoiceTemplate.ruledColour) {
+    for (final page in _ruledPages(d, fonts, format, colour: template == InvoiceTemplate.ruledColour)) {
+      pdf.addPage(page);
+    }
+    return pdf.save();
+  }
   pdf.addPage(switch (template) {
+    InvoiceTemplate.ruled || InvoiceTemplate.ruledColour => throw StateError('Ruled layouts are paged above'),
     InvoiceTemplate.classic => _classicPage(d, fonts, format),
     InvoiceTemplate.modern => _modernPage(d, fonts, format),
     InvoiceTemplate.gstDetailed => _gstDetailedPage(d, fonts, format),
@@ -419,7 +450,7 @@ pw.Page _classicPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
       ),
       pw.SizedBox(height: 12),
       pw.TableHelper.fromTextArray(
-        headers: _DocData.itemHeaders,
+        headers: d.itemHeaders,
         data: d.itemRows,
         headerStyle: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
         headerDecoration: const pw.BoxDecoration(color: _brand),
@@ -427,8 +458,8 @@ pw.Page _classicPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
         cellPadding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 4),
         border: pw.TableBorder.symmetric(inside: const pw.BorderSide(color: _line, width: 0.5)),
         oddRowDecoration: const pw.BoxDecoration(color: _shade),
-        columnWidths: _DocData._itemWidths,
-        cellAlignments: _DocData._itemAlignments,
+        columnWidths: d.itemWidths,
+        cellAlignments: d.itemAlignments,
       ),
       pw.SizedBox(height: 10),
       pw.Row(
@@ -439,9 +470,9 @@ pw.Page _classicPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
             child: pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
-                pw.Text('Tax summary', style: bold),
-                pw.SizedBox(height: 4),
-                pw.TableHelper.fromTextArray(
+                if (d.gst) pw.Text('Tax summary', style: bold),
+                if (d.gst) pw.SizedBox(height: 4),
+                if (d.gst) pw.TableHelper.fromTextArray(
                   headers: d.taxHeaders,
                   data: d.taxRows,
                   headerStyle: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold, color: _ink),
@@ -451,7 +482,7 @@ pw.Page _classicPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
                   border: pw.TableBorder.all(color: _line, width: 0.5),
                   cellAlignment: pw.Alignment.centerRight,
                 ),
-                pw.SizedBox(height: 8),
+                if (d.gst) pw.SizedBox(height: 8),
                 pw.Text('Amount in words', style: small),
                 pw.Text(amountInWords(t.total), style: bold),
               ],
@@ -858,7 +889,7 @@ pw.Page _modernPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
       pw.SizedBox(height: 16),
       // Items.
       pw.TableHelper.fromTextArray(
-        headers: [for (final h in _DocData.itemHeaders) h.toUpperCase()],
+        headers: [for (final h in d.itemHeaders) h.toUpperCase()],
         data: d.itemRows,
         headerStyle: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold, color: _ink, letterSpacing: 0.4),
         headerDecoration: pw.BoxDecoration(color: _shade, borderRadius: pw.BorderRadius.circular(6)),
@@ -866,9 +897,9 @@ pw.Page _modernPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
         headerPadding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 7),
         cellPadding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 5),
         border: const pw.TableBorder(horizontalInside: pw.BorderSide(color: _line, width: 0.6)),
-        columnWidths: _DocData._itemWidths,
-        cellAlignments: _DocData._itemAlignments,
-        headerAlignments: _DocData._itemAlignments,
+        columnWidths: d.itemWidths,
+        cellAlignments: d.itemAlignments,
+        headerAlignments: d.itemAlignments,
       ),
       pw.Container(height: 0.6, color: _line),
       pw.SizedBox(height: 16),
@@ -881,9 +912,9 @@ pw.Page _modernPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
             child: pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
-                eyebrow('Tax summary'),
-                pw.SizedBox(height: 6),
-                pw.Container(
+                if (d.gst) eyebrow('Tax summary'),
+                if (d.gst) pw.SizedBox(height: 6),
+                if (d.gst) pw.Container(
                   decoration: pw.BoxDecoration(
                     borderRadius: pw.BorderRadius.circular(8),
                     border: pw.Border.all(color: _line, width: 0.8),
@@ -906,7 +937,7 @@ pw.Page _modernPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
                     ),
                   ),
                 ),
-                pw.SizedBox(height: 10),
+                if (d.gst) pw.SizedBox(height: 10),
                 pw.Container(
                   width: double.infinity,
                   padding: const pw.EdgeInsets.all(10),
@@ -1194,23 +1225,23 @@ pw.Page _compactPage(_DocData d, PdfFonts fonts, PdfPageFormat format, {required
                 pw.Text(inrPlain(d.lines[i].total), style: bold),
               ],
             ),
-            pw.Text(
+            if (d.gst || d.lines[i].discount != 0) pw.Text(
               [
-                'GST ${rateLabel(d.lines[i].taxRate)}',
-                if (d.lines[i].hsn.isNotEmpty) 'HSN ${d.lines[i].hsn}',
+                if (d.gst) 'GST ${rateLabel(d.lines[i].taxRate)}',
+                if (d.gst && d.lines[i].hsn.isNotEmpty) 'HSN ${d.lines[i].hsn}',
                 if (d.lines[i].discount != 0) 'Disc ${inrPlain(d.lines[i].discount)}',
-                'Taxable ${inrPlain(d.lines[i].taxable)}',
+                if (d.gst) 'Taxable ${inrPlain(d.lines[i].taxable)}',
               ].join(' · '),
               style: small,
             ),
           ],
         ),
       ),
-    dash(),
-    pw.Text('Tax summary', style: bold),
-    pw.SizedBox(height: 2),
+    if (d.gst) dash(),
+    if (d.gst) pw.Text('Tax summary', style: bold),
+    if (d.gst) pw.SizedBox(height: 2),
     // Five columns do not fit a 2 inch roll, so each rate gets its own lines.
-    if (narrow)
+    if (d.gst && narrow)
       for (final r in d.rates)
         pw.Padding(
           padding: const pw.EdgeInsets.only(bottom: 2),
@@ -1227,7 +1258,7 @@ pw.Page _compactPage(_DocData d, PdfFonts fonts, PdfPageFormat format, {required
             ],
           ),
         )
-    else
+    else if (d.gst)
       pw.TableHelper.fromTextArray(
         headers: d.taxHeaders,
         data: d.taxRows,
@@ -1240,7 +1271,7 @@ pw.Page _compactPage(_DocData d, PdfFonts fonts, PdfPageFormat format, {required
         cellAlignment: pw.Alignment.centerRight,
         headerAlignment: pw.Alignment.centerRight,
       ),
-    dash(),
+    if (d.gst || d.subtotalRows.isNotEmpty) dash(),
     for (final r in d.subtotalRows) kv(r.$1, r.$2),
     pw.SizedBox(height: 2),
     kv(

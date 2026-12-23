@@ -13,6 +13,7 @@ import '../features/purchases/purchases_home.dart';
 import '../features/sales/sales_home.dart';
 import '../features/sales/sales_logic.dart';
 import '../features/settings/backup_screen.dart';
+import '../features/transactions/recycle_bin_screen.dart';
 import '../features/transactions/txn_list_screen.dart';
 import '../ui/ui.dart';
 import '../widgets/common.dart';
@@ -106,6 +107,14 @@ class MoreScreen extends ConsumerWidget {
               icon: Icons.cloud_sync_rounded,
               color: AppColors.sky,
               onTap: () => push(context, const BackupScreen()),
+            ),
+            MenuRow(
+              key: const Key('more-bin'),
+              title: 'Recycle bin',
+              subtitle: 'Bring back documents you deleted',
+              icon: Icons.delete_outline_rounded,
+              color: AppColors.inkSoft,
+              onTap: () => push(context, const RecycleBinScreen()),
             ),
           ]),
         ),

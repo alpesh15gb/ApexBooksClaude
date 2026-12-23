@@ -225,14 +225,14 @@ class DateField extends StatelessWidget {
 }
 
 Future<bool> confirmDialog(BuildContext context,
-    {required String title, required String message, String confirm = 'Delete', bool destructive = true}) async {
+    {required String title, required String message, String confirm = 'Delete', String cancel = 'Cancel', bool destructive = true}) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
       title: Text(title),
       content: Text(message),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(cancel)),
         FilledButton(
           style: destructive
               ? FilledButton.styleFrom(backgroundColor: AppColors.negative)

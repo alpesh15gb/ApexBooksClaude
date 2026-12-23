@@ -44,10 +44,11 @@ pw.Page _minimalPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
   );
 
   final disc = d.hasLineDiscount;
+  final hsn = d.hasHsn;
   final tax = d.hasTax;
   final cols = <(String, pw.TableColumnWidth, bool)>[
     ('Item', const pw.FlexColumnWidth(4.2), false),
-    ('HSN/SAC', const pw.FlexColumnWidth(1.2), false),
+    if (hsn) ('HSN/SAC', const pw.FlexColumnWidth(1.2), false),
     ('Qty', const pw.FlexColumnWidth(1.2), true),
     ('Rate', const pw.FlexColumnWidth(1.3), true),
     if (disc) ('Disc.', const pw.FlexColumnWidth(1), true),
@@ -89,7 +90,7 @@ pw.Page _minimalPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
                 ],
               ),
             ),
-            c(l.hsn, false),
+            if (hsn) c(l.hsn, false),
             c('${qtyFmt(l.qty)} ${l.unit}'.trim(), true),
             c(inrPlain(l.rate), true),
             if (disc) c(l.discount == 0 ? '-' : inrPlain(l.discount), true),

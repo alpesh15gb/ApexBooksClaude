@@ -16,6 +16,7 @@ import '../../widgets/common.dart';
 import '../nav.dart';
 import '../purchases/bill_attachments.dart';
 import '../sharing/share_actions.dart';
+import '../transactions/doc_guards.dart';
 import '../transactions/payment_form_screen.dart';
 import '../transactions/txn_form_screen.dart';
 import 'sales_logic.dart';
@@ -103,19 +104,96 @@ Future<void> guarded(BuildContext context, Future<void> Function() action) async
   }
 }
 
-/// Asks first, then deletes the document and its attachments. Returns true
-/// when it was deleted.
+/// Asks first, then moves the document to the recycle bin and offers Undo.
+/// Returns true when it was moved.
 Future<bool> deleteDoc(BuildContext context, WidgetRef ref, Txn txn) async {
   final type = typeOf(txn);
   final number = docNumber(txn);
+  if (!await confirmFiled(context, ref, type, [txn.date],
+          doing: 'Deleting this', confirm: 'Continue') ||
+      !context.mounted) {
+    return false;
+  }
   final ok = await confirmDialog(context,
-      title: 'Delete ${type.shortLabel.toLowerCase()}?',
-      message: 'This permanently removes ${number.isEmpty ? 'this entry' : number} '
-          'and updates balances and stock.');
-  if (!ok) return false;
-  await ref.read(txnRepoProvider).delete(txn.id);
-  await BillAttachments.clear(txn.id);
+      title: 'Move to recycle bin?',
+      message: '${number.isEmpty ? 'This entry' : number} stops counting in balances, stock and reports. '
+          'You can restore it from the recycle bin.',
+      confirm: 'Move to bin',
+      cancel: 'Keep it');
+  if (!ok || !context.mounted) return false;
+  // The page may be closed by the time Undo is pressed.
+  final repo = ref.read(txnRepoProvider);
+  final messenger = ScaffoldMessenger.of(context);
+  await repo.delete(txn.id);
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      behavior: SnackBarBehavior.floating,
+      persist: false,
+      content: Text('${number.isEmpty ? type.shortLabel : number} moved to the recycle bin'),
+      action: SnackBarAction(label: 'Undo', onPressed: () => repo.restore(txn.id)),
+    ));
   return true;
+}
+
+/// Brings a document back from the recycle bin.
+Future<bool> restoreDoc(BuildContext context, WidgetRef ref, Txn txn) async {
+  if (!await confirmFiled(context, ref, typeOf(txn), [txn.date],
+          doing: 'Restoring this', confirm: 'Restore') ||
+      !context.mounted) {
+    return false;
+  }
+  await ref.read(txnRepoProvider).restore(txn.id);
+  if (context.mounted) {
+    final number = docNumber(txn);
+    showSnack(context, '${number.isEmpty ? typeOf(txn).shortLabel : number} restored');
+  }
+  return true;
+}
+
+/// Deletes documents and their attached files with no way back.
+Future<void> eraseDocs(WidgetRef ref, Iterable<Txn> docs) async {
+  final repo = ref.read(txnRepoProvider);
+  for (final t in [...docs]) {
+    await repo.deleteForever(t.id);
+    await BillAttachments.clear(t.id);
+  }
+}
+
+/// Asks first, then deletes a document in the recycle bin for good.
+Future<bool> eraseDoc(BuildContext context, WidgetRef ref, Txn txn) async {
+  final number = docNumber(txn);
+  final ok = await confirmDialog(context,
+      title: 'Delete for good?',
+      message: '${number.isEmpty ? 'This entry' : number} and its attached files are removed. This can\'t be undone.',
+      confirm: 'Delete for good');
+  if (!ok) return false;
+  await eraseDocs(ref, [txn]);
+  return true;
+}
+
+/// Asks first, then marks the document cancelled.
+Future<void> cancelDoc(BuildContext context, WidgetRef ref, Txn txn) async {
+  final type = typeOf(txn);
+  final noun = type.shortLabel.toLowerCase();
+  if (!await confirmFiled(context, ref, type, [txn.date],
+          doing: 'Cancelling this', confirm: 'Continue') ||
+      !context.mounted) {
+    return;
+  }
+  final ok = await confirmDialog(context,
+      title: 'Cancel ${docNumber(txn).isEmpty ? 'this $noun' : docNumber(txn)}?',
+      message: 'It stays in your records marked cancelled, and no longer counts in balances, '
+          'stock or reports. You can undo this later.',
+      confirm: 'Cancel $noun',
+      cancel: 'Keep $noun');
+  if (ok) await ref.read(txnRepoProvider).setStatus(txn.id, 'cancelled');
+}
+
+/// Makes a cancelled document count again.
+Future<void> uncancelDoc(BuildContext context, WidgetRef ref, Txn txn) async {
+  if (!await confirmFiled(context, ref, typeOf(txn), [txn.date], doing: 'Restoring this', confirm: 'Restore')) return;
+  await ref.read(txnRepoProvider).setStatus(txn.id, 'active');
 }
 
 /// Quick actions for a document in a phone list (long-press): Share on

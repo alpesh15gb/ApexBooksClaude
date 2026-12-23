@@ -22,6 +22,7 @@ import '../core/theme.dart';
 import '../features/sales/sales_logic.dart' show DocStatus;
 import '../widgets/responsive.dart';
 import 'surfaces.dart';
+import 'unsaved.dart';
 
 /// True below the desktop breakpoint: phones and small tablets in portrait.
 bool isPhone(BuildContext context) => !isWide(context);
@@ -706,36 +707,10 @@ class PhoneFormScaffold extends StatelessWidget {
   /// Colour of the thin line under the app bar, e.g. the document type's.
   final Color? accent;
 
-  Future<bool> _mayClose(BuildContext context) async {
-    if (!(confirmClose?.call() ?? false)) return true;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Discard changes?'),
-        content: const Text('What you entered here has not been saved.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep editing')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.negative),
-            child: const Text('Discard'),
-          ),
-        ],
-      ),
-    );
-    return ok ?? false;
-  }
-
   @override
   Widget build(BuildContext context) {
-    return PopScope(
-      canPop: !(confirmClose?.call() ?? false),
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        final nav = Navigator.of(context);
-        if (await _mayClose(context)) nav.pop();
-      },
-      child: Scaffold(
+    final guard = confirmClose;
+    final page = Scaffold(
         backgroundColor: context.isDark ? AppColors.canvasDark : AppColors.canvasLight,
         appBar: AppBar(
           leading: IconButton(
@@ -790,8 +765,8 @@ class PhoneFormScaffold extends StatelessWidget {
             children: children,
           ),
         ),
-      ),
-    );
+      );
+    return guard == null ? page : UnsavedGuard(isDirty: guard, child: page);
   }
 }
 

@@ -12,17 +12,21 @@ class LineEditResult {
   final bool deleted;
 }
 
-Future<LineEditResult?> showLineEditor(BuildContext context, LineDraft line, {required bool interState}) =>
+Future<LineEditResult?> showLineEditor(BuildContext context, LineDraft line,
+        {required bool interState, bool gst = true}) =>
     showModalBottomSheet<LineEditResult>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       useSafeArea: true,
-      builder: (_) => _LineEditor(line: line.copy(), interState: interState),
+      builder: (_) => _LineEditor(line: line.copy(), interState: interState, gst: gst),
     );
 
 class _LineEditor extends StatefulWidget {
-  const _LineEditor({required this.line, required this.interState});
+  const _LineEditor({required this.line, required this.interState, required this.gst});
+
+  /// Off for a business that isn't registered for GST.
+  final bool gst;
   final LineDraft line;
   final bool interState;
 
@@ -126,6 +130,7 @@ class _LineEditorState extends State<_LineEditor> {
                   _syncDiscAmt();
                 }),
               ),
+              if (widget.gst) ...[
               const SizedBox(height: 8),
               SegmentedButton<bool>(
                 showSelectedIcon: false,
@@ -139,6 +144,7 @@ class _LineEditorState extends State<_LineEditor> {
                   _syncDiscAmt();
                 }),
               ),
+              ],
               const SizedBox(height: 12),
               Row(
                 children: [
@@ -169,6 +175,7 @@ class _LineEditorState extends State<_LineEditor> {
                   ),
                 ],
               ),
+              if (widget.gst) ...[
               const SizedBox(height: 12),
               Text('GST rate', style: Theme.of(context).textTheme.labelLarge),
               const SizedBox(height: 6),
@@ -198,6 +205,7 @@ class _LineEditorState extends State<_LineEditor> {
                   ),
                 ],
               ),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: _desc,
@@ -213,8 +221,10 @@ class _LineEditorState extends State<_LineEditor> {
                 ),
                 child: Column(
                   children: [
-                    KeyValueRow('Taxable value', inr(c.taxable)),
-                    if (widget.interState)
+                    if (widget.gst) KeyValueRow('Taxable value', inr(c.taxable)),
+                    if (!widget.gst)
+                      const SizedBox.shrink()
+                    else if (widget.interState)
                       KeyValueRow('IGST ${rateLabel(l.taxRate)}', inr(c.igst))
                     else ...[
                       KeyValueRow('CGST ${rateLabel(l.taxRate / 2)}', inr(c.cgst)),

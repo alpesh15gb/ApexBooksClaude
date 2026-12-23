@@ -182,7 +182,9 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _save,
       },
-      child: Scaffold(
+      child: UnsavedGuard(
+        isDirty: () => _dirty,
+        child: Scaffold(
         appBar: AppBar(title: Text(_editing ? 'Edit party' : 'New party')),
         body: wide
             ? Align(
@@ -217,6 +219,7 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
               ]),
             ),
           ),
+        ),
         ),
       ),
     );

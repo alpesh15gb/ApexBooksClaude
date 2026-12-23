@@ -83,6 +83,9 @@ enum TxnType {
   /// Label for the amount settled while saving, e.g. "Received".
   String get paidLabel => cashSign > 0 ? 'Received' : 'Paid';
 
+  /// Label for the cash or bank account the money went through.
+  String get accountLabel => cashSign > 0 ? 'Received in' : 'Paid from';
+
   /// Party role shown in forms.
   String get partyRole => side == TxnSide.purchase ? 'Supplier' : 'Customer';
 }

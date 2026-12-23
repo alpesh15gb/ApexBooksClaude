@@ -79,7 +79,7 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
       _notes.text = t.notes;
     } else {
       _prefix = prefs.prefixFor(TxnType.transfer);
-      _number = await repo.nextNumber(TxnType.transfer);
+      _number = await repo.nextNumber(TxnType.transfer, prefix: _prefix);
       final s = await ref.read(snapshotProvider.future);
       _from = widget.fromId ?? await ref.read(databaseProvider).cashAccountId();
       _to = widget.toId ?? s.accounts.where((a) => a.id != _from).firstOrNull?.id;
@@ -233,6 +233,7 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
           title: formTitle(TxnType.transfer),
           type: TxnType.transfer,
           onSave: _save,
+          confirmClose: () => _dirty,
           trailing: [
             if (widget.editId != null) ...[
               Badge2('Editing $_prefix$_number', color: colorFor(TxnType.transfer)),

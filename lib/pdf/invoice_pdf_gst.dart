@@ -62,11 +62,12 @@ pw.Page _gstDetailedPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
   // ----- Item table columns, built from what the document actually has.
   final tax = d.hasTax;
   final disc = d.hasLineDiscount;
+  final hsn = d.hasHsn;
   final inter = t.interState;
   final cols = <(String, pw.TableColumnWidth, pw.Alignment)>[
     ('#', const pw.FixedColumnWidth(20), pw.Alignment.center),
     ('Description of goods / services', const pw.FlexColumnWidth(4), pw.Alignment.centerLeft),
-    ('HSN/SAC', const pw.FlexColumnWidth(1.3), pw.Alignment.center),
+    if (hsn) ('HSN/SAC', const pw.FlexColumnWidth(1.3), pw.Alignment.center),
     ('Qty', const pw.FlexColumnWidth(1.3), pw.Alignment.centerRight),
     ('Rate', const pw.FlexColumnWidth(1.4), pw.Alignment.centerRight),
     if (disc) ('Disc.', const pw.FlexColumnWidth(1.1), pw.Alignment.centerRight),
@@ -107,7 +108,7 @@ pw.Page _gstDetailedPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
           ],
         ),
       ),
-      pw.Padding(
+      if (hsn) pw.Padding(
         padding: pad,
         child: pw.Text(l.hsn, style: body, textAlign: pw.TextAlign.center),
       ),
@@ -130,7 +131,7 @@ pw.Page _gstDetailedPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
       padding: pad,
       child: pw.Text('Total', style: bold, textAlign: pw.TextAlign.right),
     ),
-    pw.SizedBox(),
+    if (hsn) pw.SizedBox(),
     numCell(units.length == 1 ? '${qtyFmt(sum((l) => l.qty))} ${units.first}'.trim() : '', style: bold),
     pw.SizedBox(),
     if (disc) numCell(inrPlain(sum((l) => l.discount)), style: bold),
@@ -338,7 +339,7 @@ pw.Page _gstDetailedPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
                 t.billingAddress,
                 t.partyGstin,
                 t.partyPhone,
-                t.placeOfSupply,
+                d.gst ? t.placeOfSupply : '',
               ),
               if (d.showShipTo) party('Consignee (ship to)', d.partyName, t.shippingAddress, '', '', ''),
               cell(pw.Column(children: [for (final r in details) kv(r.$1, r.$2)])),
@@ -372,7 +373,7 @@ pw.Page _gstDetailedPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
                 pw.Column(
                   children: [
                     for (final r in d.subtotalRows) totalRow(r.$1, r.$2),
-                    pw.Divider(height: 6, thickness: 0.6, color: _gRule),
+                    if (d.subtotalRows.isNotEmpty) pw.Divider(height: 6, thickness: 0.6, color: _gRule),
                     totalRow('Grand total', inr(t.total), strong: true),
                   ],
                 ),

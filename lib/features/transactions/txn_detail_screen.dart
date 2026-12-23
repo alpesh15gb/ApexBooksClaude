@@ -102,29 +102,12 @@ class _Detail extends ConsumerWidget {
   Txn get t => doc.txn;
   TxnType get type => doc.type;
 
-  Future<void> _delete(BuildContext context, WidgetRef ref) async {
-    final ok = await confirmDialog(context,
-        title: 'Delete ${type.shortLabel.toLowerCase()}?',
-        message: 'This permanently removes ${docNumber(t).isEmpty ? 'this entry' : docNumber(t)} '
-            'and updates balances and stock.');
-    if (!ok) return;
-    await ref.read(txnRepoProvider).delete(t.id);
-    await BillAttachments.clear(t.id);
-    if (!context.mounted) return;
+  void _close(BuildContext context) {
     if (embedded) {
       onClosed?.call();
     } else {
       Navigator.pop(context);
     }
-  }
-
-  Future<void> _cancel(BuildContext context, WidgetRef ref) async {
-    final ok = await confirmDialog(context,
-        title: 'Cancel ${type.shortLabel.toLowerCase()}?',
-        message: 'It stays in your records marked cancelled, and no longer counts in balances, '
-            'stock or reports. You can restore it later.',
-        confirm: 'Cancel it');
-    if (ok) await ref.read(txnRepoProvider).setStatus(t.id, 'cancelled');
   }
 
   @override
@@ -134,16 +117,17 @@ class _Detail extends ConsumerWidget {
     final number = docNumber(t);
     final canPay = hasDue(type) && t.status == 'active' && t.partyId != null && due > 0.009;
     final canConvert = type.convertsTo != null && t.status == 'active';
-    final canEdit = t.status != 'converted';
+    final binned = isDeleted(t);
+    final canEdit = t.status != 'converted' && !binned;
 
     final actions = <_Action>[
-      if (type.hasItems && t.status != 'cancelled')
+      if (type.hasItems && t.status != 'cancelled' && !binned)
         _Action(Icons.chat_rounded, 'WhatsApp', AppColors.accent,
             () => guarded(context, () => whatsAppDoc(context, ref, doc))),
-      if (type.hasItems)
+      if (type.hasItems && !binned)
         _Action(Icons.picture_as_pdf_rounded, shareVerb == 'Save' ? 'Save PDF' : 'PDF', AppColors.negative,
             () => guarded(context, () => shareDocPdf(ref, doc))),
-      if (type.hasItems)
+      if (type.hasItems && !binned)
         _Action(Icons.print_rounded, 'Print', AppColors.sky, () => guarded(context, () => printDoc(ref, doc))),
       if (type.hasItems)
         _Action(Icons.visibility_rounded, 'Preview', AppColors.violet, () => push(context, DocPreviewScreen(doc: doc))),
@@ -162,11 +146,15 @@ class _Detail extends ConsumerWidget {
           case 'return':
             returnDoc(context, doc);
           case 'cancel':
-            await _cancel(context, ref);
+            await cancelDoc(context, ref, t);
           case 'restore':
-            await ref.read(txnRepoProvider).setStatus(t.id, 'active');
+            await uncancelDoc(context, ref, t);
           case 'delete':
-            await _delete(context, ref);
+            if (await deleteDoc(context, ref, t) && context.mounted) _close(context);
+          case 'unbin':
+            await restoreDoc(context, ref, t);
+          case 'erase':
+            if (await eraseDoc(context, ref, t) && context.mounted) _close(context);
         }
       },
       itemBuilder: (_) => [
@@ -176,7 +164,11 @@ class _Detail extends ConsumerWidget {
               child: Text(type == TxnType.saleInvoice ? 'Create credit note' : 'Create debit note')),
         if (t.status == 'active' && !type.isDraftLike) const PopupMenuItem(value: 'cancel', child: Text('Cancel')),
         if (t.status == 'cancelled') const PopupMenuItem(value: 'restore', child: Text('Restore')),
-        const PopupMenuItem(value: 'delete', child: Text('Delete')),
+        if (binned) ...const [
+          PopupMenuItem(value: 'unbin', child: Text('Restore')),
+          PopupMenuItem(value: 'erase', child: Text('Delete for good')),
+        ] else
+          const PopupMenuItem(value: 'delete', child: Text('Delete')),
       ],
     );
 
@@ -201,7 +193,7 @@ class _Detail extends ConsumerWidget {
           if (t.status != 'active') _StatusBanner(txn: t, type: type),
           _Hero(txn: t, type: type, due: due),
           const SizedBox(height: Space.md),
-          _ActionRow(actions: actions),
+          if (actions.isNotEmpty) _ActionRow(actions: actions),
           if (canPay || canConvert) ...[
             const SizedBox(height: Space.md),
             GradientButton(
@@ -329,15 +321,16 @@ class _ActionRow extends StatelessWidget {
       );
 }
 
-class _StatusBanner extends StatelessWidget {
+class _StatusBanner extends ConsumerWidget {
   const _StatusBanner({required this.txn, required this.type});
   final Txn txn;
   final TxnType type;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final binned = isDeleted(txn);
     final cancelled = txn.status == 'cancelled';
-    final c = cancelled ? AppColors.negative : AppColors.positive;
+    final c = cancelled || binned ? AppColors.negative : AppColors.positive;
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.md),
       child: Panel(
@@ -345,17 +338,25 @@ class _StatusBanner extends StatelessWidget {
         color: c.withValues(alpha: context.isDark ? 0.14 : 0.07),
         padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
         child: Row(children: [
-          Icon(cancelled ? Icons.block_rounded : Icons.check_circle_rounded, color: c),
+          Icon(binned ? Icons.delete_outline_rounded : cancelled ? Icons.block_rounded : Icons.check_circle_rounded, color: c),
           const SizedBox(width: Space.md),
           Expanded(
             child: Text(
-              cancelled
+              binned
+                  ? 'In the recycle bin. It doesn\'t count in balances, stock or reports.'
+                  : cancelled
                   ? 'Cancelled. It no longer affects balances, stock or reports.'
                   : 'Converted into ${type.convertsTo?.shortLabel.toLowerCase() ?? 'another document'}.',
               style: context.tt.bodyMedium,
             ),
           ),
-          if (txn.linkedTxnId != null)
+          if (binned)
+            TextButton(
+              key: const Key('restore-doc'),
+              onPressed: () => guarded(context, () => restoreDoc(context, ref, txn)),
+              child: const Text('Restore'),
+            )
+          else if (txn.linkedTxnId != null)
             TextButton(
               onPressed: () => push(context, TxnDetailScreen(txnId: txn.linkedTxnId!)),
               child: const Text('Open'),
@@ -692,7 +693,23 @@ class _Timeline extends ConsumerWidget {
               onTap: () => openTxn(context, target))
           : _Event(Icons.hourglass_top_rounded, AppColors.brand, 'Waiting to be converted', dueSentence(txn, due)));
     }
-    if (txn.status == 'cancelled') {
+    // What people did to it, from the log kept since documents have one.
+    final log = ref.watch(txnHistoryProvider(txn.id)).value ?? const <TxnEvent>[];
+    for (final e in log) {
+      if (e.action == 'created' || e.action == 'converted') continue;
+      final (icon, color, title) = switch (e.action) {
+        'edited' => (Icons.edit_rounded, AppColors.brand, e.detail.isEmpty ? 'Edited' : 'Edited: ${e.detail}'),
+        'cancelled' => (Icons.block_rounded, AppColors.negative, 'Cancelled'),
+        'deleted' => (Icons.delete_outline_rounded, AppColors.negative, 'Moved to the recycle bin'),
+        'restored' => (Icons.restore_rounded, AppColors.positive, 'Restored'),
+        _ => (Icons.history_rounded, AppColors.muted, e.action),
+      };
+      events.add(_Event(icon, color, title, [
+        '${dateFmt(e.at)}, ${TimeOfDay.fromDateTime(e.at).format(context)}',
+        if (e.byUser.isNotEmpty) e.byUser,
+      ].join(' · ')));
+    }
+    if (txn.status == 'cancelled' && !log.any((e) => e.action == 'cancelled')) {
       events.add(_Event(Icons.block_rounded, AppColors.negative, 'Cancelled', dateFmt(txn.updatedAt)));
     }
     return Panel(
@@ -772,34 +789,26 @@ class _PhoneDetail extends ConsumerWidget {
   Txn get t => doc.txn;
   TxnType get type => doc.type;
 
-  Future<void> _cancel(BuildContext context, WidgetRef ref) async {
-    final ok = await confirmDialog(context,
-        title: 'Cancel ${type.shortLabel.toLowerCase()}?',
-        message: 'It stays in your records marked cancelled, and no longer counts in balances, '
-            'stock or reports. You can restore it later.',
-        confirm: 'Cancel it');
-    if (ok) await ref.read(txnRepoProvider).setStatus(t.id, 'cancelled');
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final due = snapshot.dueOf(t);
     final number = docNumber(t);
     final canPay = hasDue(type) && t.status == 'active' && t.partyId != null && due > 0.009;
     final canConvert = type.convertsTo != null && t.status == 'active';
-    final canEdit = t.status != 'converted';
-    final canShare = type.hasItems && t.status != 'cancelled';
+    final binned = isDeleted(t);
+    final canEdit = t.status != 'converted' && !binned;
+    final canShare = type.hasItems && t.status != 'cancelled' && !binned;
     final purchase = type.side == TxnSide.purchase;
 
     final strip = <SheetAction>[
       if (canShare)
         SheetAction(Icons.chat_rounded, 'WhatsApp', () => guarded(context, () => whatsAppDoc(context, ref, doc)),
             color: AppColors.accent),
-      if (type.hasItems)
+      if (type.hasItems && !binned)
         SheetAction(Icons.picture_as_pdf_rounded, shareVerb == 'Save' ? 'Save PDF' : 'PDF',
             () => guarded(context, () => shareDocPdf(ref, doc)),
             color: AppColors.negative),
-      if (type.hasItems)
+      if (type.hasItems && !binned)
         SheetAction(Icons.print_rounded, 'Print', () => guarded(context, () => printDoc(ref, doc)),
             color: AppColors.sky),
       if (canPay)
@@ -824,11 +833,17 @@ class _PhoneDetail extends ConsumerWidget {
         SheetAction(Icons.assignment_return_outlined,
             type == TxnType.saleInvoice ? 'Create credit note' : 'Create debit note', () => returnDoc(context, doc)),
       if (t.status == 'active' && !type.isDraftLike)
-        SheetAction(Icons.block_rounded, 'Cancel', () => _cancel(context, ref)),
+        SheetAction(Icons.block_rounded, 'Cancel', () => cancelDoc(context, ref, t)),
       if (t.status == 'cancelled')
         SheetAction(Icons.restore_rounded, 'Restore',
-            () => ref.read(txnRepoProvider).setStatus(t.id, 'active')),
-      SheetAction(Icons.delete_outline_rounded, 'Delete', () async {
+            () => uncancelDoc(context, ref, t)),
+      if (binned) ...[
+        SheetAction(Icons.restore_from_trash_rounded, 'Restore', () => restoreDoc(context, ref, t)),
+        SheetAction(Icons.delete_forever_rounded, 'Delete for good', () async {
+          if (await eraseDoc(context, ref, t) && context.mounted) Navigator.pop(context);
+        }, destructive: true),
+      ] else
+        SheetAction(Icons.delete_outline_rounded, 'Delete', () async {
         if (await deleteDoc(context, ref, t) && context.mounted) Navigator.pop(context);
       }, destructive: true),
     ];

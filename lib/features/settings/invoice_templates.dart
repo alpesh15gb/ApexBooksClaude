@@ -134,6 +134,12 @@ class InvoiceThumbnail extends StatelessWidget {
               ),
             ),
           ]),
+        InvoiceTemplate.ruled || InvoiceTemplate.ruledColour => _RuledPicture(
+            s: s,
+            name: name,
+            bar: bar,
+            colour: template == InvoiceTemplate.ruledColour,
+          ),
         InvoiceTemplate.gstDetailed => Padding(
             padding: EdgeInsets.all(6 * s),
             child: Container(
@@ -225,6 +231,107 @@ class InvoiceThumbnail extends StatelessWidget {
         ),
       );
     });
+  }
+}
+
+/// The full page ruled bill: columns that run down to the total.
+class _RuledPicture extends StatelessWidget {
+  const _RuledPicture({required this.s, required this.name, required this.bar, required this.colour});
+  final double s;
+  final Widget name;
+  final Widget Function(double width, {Color color, double h}) bar;
+  final bool colour;
+
+  @override
+  Widget build(BuildContext context) {
+    // Paper colours, the same in dark mode.
+    final ink = colour ? const Color(0xFF1E3A5F) : AppColors.ink;
+    final text = AppColors.muted.withValues(alpha: 0.4);
+    Widget line() => Container(height: 0.6 * s, color: ink);
+    const widths = [1, 5, 2, 2, 3];
+    Widget columns({required bool head}) => Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final (i, w) in widths.indexed) ...[
+            if (i > 0) Container(width: 0.6 * s, color: head && colour ? Colors.white38 : ink),
+            Expanded(
+              flex: w,
+              child: Padding(
+                padding: EdgeInsets.all(1.8 * s),
+                child: head
+                    ? Align(child: bar(w * 3, color: colour ? Colors.white70 : ink.withValues(alpha: 0.7), h: 1.8))
+                    : ClipRect(
+                        child: OverflowBox(
+                          alignment: Alignment.topCenter,
+                          maxHeight: double.infinity,
+                          child: Column(children: [
+                            for (var r = 0; r < 4; r++) ...[
+                              bar(i == 1 ? (r.isEven ? 30 : 22) : w * 3.5, color: text, h: 2),
+                              SizedBox(height: 4 * s),
+                            ],
+                          ]),
+                        ),
+                      ),
+              ),
+            ),
+          ],
+        ]);
+    return Padding(
+      padding: EdgeInsets.all(6 * s),
+      child: Container(
+        decoration: BoxDecoration(border: Border.all(color: ink, width: 0.9 * s)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: EdgeInsets.all(4 * s),
+            child: Column(children: [name, SizedBox(height: 2 * s), bar(40, color: text, h: 2)]),
+          ),
+          line(),
+          SizedBox(
+            height: 17 * s,
+            child: Row(children: [
+              Expanded(
+                flex: 3,
+                child: Padding(
+                  padding: EdgeInsets.all(3 * s),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    bar(26, color: ink.withValues(alpha: 0.7), h: 2.4),
+                    SizedBox(height: 2 * s),
+                    bar(34, color: text, h: 2),
+                  ]),
+                ),
+              ),
+              Container(width: 0.6 * s, color: ink),
+              Expanded(
+                flex: 2,
+                child: Padding(
+                  padding: EdgeInsets.all(3 * s),
+                  child: Column(children: [
+                    bar(24, color: text, h: 2),
+                    SizedBox(height: 2 * s),
+                    bar(24, color: text, h: 2),
+                  ]),
+                ),
+              ),
+            ]),
+          ),
+          line(),
+          Container(height: 7 * s, color: colour ? ink : AppColors.canvasLight, child: columns(head: true)),
+          line(),
+          Expanded(child: columns(head: false)),
+          line(),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 3 * s, vertical: 2.5 * s),
+            child: Row(children: [bar(34, color: text, h: 2), const Spacer(), bar(22, color: ink, h: 3.6)]),
+          ),
+          line(),
+          SizedBox(
+            height: 14 * s,
+            child: Align(
+              alignment: Alignment.bottomRight,
+              child: Padding(padding: EdgeInsets.all(3 * s), child: bar(24, color: text, h: 2)),
+            ),
+          ),
+        ]),
+      ),
+    );
   }
 }
 

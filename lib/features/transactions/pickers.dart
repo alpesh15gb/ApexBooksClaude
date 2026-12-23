@@ -198,11 +198,14 @@ class _PartyPickerSheetState extends ConsumerState<_PartyPickerSheet> {
 
 /// Multi-select item picker: search, recent items first, quantity steppers
 /// and a running total. Returns the picked lines, or null when closed.
-Future<List<LineDraft>?> showItemPicker(BuildContext context, {required TxnType type}) =>
-    _sheet<List<LineDraft>>(context, _ItemPickerSheet(type: type), height: 0.92);
+Future<List<LineDraft>?> showItemPicker(BuildContext context, {required TxnType type, bool gst = true}) =>
+    _sheet<List<LineDraft>>(context, _ItemPickerSheet(type: type, gst: gst), height: 0.92);
 
 class _ItemPickerSheet extends ConsumerStatefulWidget {
-  const _ItemPickerSheet({required this.type});
+  const _ItemPickerSheet({required this.type, required this.gst});
+
+  /// Off for a business that isn't registered for GST.
+  final bool gst;
   final TxnType type;
 
   @override
@@ -212,6 +215,11 @@ class _ItemPickerSheet extends ConsumerStatefulWidget {
 class _ItemPickerSheetState extends ConsumerState<_ItemPickerSheet> {
   String _q = '';
   final Map<int, double> _qty = {};
+
+  Future<void> _newItem() async {
+    final id = await push<int>(context, ItemFormScreen(initialName: _q.isEmpty ? null : _q));
+    if (id != null && mounted) _set(id, (_qty[id] ?? 0) + 1);
+  }
 
   void _set(int id, double q) => setState(() => _qty[id] = q < 0 ? 0 : q);
 
@@ -231,8 +239,13 @@ class _ItemPickerSheetState extends ConsumerState<_ItemPickerSheet> {
         final rest = s.items.where((i) => fits(i) && !recentIds.contains(i.id)).toList();
         final picked = _qty.entries.where((e) => e.value > 0 && s.itemById[e.key] != null).toList();
         var total = 0.0;
+        LineDraft line(MapEntry<int, double> e) {
+          final l = LineDraft.fromItem(s.itemById[e.key]!, salePrice: sale, qty: e.value);
+          return widget.gst ? l : (l..taxRate = 0);
+        }
+
         for (final e in picked) {
-          total += LineDraft.fromItem(s.itemById[e.key]!, salePrice: sale, qty: e.value).calc(false).total;
+          total += line(e).calc(false).total;
         }
 
         Widget row(Item i) {
@@ -246,7 +259,7 @@ class _ItemPickerSheetState extends ConsumerState<_ItemPickerSheet> {
             title: i.name,
             subtitle: [
               inr(price),
-              'GST ${rateLabel(i.taxRate)}',
+              if (widget.gst) 'GST ${rateLabel(i.taxRate)}',
               if (i.itemType == 'product') 'Stock ${qtyFmt(stock)} ${i.unit}',
             ].join(' · '),
             badge: out && sale ? const Badge2('Out of stock', color: AppColors.warning) : null,
@@ -279,7 +292,7 @@ class _ItemPickerSheetState extends ConsumerState<_ItemPickerSheet> {
         }
 
         void done() => Navigator.pop(context, <LineDraft>[
-              for (final e in picked) LineDraft.fromItem(s.itemById[e.key]!, salePrice: sale, qty: e.value),
+              for (final e in picked) line(e),
             ]);
 
         return Column(
@@ -294,10 +307,7 @@ class _ItemPickerSheetState extends ConsumerState<_ItemPickerSheet> {
                   TextButton.icon(
                     icon: const Icon(Icons.add_box_outlined, size: 18),
                     label: const Text('New item'),
-                    onPressed: () async {
-                      final id = await push<int>(context, ItemFormScreen(initialName: _q.isEmpty ? null : _q));
-                      if (id != null) _set(id, (_qty[id] ?? 0) + 1);
-                    },
+                    onPressed: _newItem,
                   ),
                 ],
               ),
@@ -314,12 +324,20 @@ class _ItemPickerSheetState extends ConsumerState<_ItemPickerSheet> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(Space.md, 0, Space.md, Space.lg),
                 children: [
+                  if (_q.isNotEmpty && !s.items.any((i) => i.name.toLowerCase() == q))
+                    ListRow(
+                      key: const Key('add-new-item'),
+                      leading: const IconBadge(Icons.add_box_outlined, color: AppColors.brand),
+                      title: 'Add "$_q" as a new item',
+                      subtitle: 'Saved, so you can pick it next time',
+                      onTap: _newItem,
+                    ),
                   ListRow(
                     leading: const IconBadge(Icons.edit_note, color: AppColors.violet),
                     title: _q.isEmpty ? 'One-off line' : 'Add "$_q" as a one-off line',
-                    subtitle: 'Not saved as an item. Set rate and GST next.',
+                    subtitle: widget.gst ? 'Not saved as an item. Set rate and GST next.' : 'Not saved as an item. Set the rate next.',
                     onTap: () => Navigator.pop(context, [
-                      LineDraft(name: _q.isEmpty ? 'Item' : _q, unit: 'NOS', taxRate: 18),
+                      LineDraft(name: _q.isEmpty ? 'Item' : _q, unit: 'NOS', taxRate: widget.gst ? 18 : 0),
                     ]),
                   ),
                   if (recent.isNotEmpty) ...[

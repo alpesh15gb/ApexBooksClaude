@@ -126,7 +126,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
     } else {
       _partyId = widget.partyId;
       _prefix = prefs.prefixFor(type);
-      _number = await repo.nextNumber(type);
+      _number = await repo.nextNumber(type, prefix: _prefix);
       if (widget.amount != null) _amount.text = numInput(round2(widget.amount!));
       if (widget.note != null) _notes.text = widget.note!;
       // Smart default: the mode and account of the last payment of this kind.
@@ -290,7 +290,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
     );
     if (!mounted) return;
     if (again == true && !_editing) {
-      final next = await ref.read(txnRepoProvider).nextNumber(type);
+      final next = await ref.read(txnRepoProvider).nextNumber(type, prefix: _prefix);
       if (!mounted) return;
       setState(() {
         _savedFrom = null;
@@ -366,6 +366,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
           title: formTitle(type),
           type: type,
           onSave: () => _save(s),
+          confirmClose: () => _dirty,
           trailing: [
             if (_editing) ...[
               Badge2('Editing $_prefix$_number', color: colorFor(type)),
@@ -549,7 +550,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (accounts.isNotEmpty)
         row(
-          'Payment type',
+          type.accountLabel,
           SmallDropdown<int>(
             key: const Key('payment-account'),
             value: account?.id ?? accounts.first.id,

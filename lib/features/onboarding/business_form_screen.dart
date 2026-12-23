@@ -37,6 +37,12 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
   late bool _showBank;
   bool _saving = false;
   bool _stateMissing = false;
+  String _baseline = '';
+
+  String _signature() => [
+        for (final c in _c.values) c.text,
+        _stateCode, _businessType, _showUpi, _showBank,
+      ].join('|');
 
   @override
   void initState() {
@@ -61,6 +67,7 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
     _businessType = p.businessType;
     _showUpi = p.showUpiQr;
     _showBank = p.showBankDetails;
+    _baseline = _signature();
   }
 
   @override
@@ -338,7 +345,9 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
       },
       child: Form(
         key: _form,
-        child: AppPage(
+        child: UnsavedGuard(
+          isDirty: () => !_saving && _signature() != _baseline,
+          child: AppPage(
           title: 'Business profile',
           subtitle: 'How your business appears to customers',
           maxWidth: 1040,
@@ -381,6 +390,7 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
               invoice,
             ],
           ],
+        ),
         ),
       ),
     );

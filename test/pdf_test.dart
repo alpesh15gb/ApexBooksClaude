@@ -169,6 +169,8 @@ void main() {
         'GST detailed',
         'Modern',
         'Minimal',
+        'Ruled',
+        'Ruled colour',
         'Thermal 80 mm',
         'Thermal 58 mm',
       ]);
