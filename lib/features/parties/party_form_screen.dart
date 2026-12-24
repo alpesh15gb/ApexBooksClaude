@@ -269,8 +269,6 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
   }
 
   Widget _essentials() {
-    final g = Gstin.normalize(_gstin.text);
-    final gValid = g.length == 15 && Gstin.validate(g) == null;
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Essentials', style: context.tt.titleMedium),
@@ -310,7 +308,6 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
                 ? 'State set to ${stateName(_stateCode)} from the GSTIN'
                 : 'Leave empty for unregistered parties',
             counterText: '',
-            suffixIcon: gValid ? const Icon(Icons.check_circle_rounded, color: AppColors.positive) : null,
           ),
           onChanged: (v) {
             final code = Gstin.stateCodeOf(v);

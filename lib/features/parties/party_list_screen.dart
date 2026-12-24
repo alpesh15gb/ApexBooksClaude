@@ -121,20 +121,17 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
                 PopupMenuItem(value: _Sort.recent, child: Text('Recent activity')),
               ],
             ),
-            IconButton(
-              tooltip: 'Add party',
-              icon: const Icon(Icons.person_add_alt_1_rounded),
-              onPressed: () => push(context, const PartyFormScreen()),
-            ),
-          ],
-          floatingActionButton: split || s.parties.isEmpty
-              ? null
-              : FloatingActionButton.extended(
-                  heroTag: 'add-party',
+            if (s.parties.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: GradientButton(
+                  label: 'Add party',
+                  icon: Icons.person_add_alt_1_rounded,
+                  height: 40,
                   onPressed: () => push(context, const PartyFormScreen()),
-                  icon: const Icon(Icons.person_add_alt_1_rounded),
-                  label: const Text('Add party'),
                 ),
+              ),
+          ],
           toolbar: s.parties.isEmpty
               ? null
               : SearchPill(

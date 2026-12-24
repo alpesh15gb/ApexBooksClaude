@@ -365,7 +365,7 @@ extension _PhoneDocForm on _TxnFormState {
         },
         iconAlignment: IconAlignment.end,
         icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
-        label: Text(_priceIncl ? 'Incl. GST' : 'Excl. GST'),
+        label: Text(_priceIncl ? 'With GST' : 'Without GST'),
       ),
       children: [
         for (final l in lines)

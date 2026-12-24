@@ -26,6 +26,7 @@ class SyncBanner extends ConsumerWidget {
         final banner = _banner(context, sync);
         if (banner == null) return child;
         return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Material(
               color: context.cs.surfaceContainerHighest,
@@ -41,6 +42,7 @@ class SyncBanner extends ConsumerWidget {
   }
 
   Widget? _banner(BuildContext context, SyncService sync) {
+    final quiet = TextButton.styleFrom(foregroundColor: context.cs.onSurface);
     if (sync.state == SyncState.conflict) {
       return _Bar(
         key: const Key('sync-conflict'),
@@ -50,7 +52,7 @@ class SyncBanner extends ConsumerWidget {
             '${sync.message ?? 'These books were changed on two devices.'} '
             "Choose which books to keep. The other copy stays saved on the server.",
         actions: [
-          TextButton(onPressed: sync.useServerBooks, child: const Text("Use the other device's")),
+          TextButton(style: quiet, onPressed: sync.useServerBooks, child: const Text("Use the other device's")),
           FilledButton(onPressed: sync.keepThisDevice, child: const Text("Keep this device's")),
         ],
       );
@@ -82,7 +84,7 @@ class SyncBanner extends ConsumerWidget {
             "${open.displayName}'s books are only on this device. "
             'Add them to your account, so they show on your other devices?',
         actions: [
-          TextButton(onPressed: () => sync.dismissUploadOffer(only: open), child: const Text('Not now')),
+          TextButton(style: quiet, onPressed: () => sync.dismissUploadOffer(only: open), child: const Text('Not now')),
           FilledButton(onPressed: () => sync.upload([open]), child: const Text('Add to my account')),
         ],
       );

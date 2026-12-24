@@ -290,7 +290,9 @@ class InitialsAvatar extends StatelessWidget {
     for (final c in name.codeUnits) {
       h = (h * 31 + c) & 0x7fffffff;
     }
-    final color = AppColors.series[h % AppColors.series.length];
+    final base = AppColors.series[h % AppColors.series.length];
+    // Dark mode: the same hue, light enough to read on its own tint.
+    final color = context.isDark ? Color.lerp(base, Colors.white, 0.55)! : base;
     return Container(
       width: radius * 2,
       height: radius * 2,

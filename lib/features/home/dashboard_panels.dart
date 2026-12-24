@@ -30,14 +30,12 @@ class DashboardHeader extends StatelessWidget {
     required this.business,
     required this.today,
     required this.wide,
-    required this.onSearch,
   });
 
   final String greeting;
   final String business;
   final DateTime today;
   final bool wide;
-  final VoidCallback onSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -70,22 +68,12 @@ class DashboardHeader extends StatelessWidget {
         children: [
           Expanded(child: title),
           if (wide) ...[
-            SizedBox(
-              width: 260,
-              child: SearchPill(hint: 'Search or jump to…', readOnly: true, onTap: onSearch),
-            ),
-            const SizedBox(width: Space.md),
             GradientButton(
               label: 'New sale',
               icon: Icons.add_rounded,
               onPressed: () => openNewTxn(context, TxnType.saleInvoice),
             ),
-          ] else
-            IconButton.filledTonal(
-              tooltip: 'Search',
-              onPressed: onSearch,
-              icon: const Icon(Icons.search_rounded),
-            ),
+          ],
           const SizedBox(width: Space.sm),
           const AccountAvatarButton(),
         ],
@@ -149,9 +137,10 @@ class SalesHero extends StatelessWidget {
                     style: TextStyle(color: soft, fontSize: 12), overflow: TextOverflow.ellipsis),
               ),
             ] else
-              const Flexible(
-                child: Text('Your trend appears here as you bill',
-                    style: TextStyle(color: soft, fontSize: 12), overflow: TextOverflow.ellipsis),
+              Flexible(
+                child: Text(
+                    points.every((p) => p.value == 0) ? 'Your trend appears here as you bill' : 'Last $range months',
+                    style: const TextStyle(color: soft, fontSize: 12), overflow: TextOverflow.ellipsis),
               ),
             const SizedBox(width: 12),
             Text('Today ${inrRound(s.salesToday)}',
@@ -674,6 +663,7 @@ class CashFlowPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final six = s.last(6);
     final cur = six.last;
+    final empty = six.every((m) => m.moneyIn == 0 && m.moneyOut == 0);
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -684,7 +674,7 @@ class CashFlowPanel extends StatelessWidget {
               Text('Money in and out of cash and bank', style: context.tt.bodySmall),
             ]),
           ),
-          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          if (!empty) Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
             Text('Net this month', style: context.tt.labelSmall),
             Text('${cur.net >= 0 ? '+' : '-'}${inrRound(cur.net.abs())}',
                 style: context.tt.titleSmall?.copyWith(
@@ -694,6 +684,13 @@ class CashFlowPanel extends StatelessWidget {
           ]),
         ]),
         const SizedBox(height: Space.lg),
+        if (empty)
+          const EmptyIllustration(
+            icon: Icons.swap_vert_rounded,
+            title: 'No money in or out yet',
+            message: 'Record a payment, a cash sale or an expense and it shows here month by month.',
+          )
+        else ...[
         BarChart(
           points: [for (final m in six) ChartPoint(_monthShort.format(m.month), m.moneyIn)],
           second: [for (final m in six) ChartPoint(_monthShort.format(m.month), m.moneyOut)],
@@ -708,6 +705,7 @@ class CashFlowPanel extends StatelessWidget {
           const SizedBox(width: Space.lg),
           Expanded(child: ChartLegend(color: AppColors.negative, label: 'Out', value: inrShort(cur.moneyOut))),
         ]),
+        ],
       ]),
     );
   }

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../data/books.dart';
+import '../../data/business.dart';
 import '../../data/db.dart';
 import '../../data/providers.dart';
 import '../../data/txn_type.dart';
@@ -64,7 +65,6 @@ class CashBankScreen extends ConsumerWidget {
             .where((t) => isActive(t) && accounts.any((a) => accountDelta(t, a.id) != 0 || t.toAccountId == a.id))
             .take(8)
             .toList();
-        final wide = MediaQuery.sizeOf(context).width >= 840;
         if (isPhone(context)) {
           return _CashBankPhone(s: s, total: total, cash: cash, cashAcc: cashAcc, banks: banks, recent: recent);
         }
@@ -72,26 +72,6 @@ class CashBankScreen extends ConsumerWidget {
         return AppPage(
           title: 'Cash & bank',
           subtitle: '${accounts.length} ${accounts.length == 1 ? 'account' : 'accounts'}',
-          actions: [
-            IconButton(
-              tooltip: 'Move money',
-              icon: const Icon(Icons.swap_horiz_rounded),
-              onPressed: () => push(context, const TransferFormScreen()),
-            ),
-            IconButton(
-              tooltip: 'Add bank account',
-              icon: const Icon(Icons.add_card_rounded),
-              onPressed: () => push(context, const AccountFormScreen()),
-            ),
-          ],
-          floatingActionButton: wide
-              ? null
-              : FloatingActionButton.extended(
-                  heroTag: 'move-money',
-                  onPressed: () => push(context, const TransferFormScreen()),
-                  icon: const Icon(Icons.swap_horiz_rounded),
-                  label: const Text('Move money'),
-                ),
           children: [
             FadeSlideIn(
               child: HeroCard(
@@ -156,12 +136,6 @@ class CashBankScreen extends ConsumerWidget {
                   color: AppColors.negative,
                   onTap: () => openNewTxn(context, TxnType.paymentOut),
                 ),
-                if (banks.isEmpty)
-                  ActionTile(
-                    icon: Icons.add_card_rounded,
-                    label: 'Add bank',
-                    onTap: () => push(context, const AccountFormScreen()),
-                  ),
               ]),
             ),
             const SectionHeader('Accounts', subtitle: 'Tap one for its statement'),
@@ -185,7 +159,13 @@ class CashBankScreen extends ConsumerWidget {
             ]),
             const SectionHeader('Money in and out', subtitle: 'Last 6 months, all accounts'),
             Panel(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              child: flows.every((f) => f.$2 == 0 && f.$3 == 0)
+                  ? const EmptyIllustration(
+                      icon: Icons.swap_vert_rounded,
+                      title: 'No money in or out yet',
+                      message: 'Record a payment, a cash sale or an expense and it shows here month by month.',
+                    )
+                  : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Row(children: [
                   _Legend(color: AppColors.positive, label: 'In'),
                   SizedBox(width: Space.lg),
@@ -276,8 +256,7 @@ class _CashBankPhone extends ConsumerWidget {
             SheetAction(Icons.north_east_rounded, 'Withdraw',
                 () => push(context, TransferFormScreen(fromId: banks.first.id, toId: cashAcc.id)),
                 color: AppColors.warning),
-          ] else
-            SheetAction(Icons.add_card_rounded, 'Add bank', () => push(context, const AccountFormScreen())),
+          ],
           SheetAction(Icons.call_received_rounded, 'Payment in', () => openNewTxn(context, TxnType.paymentIn),
               color: AppColors.positive),
           SheetAction(Icons.call_made_rounded, 'Payment out', () => openNewTxn(context, TxnType.paymentOut),
@@ -510,19 +489,19 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
             ),
             const SizedBox(height: Space.md),
             Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
-              ActionChip(
-                avatar: const Icon(Icons.swap_horiz_rounded, size: 18),
-                label: const Text('Move money from here'),
+              ActionPill(
+                icon: Icons.swap_horiz_rounded,
+                label: 'Move money from here',
                 onPressed: () => push(context, TransferFormScreen(fromId: a.id)),
               ),
-              ActionChip(
-                avatar: const Icon(Icons.call_received_rounded, size: 18),
-                label: const Text('Payment in'),
+              ActionPill(
+                icon: Icons.call_received_rounded,
+                label: 'Payment in',
                 onPressed: () => openNewTxn(context, TxnType.paymentIn),
               ),
-              ActionChip(
-                avatar: const Icon(Icons.call_made_rounded, size: 18),
-                label: const Text('Payment out'),
+              ActionPill(
+                icon: Icons.call_made_rounded,
+                label: 'Payment out',
                 onPressed: () => openNewTxn(context, TxnType.paymentOut),
               ),
             ]),
@@ -707,6 +686,10 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
       text: (widget.account?.openingBalance ?? 0) == 0 ? '' : numInput(widget.account!.openingBalance));
   bool _saving = false;
 
+  /// Whether this account's details are the ones printed on invoices; null
+  /// until the user decides.
+  bool? _onInvoices;
+
   bool get _isCash => widget.account?.kind == 'cash';
 
   @override
@@ -717,10 +700,38 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
     super.dispose();
   }
 
+  String get _digits => _number.text.replaceAll(' ', '').trim();
+
+  /// On for the account invoices already print, and for a new account when
+  /// the profile has no bank details yet.
+  bool _printed(BusinessProfile b) =>
+      _onInvoices ??
+      (widget.account == null
+          ? !b.hasBankDetails
+          : b.showBankDetails && b.hasBankDetails && b.accountNo == widget.account!.accountNumber);
+
+  /// Copies the details to the business profile, which invoices print from.
+  Future<void> _saveToInvoices(BusinessProfile b) async {
+    if (_isCash || _digits.isEmpty) return;
+    final repo = ref.read(settingsRepoProvider);
+    if (_printed(b)) {
+      await repo.saveBusiness(b.copyWith(
+        bankName: _bank.text.trim(),
+        accountNo: _digits,
+        ifsc: _ifsc.text.trim().toUpperCase(),
+        accountHolder: b.accountHolder.isEmpty ? b.name : b.accountHolder,
+        showBankDetails: true,
+      ));
+    } else if (_onInvoices == false && b.accountNo == _digits) {
+      await repo.set('business.showBankDetails', '0');
+    }
+  }
+
   Future<void> _save() async {
     if (_saving || !_form.currentState!.validate()) return;
     setState(() => _saving = true);
     try {
+      final business = await ref.read(settingsRepoProvider).business();
       await ref.read(accountRepoProvider).save(AccountsCompanion(
             id: widget.account == null ? const Value.absent() : Value(widget.account!.id),
             name: Value(_name.text.trim()),
@@ -731,6 +742,7 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
             upiId: Value(_upi.text.trim()),
             openingBalance: Value(parseAmount(_opening.text)),
           ));
+      await _saveToInvoices(business);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -809,6 +821,7 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
   @override
   Widget build(BuildContext context) {
     final isNew = widget.account == null;
+    final business = ref.watch(businessProvider).value ?? const BusinessProfile();
     final form = Form(
       key: _form,
       onChanged: () => setState(() {}),
@@ -849,7 +862,7 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Bank details', style: context.tt.titleMedium),
                   const SizedBox(height: 2),
-                  Text('Optional. Shown on your statements.',
+                  Text('Optional.',
                       style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
                   const SizedBox(height: Space.md),
                   TextFormField(
@@ -861,6 +874,7 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
                   const SizedBox(height: Space.md),
                   TextFormField(
                     controller: _ifsc,
+                    autovalidateMode: AutovalidateMode.onUserInteractionIfError,
                     textCapitalization: TextCapitalization.characters,
                     decoration: InputDecoration(
                       labelText: 'IFSC',
@@ -878,6 +892,7 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
                   const SizedBox(height: Space.md),
                   TextFormField(
                     controller: _upi,
+                    autovalidateMode: AutovalidateMode.onUserInteractionIfError,
                     keyboardType: TextInputType.emailAddress,
                     decoration: const InputDecoration(labelText: 'UPI ID', hintText: 'e.g. business@hdfcbank'),
                     validator: (v) {
@@ -885,6 +900,19 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
                       if (s.isEmpty) return null;
                       return s.contains('@') ? null : 'A UPI ID looks like name@bank';
                     },
+                  ),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: SwitchListTile(
+                      key: const Key('account-on-invoices'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Print this account on invoices'),
+                      subtitle: Text(_digits.isEmpty
+                          ? 'Enter the account number first'
+                          : 'Customers see the bank name, account number and IFSC'),
+                      value: _digits.isNotEmpty && _printed(business),
+                      onChanged: _digits.isEmpty ? null : (v) => setState(() => _onInvoices = v),
+                    ),
                   ),
                 ]),
               ),
