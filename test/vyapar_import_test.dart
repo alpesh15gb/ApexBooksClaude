@@ -74,6 +74,8 @@ const _schema = [
   '''CREATE TABLE txn_payment_mapping (id integer primary key autoincrement, payment_id integer not null, cheque_id integer default null,
       txn_id integer not null, amount double default 0)''',
   'CREATE TABLE kb_linked_transactions (linked_id integer primary key autoincrement, txn_source_id integer NOT NULL, txn_destination_id integer NOT NULL)',
+  '''CREATE TABLE kb_txn_links (txn_links_id integer primary key autoincrement, txn_links_txn_1_id integer,
+      txn_links_txn_2_id integer, txn_links_amount double)''',
   '''CREATE TABLE kb_prefix (prefix_id integer primary key autoincrement, prefix_firm_id integer, prefix_txn_type integer default 1,
       prefix_value varchar(50) default '', prefix_is_default integer default 0)''',
   '''CREATE TABLE kb_bank_adjustments(bank_adj_id integer primary key autoincrement, bank_adj_bank_id integer, bank_adj_type integer,
@@ -125,6 +127,8 @@ List<String> _data() {
     "INSERT INTO kb_transactions (txn_id, txn_name_id, txn_cash_amount, txn_balance_amount, txn_type, txn_date, txn_ref_number_char, txn_status) VALUES (8, 1, 0, 236, 27, '2026-04-02 00:00:00', '1', 4)",
     "INSERT INTO kb_lineitems (lineitem_txn_id, item_id, quantity, priceperunit, total_amount, lineitem_tax_amount, lineitem_unit_id, lineitem_tax_id) VALUES (8, 1, 2, 100, 236, 36, 1, 24)",
     'INSERT INTO kb_linked_transactions (txn_source_id, txn_destination_id) VALUES (8, 2)',
+    // Payment 5 was put on the opening balance and on sale 2; the last link points nowhere.
+    'INSERT INTO kb_txn_links (txn_links_txn_1_id, txn_links_txn_2_id, txn_links_amount) VALUES (1, 5, 80), (5, 2, 130), (5, 99, 10)',
     // 9: cancelled invoice (does not count anywhere).
     "INSERT INTO kb_transactions (txn_id, txn_name_id, txn_cash_amount, txn_balance_amount, txn_type, txn_date, txn_ref_number_char) VALUES (9, 1, 0, 50, 65, '2026-04-13 00:00:00', '3')",
     "INSERT INTO kb_lineitems (lineitem_txn_id, item_id, quantity, priceperunit, total_amount, lineitem_unit_id) VALUES (9, 2, 1, 50, 50, 2)",
@@ -237,6 +241,14 @@ void main() {
       }
       expect(report.partyMismatches, isEmpty);
       expect(report.stockMismatches, isEmpty);
+
+      // The links between payments and invoices come along too.
+      final all = await db.select(db.txns).get();
+      final settled = settleBooks(await db.select(db.parties).get(), all, await db.select(db.settlements).get());
+      final asha = all.firstWhere((t) => t.type == 'saleInvoice' && t.number == 1);
+      expect(settled.docs[asha.id], 6); // 236 less 60 cash, 40 bank and 130 linked
+      expect(settled.opening[asha.partyId], 420);
+      expect(plan.notes.where((n) => n.startsWith('1 link ')), hasLength(1));
 
       final accounts = await db.select(db.accounts).get();
       final txns = await db.select(db.txns).get();

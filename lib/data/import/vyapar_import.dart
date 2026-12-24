@@ -513,6 +513,7 @@ class _Builder {
     }
     final skipped = <int, int>{};
     var splitDocs = 0, cessDocs = 0, docTax = 0, unpaidOther = 0, orderAdvances = 0;
+    final openings = <int>{}; // vyapar ids that became a party's opening balance
     final pendingLinks = <int, int>{}; // new txn index -> vyapar destination id
 
     for (final r in rows) {
@@ -530,6 +531,7 @@ class _Builder {
           final sign = code == VyaparTxn.openingReceivable ? 1 : -1;
           _partyOpening[party] = (_partyOpening[party] ?? 0) + sign * vTotal;
           _partyOpeningDate[party] = date;
+          openings.add(vid);
         }
         plan.count(VyaparTxn.label(code));
         continue;
@@ -796,6 +798,7 @@ class _Builder {
             updatedAt: Value(created),
           ),
         );
+        if (!type.isPayment) plan.settle(id, txnId, amount);
         plan.count('Split payments');
       }
     }
@@ -830,10 +833,16 @@ class _Builder {
     }
     if (cessDocs > 0) plan.notes.add('Cess on $cessDocs documents is kept in the total as an additional charge.');
     if (docTax > 0) plan.notes.add('Bill-level tax on $docTax documents is kept in the total as an additional charge.');
-    if (db.rows('kb_txn_links').isNotEmpty) {
+    var unlinked = 0;
+    for (final l in db.rows('kb_txn_links').sortedBy<num>((l) => _int(l['txn_links_id']) ?? 0)) {
+      final a = _int(l['txn_links_txn_1_id']), b = _int(l['txn_links_txn_2_id']);
+      final known = [a, b].every((x) => _txnId.containsKey(x) || openings.contains(x));
+      if (!known || !plan.settle(_txnId[a], _txnId[b], _num(l['txn_links_amount']))) unlinked++;
+    }
+    if (unlinked > 0) {
       plan.notes.add(
-        'Vyapar linked some payments to particular invoices. ApexBooks settles payments against the '
-        'oldest unpaid invoices instead, so party balances match but an invoice may show a different due.',
+        '$unlinked link${unlinked == 1 ? '' : 's'} between payments and invoices could not be brought in. '
+        'Those payments settle the oldest unpaid invoices instead. Party balances are not affected.',
       );
     }
   }
