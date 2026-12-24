@@ -19,6 +19,7 @@ import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/pickers.dart';
 import '../nav.dart';
+import '../items/price_update.dart';
 import '../purchases/bill_attachments.dart';
 import '../sales/sales_logic.dart';
 import 'doc_draft.dart';
@@ -48,6 +49,7 @@ class TxnFormScreen extends StatefulWidget {
     required this.type,
     this.editId,
     this.partyId,
+    this.itemId,
     this.convertFromId,
     this.returnOfId,
     this.convertFromIdForCopy,
@@ -57,6 +59,9 @@ class TxnFormScreen extends StatefulWidget {
   final TxnType type;
   final int? editId;
   final int? partyId;
+
+  /// Item to start the document with.
+  final int? itemId;
 
   /// Estimate / challan / purchase order being converted.
   final int? convertFromId;
@@ -606,6 +611,11 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
       }
       if (_lines.isNotEmpty) _priceIncl = _lines.every((l) => l.priceIncludesTax);
     }
+    final first = spec.itemId == null || _lines.isNotEmpty ? null : await ref.read(itemRepoProvider).byId(spec.itemId!);
+    if (first != null) {
+      _lines.add(_blank()..applyItem(first, salePrice: type.usesSalePrice, includesTax: _priceIncl, taxed: _gst));
+      _lines.add(_blank());
+    }
     if (_lines.isEmpty) _lines.addAll([_blank(), _blank()]);
     _showNotes = _notes.text.isNotEmpty;
     _showTerms = _terms.text.isNotEmpty;
@@ -873,6 +883,8 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
         if (mounted) showSnack(context, 'Saved, but a file could not be attached: $e');
       }
     }
+    if (!mounted) return;
+    if (type == TxnType.purchaseBill) await offerPriceUpdates(context, ref, id);
     if (!mounted) return;
     if (share) {
       final doc = await repo.load(id);

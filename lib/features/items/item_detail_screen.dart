@@ -188,7 +188,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
               SheetAction(Icons.edit_outlined, 'Edit item', () => push(context, ItemFormScreen(item: item))),
               if (!isService)
                 SheetAction(Icons.shopping_bag_outlined, 'New purchase',
-                    () => openNewTxn(context, TxnType.purchaseBill)),
+                    () => openNewTxn(context, TxnType.purchaseBill, itemId: item.id)),
               SheetAction(Icons.delete_outline_rounded, 'Delete item', () => _delete(item), destructive: true),
             ]),
           ),
@@ -230,7 +230,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
             if (!isService)
               SheetAction(Icons.tune_rounded, 'Adjust stock', () => showAdjustStockSheet(context, ref, item, stock)),
             SheetAction(Icons.edit_outlined, 'Edit', () => push(context, ItemFormScreen(item: item))),
-            SheetAction(Icons.receipt_long_rounded, 'New sale', () => openNewTxn(context, TxnType.saleInvoice),
+            SheetAction(Icons.receipt_long_rounded, 'New sale', () => openNewTxn(context, TxnType.saleInvoice, itemId: item.id),
                 color: AppColors.positive),
           ]),
           const SizedBox(height: Space.sm),

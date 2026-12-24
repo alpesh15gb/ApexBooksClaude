@@ -282,7 +282,9 @@ final recentItemsProvider = FutureProvider.family<List<int>, TxnSide>((ref, side
   final s = await ref.watch(snapshotProvider.future);
   final latest = s.txns.where((t) => typeOf(t).hasItems && typeOf(t).side == side).take(60).toList();
   final lines = await ref.watch(txnRepoProvider).linesOfAll([for (final t in latest) t.id]);
-  return recentItemIds(latest, lines, side, limit: 8);
+  // Hidden items stay off the list.
+  final shown = [for (final l in lines) if (s.itemById[l.itemId]?.isActive ?? false) l];
+  return recentItemIds(latest, shown, side, limit: 8);
 });
 
 /// Due date from the party's credit days, or null when they have none.

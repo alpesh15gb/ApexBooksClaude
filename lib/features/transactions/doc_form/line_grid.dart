@@ -89,7 +89,7 @@ class _RowCtl {
       : name = TextEditingController(text: l.name),
         hsn = TextEditingController(text: l.hsn),
         desc = TextEditingController(text: l.description),
-        qty = TextEditingController(text: l.isBlank && l.qty == 0 ? '' : numInput(l.qty)),
+        qty = TextEditingController(text: l.isBlank && l.qty == 0 ? '' : qtyInput(l.qty)),
         price = TextEditingController(text: l.rate == 0 && l.isBlank ? '' : numInput(l.rate)),
         discPct = TextEditingController(text: l.discountPercent == 0 ? '' : numInput(round2(l.discountPercent))),
         discAmt = TextEditingController(),
@@ -176,7 +176,7 @@ class _LinesEditorState extends State<LinesEditor> {
     set(c.name, l.name);
     set(c.hsn, l.hsn);
     set(c.desc, l.description);
-    set(c.qty, l.qty == 0 && l.isBlank ? '' : numInput(l.qty));
+    set(c.qty, l.qty == 0 && l.isBlank ? '' : qtyInput(l.qty));
     set(c.price, l.rate == 0 && l.isBlank ? '' : numInput(l.rate));
     set(c.discPct, l.discountPercent == 0 ? '' : numInput(round2(l.discountPercent)));
     _fillDerived(l, c, except: except);

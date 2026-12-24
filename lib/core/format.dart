@@ -51,7 +51,15 @@ double parseAmount(String? s) {
 String numInput(num v) {
   if (v == 0) return '';
   if (v == v.roundToDouble()) return v.toInt().toString();
-  return v.toStringAsFixed(2).replaceFirst(RegExp(r'0+$'), '');
+  return v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+}
+
+/// Formats a quantity for an input field. Keeps 3 decimals (125 g of a
+/// kilo), as [qtyFmt] shows them.
+String qtyInput(num v) {
+  if (v == 0) return '';
+  if (v == v.roundToDouble()) return v.toInt().toString();
+  return v.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
 }
 
 DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);

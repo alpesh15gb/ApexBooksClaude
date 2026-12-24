@@ -36,7 +36,7 @@ class _LineEditor extends StatefulWidget {
 
 class _LineEditorState extends State<_LineEditor> {
   late final _name = TextEditingController(text: widget.line.name);
-  late final _qty = TextEditingController(text: numInput(widget.line.qty));
+  late final _qty = TextEditingController(text: qtyInput(widget.line.qty));
   late final _rate = TextEditingController(text: numInput(widget.line.rate));
   late final _disc = TextEditingController(text: numInput(widget.line.discountPercent));
   late final _discAmt = TextEditingController();
@@ -44,11 +44,17 @@ class _LineEditorState extends State<_LineEditor> {
   late final _unit = TextEditingController(text: widget.line.unit);
   late final _desc = TextEditingController(text: widget.line.description);
 
+  // The rate and percentage as last shown. They are rounded for the field,
+  // so the line keeps its full figure until one is typed over.
+  late String _rateShown, _discShown;
+
   LineDraft get l => widget.line;
 
   @override
   void initState() {
     super.initState();
+    _rateShown = _rate.text;
+    _discShown = _disc.text;
     _syncDiscAmt();
   }
 
@@ -68,8 +74,10 @@ class _LineEditorState extends State<_LineEditor> {
   void _read() {
     l.name = _name.text.trim();
     l.qty = parseAmount(_qty.text);
-    l.rate = parseAmount(_rate.text);
-    l.discountPercent = parseAmount(_disc.text).clamp(0, 100).toDouble();
+    if (_rate.text != _rateShown) l.rate = parseAmount(_rate.text);
+    if (_disc.text != _discShown) l.discountPercent = parseAmount(_disc.text).clamp(0, 100).toDouble();
+    _rateShown = _rate.text;
+    _discShown = _disc.text;
     l.hsn = _hsn.text.trim();
     l.unit = _unit.text.trim();
     l.description = _desc.text.trim();
@@ -170,6 +178,7 @@ class _LineEditorState extends State<_LineEditor> {
                         final amt = parseAmount(v);
                         l.discountPercent = gross <= 0 ? 0 : (amt / gross * 100).clamp(0, 100).toDouble();
                         _disc.text = l.discountPercent == 0 ? '' : l.discountPercent.toStringAsFixed(4).replaceFirst(RegExp(r'\.?0+$'), '');
+                        _discShown = _disc.text;
                       }),
                     ),
                   ),

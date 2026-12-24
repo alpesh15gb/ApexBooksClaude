@@ -405,9 +405,9 @@ class ItemPhoneRow extends StatelessWidget {
         actions: [
           SheetAction(Icons.open_in_new_rounded, 'Open', () => openItem(context, item.id)),
           SheetAction(Icons.edit_outlined, 'Edit', () => push(context, ItemFormScreen(item: item))),
-          SheetAction(Icons.receipt_long_rounded, 'New sale', () => openNewTxn(context, TxnType.saleInvoice)),
+          SheetAction(Icons.receipt_long_rounded, 'New sale', () => openNewTxn(context, TxnType.saleInvoice, itemId: item.id)),
           if (!service)
-            SheetAction(Icons.shopping_bag_outlined, 'New purchase', () => openNewTxn(context, TxnType.purchaseBill)),
+            SheetAction(Icons.shopping_bag_outlined, 'New purchase', () => openNewTxn(context, TxnType.purchaseBill, itemId: item.id)),
         ],
       ),
     );

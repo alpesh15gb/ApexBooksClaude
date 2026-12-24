@@ -15,6 +15,15 @@ StockState stockState(Item i, double stock) {
   return StockState.inStock;
 }
 
+/// The item a barcode scanner or typed code means: the only one whose code
+/// is exactly [typed]. Null when none or several have it.
+Item? itemByCode(Iterable<Item> items, String typed) {
+  final code = typed.trim().toLowerCase();
+  if (code.isEmpty) return null;
+  final hits = items.where((i) => i.code.trim().toLowerCase() == code).take(2).toList();
+  return hits.length == 1 ? hits.single : null;
+}
+
 /// Price without GST, whichever way the item stores it.
 double exTax(double price, bool inclTax, double rate) =>
     inclTax && rate > 0 ? round2(price * 100 / (100 + rate)) : price;
