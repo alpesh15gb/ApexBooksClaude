@@ -63,8 +63,8 @@ class _ConflictDialog extends StatelessWidget {
                   Text(same
                       ? 'The documents, parties and items are the same on both. Only settings or other '
                           'details differ. Choose which books to keep.'
-                      : "The two can't be joined, so choose which books to keep. If you need something from the "
-                          'other copy, note it down first and enter it again after.'),
+                      : "They can't be joined, so choose which to keep. Note down anything you need from the "
+                          'other copy, and enter it again after.'),
                   const SizedBox(height: Space.lg),
                   LayoutBuilder(builder: (context, c) {
                     final a = _Side(

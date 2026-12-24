@@ -353,20 +353,15 @@ class _CompanySwitcherSheetState extends State<CompanySwitcherSheet> {
                 child: Column(
                   children: [
                     for (final c in shown)
-                      ListRow(
+                      _CompanyTile(
                         key: ValueKey('company-${c.id}'),
-                        leading: InitialsAvatar(c.displayName, radius: 20),
-                        title: c.displayName,
-                        subtitle: c.name.trim().isEmpty
-                            ? 'Not set up yet'
-                            : (c.gstin.isNotEmpty ? 'GSTIN ${c.gstin}' : 'Not GST registered'),
-                        badge: _where(c),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (c.id == current.id)
-                              const Badge2('Open', color: AppColors.positive, icon: Icons.check_rounded),
-                            PopupMenuButton<_Kind>(
+                        company: c,
+                        badges: [
+                          if (c.id == current.id)
+                            const Badge2('Open', color: AppColors.positive, icon: Icons.check_rounded),
+                          ?_where(c),
+                        ],
+                        menu: PopupMenuButton<_Kind>(
                               key: ValueKey('company-menu-${c.id}'),
                               tooltip: 'More for ${c.displayName}',
                               icon: Icon(Icons.more_vert_rounded, color: context.cs.onSurfaceVariant),
@@ -403,8 +398,6 @@ class _CompanySwitcherSheetState extends State<CompanySwitcherSheet> {
                                 ),
                               ],
                             ),
-                          ],
-                        ),
                         onTap: () =>
                             Navigator.pop(context, c.id == current.id ? null : _SwitcherAction(_Kind.open, c.id)),
                       ),
@@ -428,6 +421,53 @@ class _CompanySwitcherSheetState extends State<CompanySwitcherSheet> {
       },
     );
   }
+}
+
+/// One company in the list. Its badges have a line of their own, so the name
+/// stays readable on a small phone.
+class _CompanyTile extends StatelessWidget {
+  const _CompanyTile(
+      {super.key, required this.company, required this.badges, required this.menu, required this.onTap});
+  final Company company;
+  final List<Widget> badges;
+  final Widget menu;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(Radii.md),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 12),
+            child: Row(children: [
+              InitialsAvatar(company.displayName, radius: 20),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(company.displayName,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.titleSmall),
+                  const SizedBox(height: 2),
+                  Text(
+                    company.name.trim().isEmpty
+                        ? 'Not set up yet'
+                        : (company.gstin.isNotEmpty ? 'GSTIN ${company.gstin}' : 'Not GST registered'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.tt.bodySmall,
+                  ),
+                  if (badges.isNotEmpty) ...[
+                    const SizedBox(height: Space.xs),
+                    Wrap(spacing: Space.xs, runSpacing: Space.xs, children: badges),
+                  ],
+                ]),
+              ),
+              menu,
+            ]),
+          ),
+        ),
+      );
 }
 
 /// The company name with a small switch arrow, for headers. Taps open the

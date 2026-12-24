@@ -53,7 +53,7 @@ class AppLockScreen extends ConsumerWidget {
       listenable: Listenable.merge([lock, ?sync]),
       builder: (context, _) => AppPage(
         title: 'App lock',
-        subtitle: 'Ask for a PIN before showing your books',
+        subtitle: 'Ask for a PIN first',
         maxWidth: 640,
         children: [
           Panel(

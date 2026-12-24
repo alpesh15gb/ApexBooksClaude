@@ -134,7 +134,7 @@ class _RecoveryScreenState extends ConsumerState<RecoveryScreen> {
                 ),
                 if (companies != null) ...[
                   if (fetch)
-                    button('recovery-fetch', Icons.cloud_download_rounded, 'Get my books from my account',
+                    button('recovery-fetch', Icons.cloud_download_rounded, "Use my account's books",
                         () => _run(sync!.fetchBooks, "Couldn't get your books. Please try again.")),
                   button('recovery-restore', Icons.settings_backup_restore_rounded, 'Restore a backup',
                       () => _run(_restore, "Couldn't restore that file. Make sure it's an ApexBooks backup.")),
