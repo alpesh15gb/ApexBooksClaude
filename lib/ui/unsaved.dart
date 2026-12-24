@@ -2,9 +2,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/theme.dart';
 
+/// The question on screen now, so [popToFirst] can wait for the answer.
+Future<bool?>? _asking;
+
 /// Asks before throwing away what was typed. True to go ahead.
 Future<bool> confirmDiscard(BuildContext context) async {
-  final ok = await showDialog<bool>(
+  final ok = await (_asking = showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
       title: const Text('Discard changes?'),
@@ -18,7 +21,8 @@ Future<bool> confirmDiscard(BuildContext context) async {
         ),
       ],
     ),
-  );
+  ));
+  _asking = null;
   return ok ?? false;
 }
 
@@ -48,7 +52,7 @@ class UnsavedGuard extends StatelessWidget {
 }
 
 /// Closes every screen above the first one, stopping at a form with unsaved
-/// work so it can ask.
+/// work the user wants to keep.
 Future<void> popToFirst(NavigatorState nav) async {
   while (nav.mounted && nav.canPop()) {
     Route<dynamic>? top;
@@ -59,6 +63,11 @@ Future<void> popToFirst(NavigatorState nav) async {
     if (top == null || top!.isFirst) return;
     if (top!.popDisposition == RoutePopDisposition.doNotPop) {
       await nav.maybePop();
+      if (_asking != null) {
+        await _asking;
+        // The form closes itself once it has the answer.
+        await Future<void>.delayed(Duration.zero);
+      }
       if (top!.isActive) return;
     } else {
       nav.pop();

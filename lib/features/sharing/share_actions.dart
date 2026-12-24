@@ -81,12 +81,13 @@ Future<void> shareReminderOnWhatsApp(
   Party party, {
   required double amount,
   List<Txn> overdue = const [],
+  Map<int, double> dues = const {},
   Map<String, String> settings = const {},
 }) =>
     shareOnWhatsApp(context,
         phone: party.phone,
         message: reminderMessage(b,
-            partyName: party.name, amount: amount, overdue: overdue, footer: shareFooter(settings)));
+            partyName: party.name, amount: amount, overdue: overdue, dues: dues, footer: shareFooter(settings)));
 
 /// Opens WhatsApp with a receipt for a payment in or out.
 Future<void> shareReceiptOnWhatsApp(

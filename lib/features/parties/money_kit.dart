@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/format.dart';
 import '../../data/books.dart';
 import '../../data/db.dart';
+import '../../data/txn_type.dart';
 import '../../ui/ui.dart';
+import '../../widgets/period.dart';
 import '../nav.dart';
 import 'party_insights.dart';
 
@@ -308,6 +310,146 @@ class AmountEntry extends StatelessWidget {
   }
 }
 
+/// Says that a UPI, card or cheque payment lands in cash because there is no
+/// bank account yet, and offers to add one.
+class AddBankNote extends StatelessWidget {
+  const AddBankNote({super.key, required this.mode, required this.account, required this.onAdd, this.incoming = true});
+  final String mode;
+
+  /// Name of the account the money goes to for now.
+  final String account;
+  final bool incoming;
+  final VoidCallback onAdd;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.md, Space.xs),
+        decoration: BoxDecoration(
+          color: AppColors.warning.withValues(alpha: context.isDark ? 0.18 : 0.10),
+          borderRadius: BorderRadius.circular(Radii.md),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('You have no bank account in the app yet, so this ${mode == 'UPI' ? mode : mode.toLowerCase()} payment '
+              'is ${incoming ? 'added to' : 'taken from'} $account.',
+              style: context.tt.bodySmall?.copyWith(color: context.cs.onSurface)),
+          TextButton.icon(
+            key: const Key('add-bank-inline'),
+            style: TextButton.styleFrom(minimumSize: const Size(0, kTapTarget), padding: EdgeInsets.zero),
+            onPressed: onAdd,
+            icon: const Icon(Icons.add_rounded, size: 20),
+            label: const Text('Add a bank account'),
+          ),
+        ]),
+      );
+}
+
+/// Which part of a statement to show: all of it, or a period.
+class StatementPeriodButton extends StatelessWidget {
+  const StatementPeriodButton({super.key, required this.period, required this.onChanged});
+
+  /// Null for all dates.
+  final Period? period;
+  final ValueChanged<Period?> onChanged;
+
+  Future<void> _pick(BuildContext context) async {
+    const all = 'all';
+    final v = await showChoiceSheet<String>(
+      context,
+      title: 'Statement for',
+      selected: period?.preset.name ?? all,
+      options: [
+        const ChoiceOption(all, 'All dates'),
+        for (final p in PeriodPreset.values)
+          ChoiceOption(p.name, p == PeriodPreset.custom ? 'Choose dates' : Period.of(p).label,
+              subtitle: p == PeriodPreset.custom ? null : Period.of(p).rangeText),
+      ],
+    );
+    if (v == null || !context.mounted) return;
+    if (v == all) return onChanged(null);
+    final preset = PeriodPreset.values.byName(v);
+    if (preset != PeriodPreset.custom) return onChanged(Period.of(preset));
+    final now = DateTime.now();
+    final range = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+      initialDateRange: DateTimeRange(start: period?.from ?? DateTime(now.year, now.month), end: period?.to ?? now),
+    );
+    if (range != null) onChanged(Period.of(preset, from: range.start, to: range.end));
+  }
+
+  @override
+  Widget build(BuildContext context) => TextButton.icon(
+        key: const Key('statement-period'),
+        style: TextButton.styleFrom(minimumSize: Size(0, isPhone(context) ? kTapTarget : 36)),
+        onPressed: () => _pick(context),
+        icon: const Icon(Icons.date_range_rounded, size: 18),
+        label: Text(
+          period == null
+              ? 'All dates'
+              : period!.preset == PeriodPreset.custom
+                  ? period!.rangeText
+                  : period!.label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      );
+}
+
+/// Asks for a receipt or transfer number on a phone. Null when cancelled.
+Future<({String prefix, int number})?> askDocNumber(BuildContext context,
+        {required String title, required String prefix, required int number}) =>
+    showDialog(context: context, builder: (_) => _NumberDialog(title: title, prefix: prefix, number: number));
+
+class _NumberDialog extends StatefulWidget {
+  const _NumberDialog({required this.title, required this.prefix, required this.number});
+  final String title;
+  final String prefix;
+  final int number;
+
+  @override
+  State<_NumberDialog> createState() => _NumberDialogState();
+}
+
+class _NumberDialogState extends State<_NumberDialog> {
+  late final _prefix = TextEditingController(text: widget.prefix);
+  late final _number = TextEditingController(text: '${widget.number}');
+
+  @override
+  void dispose() {
+    _prefix.dispose();
+    _number.dispose();
+    super.dispose();
+  }
+
+  void _done() {
+    final n = int.tryParse(_number.text.trim()) ?? 0;
+    Navigator.pop(context, n > 0 ? (prefix: _prefix.text.trim(), number: n) : null);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(widget.title),
+        content: Row(children: [
+          Expanded(child: TextField(controller: _prefix, decoration: const InputDecoration(labelText: 'Prefix'))),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: TextField(
+              key: const Key('payment-number-phone'),
+              controller: _number,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Number'),
+            ),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(onPressed: _done, child: const Text('Done')),
+        ],
+      );
+}
+
 /// Small rounded suggestion chip such as "Full due ₹4,200".
 class QuickChip extends StatelessWidget {
   const QuickChip({super.key, required this.label, required this.onTap, this.icon});
@@ -319,6 +461,7 @@ class QuickChip extends StatelessWidget {
   Widget build(BuildContext context) => Pressable(
         onTap: onTap,
         child: Container(
+          constraints: BoxConstraints(minHeight: isPhone(context) ? kTapTarget : 0),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
           decoration: BoxDecoration(
             color: context.cs.primary.withValues(alpha: context.isDark ? 0.18 : 0.08),
@@ -333,21 +476,29 @@ class QuickChip extends StatelessWidget {
       );
 }
 
+/// Green for money that came in and red for money that went out in a party's
+/// ledger; invoices, bills and notes move no money and stay neutral.
+Color? ledgerColor(LedgerEntry e) => switch (e.txn == null ? null : typeOf(e.txn!)) {
+      TxnType.paymentIn => AppColors.positive,
+      TxnType.paymentOut => AppColors.negative,
+      _ => null,
+    };
+
 /// Ledger shown as a timeline: newest first, coloured dot per entry, the
 /// amount and the running balance after it.
 class LedgerTimeline extends StatelessWidget {
   const LedgerTimeline({
     super.key,
     required this.entries,
-    this.balanceSuffix = true,
+    this.party = true,
     this.limit,
   });
 
   /// Oldest first, as returned by partyLedger / accountStatement.
   final List<LedgerEntry> entries;
 
-  /// Show "Dr" / "Cr" after the running balance (party ledgers).
-  final bool balanceSuffix;
+  /// Say who owes the running balance (party ledgers).
+  final bool party;
   final int? limit;
 
   @override
@@ -360,18 +511,18 @@ class LedgerTimeline extends StatelessWidget {
           entry: shown[i],
           first: i == 0,
           last: i == shown.length - 1,
-          balanceSuffix: balanceSuffix,
+          party: party,
         ),
     ]);
   }
 }
 
 class _TimelineRow extends StatelessWidget {
-  const _TimelineRow({required this.entry, required this.first, required this.last, required this.balanceSuffix});
+  const _TimelineRow({required this.entry, required this.first, required this.last, required this.party});
   final LedgerEntry entry;
   final bool first;
   final bool last;
-  final bool balanceSuffix;
+  final bool party;
 
   @override
   Widget build(BuildContext context) {
@@ -381,11 +532,10 @@ class _TimelineRow extends StatelessWidget {
     final amount = up ? e.debit : e.credit;
     final color = isOpening
         ? context.cs.onSurfaceVariant
-        : (up ? AppColors.positive : AppColors.negative);
-    final bal = e.balance;
-    final balText = balanceSuffix
-        ? '${inr(bal.abs())} ${bal >= 0 ? 'Dr' : 'Cr'}'
-        : inr(bal);
+        : party
+            ? ledgerColor(e) ?? context.cs.onSurface
+            : (up ? AppColors.positive : AppColors.negative);
+    final balText = party ? getGiveText(e.balance) : 'Bal ${inr(e.balance)}';
     return InkWell(
       borderRadius: BorderRadius.circular(Radii.md),
       onTap: e.txn == null ? null : () => openTxn(context, e.txn!),
@@ -428,11 +578,11 @@ class _TimelineRow extends StatelessWidget {
                 ),
                 Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                   if (amount > 0)
-                    Text('${up ? '+' : '−'} ${inr(amount)}',
+                    Text(party ? inr(amount) : '${up ? '+' : '−'} ${inr(amount)}',
                         style: context.tt.titleSmall
                             ?.copyWith(color: color, fontWeight: FontWeight.w700, fontFeatures: tabular)),
                   const SizedBox(height: 2),
-                  Text('Bal $balText',
+                  Text(balText,
                       style: context.tt.bodySmall?.copyWith(fontFeatures: tabular)),
                 ]),
                 const SizedBox(width: Space.sm),

@@ -18,6 +18,40 @@ String balanceLabel(double balance) {
   return 'Settled';
 }
 
+/// Statement wording for a running balance: "You'll get ₹500.00".
+String getGiveText(double balance) {
+  if (balance > 0.009) return "You'll get ${inr(balance)}";
+  if (balance < -0.009) return "You'll give ${inr(-balance)}";
+  return 'Settled';
+}
+
+/// A party's credit period in words (see [dueOnReceipt]).
+String creditPeriodLabel(int days) => switch (days) {
+      0 => 'Shop default',
+      < 0 => 'Due on receipt',
+      _ => '$days days',
+    };
+
+/// Digits of a phone number without spaces, +91 or a leading 0.
+String phoneDigits(String phone) {
+  var d = phone.replaceAll(RegExp(r'[^0-9]'), '');
+  if (d.length == 12 && d.startsWith('91')) return d.substring(2);
+  while (d.length > 10 && d.startsWith('0')) {
+    d = d.substring(1);
+    if (d.length == 12 && d.startsWith('91')) return d.substring(2);
+  }
+  return d;
+}
+
+/// What is wrong with a phone number, or null when it is empty or has 10
+/// digits.
+String? phoneProblem(String phone) {
+  if (phone.trim().isEmpty) return null;
+  final n = phoneDigits(phone).length;
+  if (n == 10) return null;
+  return 'This number has $n ${n == 1 ? 'digit' : 'digits'}. Mobile numbers have 10.';
+}
+
 /// Whole days between [due] and [today]; positive when overdue.
 int daysPastDue(DateTime due, DateTime today) =>
     dateOnly(today).difference(dateOnly(due)).inDays;
@@ -62,27 +96,27 @@ class AllocationPlan {
   int get cleared => rows.where((r) => r.applied > 0.009 && r.clears).length;
 }
 
-/// Mirrors how the books settle payments: oldest dues first. [dues] must be
-/// ordered oldest first.
-AllocationPlan allocateOldestFirst(double amount, List<double> dues) {
+/// Mirrors how the books settle payments: the amounts in [chosen] (by index)
+/// first, then the oldest dues. [dues] must be ordered oldest first.
+AllocationPlan allocateOldestFirst(double amount, List<double> dues, {Map<int, double> chosen = const {}}) {
   var pool = amount < 0 ? 0.0 : amount;
-  final rows = <Allocation>[];
-  for (final d in dues) {
-    final due = round2(d);
-    final used = pool <= 0 ? 0.0 : (pool >= due ? due : pool);
-    pool = round2(pool - used);
-    rows.add(Allocation(due: due, applied: round2(used)));
+  final applied = List.filled(dues.length, 0.0);
+  void apply(int i, double most) {
+    final v = [pool, most, round2(dues[i] - applied[i])].reduce((a, b) => a < b ? a : b);
+    if (v <= 0) return;
+    pool = round2(pool - v);
+    applied[i] = round2(applied[i] + v);
   }
-  return AllocationPlan(rows, round2(pool));
-}
 
-/// Amount that clears every document up to and including [index].
-double amountToClearThrough(List<double> dues, int index) {
-  var s = 0.0;
-  for (var i = 0; i <= index && i < dues.length; i++) {
-    s += dues[i];
+  for (final e in chosen.entries) {
+    if (e.key < dues.length) apply(e.key, e.value);
   }
-  return round2(s);
+  for (var i = 0; i < dues.length; i++) {
+    apply(i, double.infinity);
+  }
+  return AllocationPlan([
+    for (var i = 0; i < dues.length; i++) Allocation(due: round2(dues[i]), applied: applied[i]),
+  ], round2(pool));
 }
 
 /// WhatsApp receipt after a payment is recorded.
@@ -94,6 +128,7 @@ String paymentReceiptMessage({
   required DateTime date,
   required String number,
   required String mode,
+  double discount = 0,
   double? balanceAfter,
 }) {
   final b = StringBuffer('Hello $party, ');
@@ -102,6 +137,7 @@ String paymentReceiptMessage({
   } else {
     b.write('we have paid you ${inr(amount)} on ${dateFmt(date)} by $mode.');
   }
+  if (discount > 0.009) b.write(' Discount ${inr(discount)}.');
   if (number.isNotEmpty) b.write(' Reference $number.');
   if (balanceAfter != null) {
     if (balanceAfter > 0.009) {

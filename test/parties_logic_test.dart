@@ -62,11 +62,32 @@ void main() {
       expect(plan.cleared, 0);
     });
 
-    test('amount to clear through a row', () {
-      expect(amountToClearThrough([1000, 800.5, 300], 0), 1000);
-      expect(amountToClearThrough([1000, 800.5, 300], 1), 1800.5);
-      expect(amountToClearThrough([1000, 800.5, 300], 9), 2100.5);
+    test('chosen dues come first, in the order chosen, then the oldest', () {
+      final plan = allocateOldestFirst(1000, [1000, 800.5, 300], chosen: {2: 300, 1: 400});
+      expect([for (final r in plan.rows) r.applied], [300, 400, 300]);
+      final short = allocateOldestFirst(350, [1000, 800.5, 300], chosen: {2: 300, 1: 400});
+      expect([for (final r in short.rows) r.applied], [0, 50, 300]);
+      final reduced = allocateOldestFirst(500, [1000, 200], chosen: {1: 500});
+      expect([for (final r in reduced.rows) r.applied], [300, 200]);
     });
+  });
+
+  group('phone numbers', () {
+    test('drop +91, a leading 0 and spaces', () {
+      for (final v in ['98765 43210', '+91 98765 43210', '09876543210', '0919876543210', '919876543210']) {
+        expect(phoneDigits(v), '9876543210', reason: v);
+        expect(phoneProblem(v), isNull, reason: v);
+      }
+      expect(phoneProblem(''), isNull);
+      expect(phoneProblem('987654321'), contains('9 digits'));
+      expect(phoneProblem('98765432101'), contains('11 digits'));
+    });
+  });
+
+  test('a statement balance says who owes', () {
+    expect(getGiveText(500), "You'll get ₹500.00");
+    expect(getGiveText(-20), "You'll give ₹20.00");
+    expect(getGiveText(0.004), 'Settled');
   });
 
   group('messages', () {

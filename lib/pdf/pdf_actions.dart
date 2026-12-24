@@ -11,6 +11,7 @@ import '../data/business.dart';
 import '../data/db.dart';
 import '../data/repos.dart';
 import 'invoice_pdf.dart';
+import 'statement_pdf.dart';
 
 PdfFonts? _fonts;
 
@@ -80,10 +81,17 @@ Future<void> printDocumentPdf(BusinessProfile b, TxnWithLines doc) async {
   );
 }
 
-Future<void> sharePartyStatement(BusinessProfile b, Party p, List<LedgerEntry> entries) async {
-  final bytes = await buildStatementPdf(b, p, entries, await loadPdfFonts());
-  await deliverFile(bytes, 'Statement_${_safe(p.name)}.pdf', 'application/pdf');
-}
+String statementFileName(String name) => 'Statement_${_safe(name)}.pdf';
+
+Future<Uint8List> partyStatementPdf(BusinessProfile b, Party p, List<LedgerEntry> entries, {String? period}) async =>
+    buildStatementPdf(b, p, entries, await loadPdfFonts(), period: period);
+
+Future<void> sharePartyStatement(BusinessProfile b, Party p, List<LedgerEntry> entries, {String? period}) async =>
+    deliverFile(await partyStatementPdf(b, p, entries, period: period), statementFileName(p.name), 'application/pdf');
+
+Future<void> shareAccountStatement(BusinessProfile b, Account a, List<LedgerEntry> entries, {String? period}) async =>
+    deliverFile(await buildAccountStatementPdf(b, a, entries, await loadPdfFonts(), period: period),
+        statementFileName(a.name), 'application/pdf');
 
 String _csvCell(Object? v) {
   final s = v?.toString() ?? '';

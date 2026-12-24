@@ -110,16 +110,18 @@ String documentMessage(
   return lines.join('\n').trim();
 }
 
-/// Payment reminder for a party that owes [amount].
+/// Payment reminder for a party that owes [amount]. [dues] is what is still
+/// due on each invoice in [overdue], by document id.
 String reminderMessage(
   BusinessProfile b, {
   required String partyName,
   required double amount,
   List<Txn> overdue = const [],
+  Map<int, double> dues = const {},
   DateTime? today,
   String footer = defaultShareFooter,
 }) {
-  final now = today ?? DateTime.now();
+  final now = dateOnly(today ?? DateTime.now());
   final shown = overdue.take(5).toList();
   final lines = <String>[
     _greeting(partyName),
@@ -128,7 +130,7 @@ String reminderMessage(
     if (shown.isNotEmpty) ...[
       '',
       for (final t in shown)
-        '- ${docNumber(t)} of ${dateFmt(t.date)}: ${inr(t.total - t.paid)}'
+        '- ${docNumber(t)} of ${dateFmt(t.date)}: ${inr(dues[t.id] ?? round2(t.total - t.paid))}'
             '${t.dueDate != null && t.dueDate!.isBefore(now) ? ' (due ${dateFmt(t.dueDate!)})' : ''}',
       if (overdue.length > shown.length) '- and ${overdue.length - shown.length} more',
     ],
@@ -145,18 +147,43 @@ String receiptMessage(BusinessProfile b, Txn payment, {String footer = defaultSh
   final type = TxnType.parse(payment.type);
   final received = type != TxnType.paymentOut;
   final number = docNumber(payment);
+  final amount = cashAmount(payment);
   final lines = <String>[
     _greeting(payment.partyName),
     '',
     received
-        ? 'We have received ${inr(payment.total)} on ${dateFmt(payment.date)} by ${payment.paymentMode}. Thank you!'
-        : 'We have paid you ${inr(payment.total)} on ${dateFmt(payment.date)} by ${payment.paymentMode}.',
+        ? 'We have received ${inr(amount)} on ${dateFmt(payment.date)} by ${payment.paymentMode}. Thank you!'
+        : 'We have paid you ${inr(amount)} on ${dateFmt(payment.date)} by ${payment.paymentMode}.',
+    if (payment.total - amount > 0.009) 'Discount: ${inr(payment.total - amount)}.',
     if (number.isNotEmpty) 'Reference: $number',
     '',
     _sign(b, footer),
   ];
   return lines.join('\n').trim();
 }
+
+/// Message sent with a party's statement. [balance] is positive when they
+/// owe the business.
+String statementMessage(
+  BusinessProfile b, {
+  required String partyName,
+  required String period,
+  required double balance,
+  String footer = defaultShareFooter,
+}) =>
+    [
+      _greeting(partyName),
+      '',
+      'Please find your account statement. $period.',
+      balance > 0.009
+          ? 'Balance to pay: ${inr(balance)}.'
+          : balance < -0.009
+              ? 'Balance in your favour: ${inr(-balance)}.'
+              : 'Your account is settled.',
+      ..._upiLines(b, balance, 'Payment to ${b.name}'),
+      '',
+      _sign(b, footer),
+    ].join('\n').trim();
 
 extension _Let<T> on T {
   R let<R>(R Function(T) f) => f(this);

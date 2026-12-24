@@ -21,6 +21,7 @@ import '../sales/sales_logic.dart';
 import '../sales/save_success_sheet.dart';
 import 'doc_draft.dart' show LineDraft;
 import 'doc_form/line_item_card.dart';
+import 'settled_by.dart';
 import 'txn_tile.dart' show docChip;
 
 /// Detail of any document: a hero with the amount and where it stands,
@@ -220,6 +221,7 @@ class _Detail extends ConsumerWidget {
             _PartyCard(txn: t, snapshot: snapshot, purchase: type.side == TxnSide.purchase),
             const SizedBox(height: Space.lg),
           ],
+          SettledBySection(txn: t, snapshot: snapshot),
           if (hasDue(type) || type.isDraftLike || t.linkedTxnId != null) ...[
             _Timeline(txn: t, type: type, due: due, snapshot: snapshot),
             const SizedBox(height: Space.lg),
@@ -673,7 +675,7 @@ class _Timeline extends ConsumerWidget {
       final later = round2(txn.total - txn.paid - due);
       if (txn.status == 'active' && later > 0.009) {
         events.add(_Event(Icons.task_alt_rounded, AppColors.positive, '${inr(later)} settled later',
-            'By payments or returns, oldest documents first'));
+            'By payments or returns'));
       }
       if (txn.status == 'active') {
         events.add(due > 0.009
@@ -909,6 +911,7 @@ class _PhoneDetail extends ConsumerWidget {
                   AmountLine('Party balance', '', trailing: BalanceText(balance, showLabel: true)),
               ],
             ),
+          SettledBySection(txn: t, snapshot: snapshot),
           if (hasDue(type) || type.isDraftLike || t.linkedTxnId != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),

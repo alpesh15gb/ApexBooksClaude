@@ -74,7 +74,7 @@ class _PartyPickerSheetState extends ConsumerState<_PartyPickerSheet> {
     final id = await push<int>(
         context,
         PartyFormScreen(
-            initialName: _q.isEmpty ? null : _q, defaultType: _supplierSide ? 'supplier' : 'customer'));
+            initialName: _q.isEmpty ? null : _q, defaultType: _supplierSide ? 'supplier' : 'customer', picking: true));
     if (id != null && mounted) Navigator.pop(context, PartyPick.party(id));
   }
 

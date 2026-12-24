@@ -1,0 +1,380 @@
+// Payments, parties and accounts end to end: paying one invoice, discounts,
+// duplicate checks, hidden parties and accounts, unsaved work and reminders.
+import 'package:apexbooks/data/books.dart';
+import 'package:apexbooks/data/business.dart';
+import 'package:apexbooks/data/db.dart';
+import 'package:apexbooks/data/providers.dart';
+import 'package:apexbooks/data/repos.dart';
+import 'package:apexbooks/data/txn_type.dart';
+import 'package:apexbooks/features/cashbank/cash_bank_screen.dart';
+import 'package:apexbooks/features/parties/money_kit.dart' show QuickChip;
+import 'package:apexbooks/features/parties/party_actions.dart';
+import 'package:apexbooks/features/parties/party_detail_screen.dart';
+import 'package:apexbooks/features/parties/party_form_screen.dart';
+import 'package:apexbooks/features/parties/party_list_screen.dart';
+import 'package:apexbooks/features/parties/reminders_screen.dart';
+import 'package:apexbooks/features/sharing/messages.dart';
+import 'package:apexbooks/features/transactions/payment_form_screen.dart';
+import 'package:apexbooks/features/transactions/transfer_form_screen.dart';
+import 'package:apexbooks/features/transactions/txn_detail_screen.dart';
+import 'package:apexbooks/features/transactions/txn_form_screen.dart';
+import 'package:apexbooks/ui/motion.dart';
+import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'parties_phone_test.dart' show done, enter, memoryDb, pumpPhone, seed, tapKey;
+
+const desktop = Size(1400, 1000);
+
+Future<List<Txn>> txnsOf(AppDatabase db, TxnType type) async =>
+    [for (final t in await db.select(db.txns).get()) if (t.type == type.name) t]..sort((a, b) => a.date.compareTo(b.date));
+
+Future<Map<int, double>> duesOf(AppDatabase db) async => documentDues(
+    await db.select(db.parties).get(), await db.select(db.txns).get(), await db.select(db.settlements).get());
+
+Future<BooksSnapshot> books(AppDatabase db) async {
+  final c = ProviderContainer(overrides: [databaseProvider.overrideWithValue(db)]);
+  final s = await c.read(snapshotProvider.future);
+  c.dispose();
+  return s;
+}
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  FadeSlideIn.enabled = false;
+
+  testWidgets('Collect on a newer invoice settles that invoice', (tester) async {
+    final db = memoryDb();
+    final ids = await seed(db);
+    final invoices = await txnsOf(db, TxnType.saleInvoice);
+    await pumpPhone(tester, db, PartyDetailScreen(partyId: ids.customer));
+    final collect = find.byKey(ValueKey('collect-${invoices[1].id}'));
+    await tester.scrollUntilVisible(collect, 100, scrollable: find.byType(Scrollable).first);
+    expect(tester.getSize(collect).height, greaterThanOrEqualTo(48));
+    await tester.tap(collect);
+    await tester.pumpAndSettle();
+    await tapKey(tester, 'payment-save');
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    final dues = await duesOf(db);
+    expect([for (final t in invoices) dues[t.id]], [1000, 0, 300]);
+
+    // Opening the payment again shows the same choice and saving keeps it.
+    final pay = (await txnsOf(db, TxnType.paymentIn)).single;
+    await tester.pumpWidget(const SizedBox());
+    await pumpPhone(tester, db, PaymentFormScreen(type: TxnType.paymentIn, editId: pay.id));
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('settle-row-1')), 200,
+        scrollable: find.byType(Scrollable).first);
+    expect(tester.widget<Switch>(find.byKey(const ValueKey('settle-1'))).value, isTrue);
+    await tapKey(tester, 'payment-save');
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect((await duesOf(db))[invoices[1].id], 0);
+
+    // The invoice lists the payment.
+    await tester.pumpWidget(const SizedBox());
+    await pumpPhone(tester, db, TxnDetailScreen(txnId: invoices[1].id));
+    await tester.scrollUntilVisible(find.text('PAYMENTS'), 200, scrollable: find.byType(Scrollable).first);
+    expect(find.textContaining('Payment In'), findsWidgets);
+    expect(tester.takeException(), isNull);
+    await done(tester, db);
+  });
+
+  testWidgets('a discount settles more than the money received', (tester) async {
+    final db = memoryDb();
+    final ids = await seed(db);
+    final cash = await db.cashAccountId();
+    await pumpPhone(tester, db, PaymentFormScreen(type: TxnType.paymentIn, partyId: ids.customer), size: desktop);
+    await tester.tap(find.text('Pay in full').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('payment-discount')), '50');
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const Key('payment-amount'))).controller!.text, '950');
+    await tester.tap(find.text('Save').last);
+    await tester.pumpAndSettle();
+    final pay = (await txnsOf(db, TxnType.paymentIn)).single;
+    expect((pay.total, pay.discount), (1000, 50));
+    final s = await books(db);
+    expect(s.accountBalance[cash], 950);
+    expect(s.dues[(await txnsOf(db, TxnType.saleInvoice)).first.id], 0);
+    await done(tester, db);
+  });
+
+  testWidgets('a receipt number in use asks first; UPI offers to add a bank', (tester) async {
+    final db = memoryDb();
+    final ids = await seed(db);
+    await db.cashAccountId();
+    await TxnRepo(db).save(
+        TxnsCompanion.insert(
+            type: 'paymentIn', date: DateTime(2026, 11, 2), number: const Value(2), total: const Value(5), partyId: Value(ids.customer)),
+        const []);
+    await TxnRepo(db).save(
+        TxnsCompanion.insert(
+            type: 'paymentIn', date: DateTime(2026, 11, 3), number: const Value(1), total: const Value(5), partyId: Value(ids.customer)),
+        const []);
+    final first = (await txnsOf(db, TxnType.paymentIn)).first;
+    await pumpPhone(tester, db, PaymentFormScreen(type: TxnType.paymentIn, editId: first.id));
+    await tapKey(tester, 'payment-number');
+    await tester.enterText(find.byKey(const Key('payment-number-phone')), '1');
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    await tapKey(tester, 'payment-save');
+    expect(find.text('Number already used'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    await tapKey(tester, 'payment-mode');
+    await tester.tap(find.text('UPI').last);
+    await tester.pumpAndSettle();
+    await tapKey(tester, 'add-bank-inline');
+    expect(find.byType(AccountFormScreen), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField).first, 'HDFC');
+    await tester.tap(find.text('Add account'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AccountFormScreen), findsNothing);
+    await tester.scrollUntilVisible(find.byKey(const Key('payment-mode')), -100,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    expect(find.text('HDFC'), findsOneWidget);
+    expect(find.byKey(const Key('add-bank-inline')), findsNothing);
+    await done(tester, db);
+  });
+
+  testWidgets('party form: phone check and an existing party', (tester) async {
+    final db = memoryDb();
+    await seed(db);
+    await pumpPhone(tester, db, const PartyFormScreen());
+    await tester.enterText(find.byKey(const Key('party-name')), 'New one');
+    await tester.enterText(find.byKey(const Key('party-phone')), '98765432');
+    await tapKey(tester, 'party-save');
+    expect(find.text('Check the phone number'), findsOneWidget);
+    await tester.tap(find.text('Fix it'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('party-phone')), '+91 98765 43210');
+    await tapKey(tester, 'party-save');
+    expect(find.text('Kaveri Stores has the same phone number.'), findsOneWidget);
+    await tester.tap(find.text('Open existing'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PartyDetailScreen), findsOneWidget);
+    expect(await db.select(db.parties).get(), hasLength(2));
+    await done(tester, db);
+  });
+
+  testWidgets('credit period: due on receipt differs from the shop default', (tester) async {
+    final db = memoryDb();
+    final ids = await seed(db);
+    await db.into(db.appSettings).insert(AppSettingsCompanion.insert(key: 'app.creditDays', value: '15'));
+    await pumpPhone(tester, db, PartyFormScreen(party: await PartyRepo(db).byId(ids.customer)));
+    await tester.scrollUntilVisible(find.byKey(const Key('party-credit-days')), 200,
+        scrollable: find.byType(Scrollable).first);
+    expect(find.text('Shop default'), findsOneWidget);
+    await tapKey(tester, 'party-credit-days');
+    await tester.tap(find.text('Due on receipt'));
+    await tester.pumpAndSettle();
+    await tapKey(tester, 'party-save');
+    expect((await PartyRepo(db).byId(ids.customer))!.creditDays, dueOnReceipt);
+
+    Future<DateTime?> dueOfNew(Widget form) async {
+      final before = {for (final t in await txnsOf(db, TxnType.saleInvoice)) t.id};
+      await tester.pumpWidget(const SizedBox());
+      await pumpPhone(tester, db, form, size: desktop);
+      await tester.tap(find.text('Save').last);
+      await tester.pumpAndSettle();
+      return (await txnsOf(db, TxnType.saleInvoice)).firstWhere((t) => !before.contains(t.id)).dueDate;
+    }
+
+    final order = await TxnRepo(db).save(
+      TxnsCompanion.insert(
+          type: 'estimate', date: DateTime(2026, 11, 5), number: const Value(1), total: const Value(100), partyId: Value(ids.customer), partyName: const Value('Kaveri Stores')),
+      [TxnLinesCompanion.insert(txnId: 0, name: 'Tea', qty: const Value(1), rate: const Value(100), taxable: const Value(100), total: const Value(100))],
+    );
+    final today = DateTime.now();
+    expect(await dueOfNew(TxnFormScreen(type: TxnType.saleInvoice, convertFromId: order)),
+        DateTime(today.year, today.month, today.day));
+    await done(tester, db);
+  });
+
+  testWidgets('hidden party: filter, open and show again; one with a balance stays', (tester) async {
+    final db = memoryDb();
+    final ids = await seed(db);
+    await TxnRepo(db).save(
+        TxnsCompanion.insert(type: 'purchaseOrder', date: DateTime(2026, 11, 2), partyId: Value(ids.supplier)), const []);
+    await pumpPhone(tester, db, PartyDetailScreen(partyId: ids.customer));
+    await tapKey(tester, 'party-more');
+    await tester.tap(find.text('Remove party'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('still owes you ₹1,800.00'), findsOneWidget);
+
+    await PartyRepo(db).delete(ids.supplier);
+    await tester.pumpWidget(const SizedBox());
+    await pumpPhone(tester, db, const PartyListScreen());
+    expect(find.text('Deccan Supplies'), findsNothing);
+    await tapKey(tester, 'party-filter');
+    await tester.tap(find.text('Hidden'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Deccan Supplies'));
+    await tester.pumpAndSettle();
+    await tapKey(tester, 'party-unhide');
+    expect((await PartyRepo(db).byId(ids.supplier))!.isActive, isTrue);
+    await done(tester, db);
+  });
+
+  testWidgets('split view asks before leaving a form in the pane', (tester) async {
+    final db = memoryDb();
+    final ids = await seed(db);
+    await pumpPhone(tester, db, const PartyListScreen(), size: desktop);
+    await tester.tap(find.text('Kaveri Stores').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Edit party'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).first, 'Changed');
+    final other = find.text('Deccan Supplies');
+    await tester.tap(other.first);
+    await tester.pumpAndSettle();
+    expect(find.text('Discard changes?'), findsOneWidget);
+    await tester.tap(find.text('Keep editing'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PartyFormScreen), findsOneWidget);
+    await tester.tap(other.first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Discard'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PartyFormScreen), findsNothing);
+    expect(tester.widget<PartyDetailScreen>(find.byType(PartyDetailScreen)).partyId, ids.supplier);
+    await done(tester, db);
+  });
+
+  testWidgets('the list keeps its search, filter and place after Back', (tester) async {
+    final db = memoryDb();
+    await seed(db);
+    for (var i = 0; i < 40; i++) {
+      await PartyRepo(db).save(PartiesCompanion.insert(name: 'Shop ${i + 10}'));
+    }
+    await pumpPhone(tester, db, const PartyListScreen());
+    await tapKey(tester, 'party-filter');
+    await tester.tap(find.text('Customers').last);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Shop 40'), 300, scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    final at = tester.getTopLeft(find.text('Shop 40'));
+    await tester.tap(find.text('Shop 40'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Shop 40')), at);
+    expect(find.text('Customers'), findsOneWidget);
+    await done(tester, db);
+  });
+
+  testWidgets('account form: overdrawn opening, unsaved changes, removal refused', (tester) async {
+    final db = memoryDb();
+    await db.cashAccountId();
+    await pumpPhone(tester, db, const CashBankScreen());
+    await tapKey(tester, 'add-bank');
+    await tester.enterText(find.byType(TextFormField).first, 'OD account');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Discard changes?'), findsOneWidget);
+    await tester.tap(find.text('Keep editing'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(const Key('account-overdrawn')), 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.enterText(find.widgetWithText(TextFormField, 'Opening balance'), '2500');
+    await tapKey(tester, 'account-overdrawn');
+    await tester.tap(find.text('Add account'));
+    await tester.pumpAndSettle();
+    final a = (await AccountRepo(db).all()).firstWhere((a) => a.name == 'OD account');
+    expect(a.openingBalance, -2500);
+
+    await tester.pumpWidget(const SizedBox());
+    await pumpPhone(tester, db, AccountFormScreen(account: a));
+    await tester.scrollUntilVisible(find.text('Remove this account'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.text('Remove this account'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('₹2,500.00 below zero'), findsOneWidget);
+    expect((await AccountRepo(db).all()), hasLength(2));
+    await done(tester, db);
+  });
+
+  testWidgets('moving money warns only once an amount is typed', (tester) async {
+    final db = memoryDb();
+    await db.cashAccountId();
+    final bank = await AccountRepo(db)
+        .save(AccountsCompanion.insert(name: 'OD', openingBalance: const Value(-700)));
+    await pumpPhone(tester, db, TransferFormScreen(fromId: bank), size: desktop);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+    await tester.enterText(find.byKey(const Key('transfer-amount')), '10');
+    await tester.pumpAndSettle();
+    expect(find.text('OD is already ₹700.00 below zero'), findsOneWidget);
+    await done(tester, db);
+  });
+
+  testWidgets('quick amounts are 48 px tall on a phone', (tester) async {
+    final db = memoryDb();
+    final ids = await seed(db);
+    await pumpPhone(tester, db, PaymentFormScreen(type: TxnType.paymentIn, partyId: ids.customer));
+    expect(tester.getSize(find.byType(QuickChip).first).height, greaterThanOrEqualTo(48));
+    await enter(tester, 'payment-amount', '2000');
+    await tester.scrollUntilVisible(find.text('Left as advance'), 200, scrollable: find.byType(Scrollable).first);
+    expect(find.text('₹200.00'), findsWidgets);
+    await done(tester, db);
+  });
+
+  testWidgets('reminders list names who is next', (tester) async {
+    final db = memoryDb();
+    final ids = await seed(db);
+    final first = (await txnsOf(db, TxnType.saleInvoice)).first;
+    await (db.update(db.txns)..where((t) => t.id.equals(first.id)))
+        .write(TxnsCompanion(dueDate: Value(DateTime(2026, 11, 5))));
+    await pumpPhone(tester, db, const RemindersScreen());
+    expect(find.byKey(ValueKey('remind-${ids.customer}')), findsOneWidget);
+    expect(find.text('₹1,000.00 overdue on 1 invoice'), findsOneWidget);
+    expect(find.text('Start with Kaveri Stores'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await done(tester, db);
+  });
+
+  test('reminders use what is due now, and due today is not overdue', () async {
+    final db = memoryDb();
+    addTearDown(db.close);
+    final ids = await seed(db);
+    final today = DateTime(2026, 12, 24, 16);
+    final list = await txnsOf(db, TxnType.saleInvoice);
+    for (final (t, due) in [(list[0], DateTime(2026, 12, 1)), (list[1], DateTime(2026, 12, 24))]) {
+      await (db.update(db.txns)..where((x) => x.id.equals(t.id))).write(TxnsCompanion(dueDate: Value(due)));
+    }
+    await TxnRepo(db).save(
+        TxnsCompanion.insert(type: 'paymentIn', date: DateTime(2026, 12, 2), total: const Value(400), partyId: Value(ids.customer)),
+        const []);
+    final s = await books(db);
+    final overdue = overdueInvoices(s, ids.customer, today: today);
+    expect([for (final t in overdue) t.id], [list[0].id]);
+    final text = reminderMessage(const BusinessProfile(name: 'Shree Traders'),
+        partyName: 'Kaveri Stores', amount: s.partyBalance[ids.customer]!, overdue: overdue, dues: s.dues, today: today);
+    expect(text, contains('₹1,400.00'));
+    expect(text, contains('₹600.00'));
+    expect(text, isNot(contains('₹1,000.00')));
+
+    // A supplier paid in advance owes goods, not money.
+    await TxnRepo(db).save(
+        TxnsCompanion.insert(type: 'paymentOut', date: DateTime(2026, 12, 2), total: const Value(400), partyId: Value(ids.supplier)),
+        const []);
+    final after = await books(db);
+    expect(canRemind(after, after.partyById[ids.supplier]!), isFalse);
+    expect(canRemind(after, after.partyById[ids.customer]!), isTrue);
+    expect(paymentTypesFor(after.partyById[ids.supplier]!, 400), [TxnType.paymentOut, TxnType.paymentIn]);
+  });
+
+  test('party search matches phone numbers by digits', () async {
+    final db = memoryDb();
+    addTearDown(db.close);
+    final p = (await PartyRepo(db).byId((await seed(db)).customer))!;
+    for (final q in ['98765 43210', '+91 98765', '4321', 'kaveri']) {
+      expect(partyMatches(p, q), isTrue, reason: q);
+    }
+    expect(partyMatches(p, '55'), isFalse);
+    expect(partyMatches(p, 'Shop 4'), isFalse);
+  });
+}

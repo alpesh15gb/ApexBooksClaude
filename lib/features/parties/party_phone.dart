@@ -82,21 +82,21 @@ class PartyPhoneRow extends StatelessWidget {
 Future<void> showPartyActions(BuildContext context, WidgetRef ref, Party p, BooksSnapshot s) {
   final bal = s.partyBalance[p.id] ?? 0;
   final isSupplier = p.partyType == 'supplier';
-  final payIn = paymentTypeFor(p, bal) == TxnType.paymentIn;
   return showActionSheet(context, title: p.name, actions: [
     if (p.phone.isNotEmpty) SheetAction(Icons.call_rounded, 'Call ${p.phone}', () => callPhone(p.phone)),
-    if (bal > 0.009)
+    if (canRemind(s, p))
       SheetAction(Icons.chat_rounded, 'WhatsApp reminder', () => sendPaymentReminder(context, ref, p, s),
           color: AppColors.positive)
     else if (p.phone.isNotEmpty)
       SheetAction(Icons.chat_rounded, 'WhatsApp',
           () => shareOnWhatsApp(context, phone: p.phone, message: 'Hello ${p.name}, '),
           color: AppColors.positive),
-    SheetAction(
-      payIn ? Icons.south_west_rounded : Icons.north_east_rounded,
-      payIn ? 'Record payment in' : 'Record payment out',
-      () => recordPaymentFor(context, p, bal),
-    ),
+    for (final type in paymentTypesFor(p, bal))
+      SheetAction(
+        type == TxnType.paymentIn ? Icons.south_west_rounded : Icons.north_east_rounded,
+        type == TxnType.paymentIn ? 'Record payment in' : 'Record payment out',
+        () => recordPaymentFor(context, p, bal, type: type),
+      ),
     SheetAction(
       isSupplier ? Icons.shopping_bag_outlined : Icons.receipt_long_rounded,
       isSupplier ? 'New purchase bill' : 'New sale invoice',
@@ -118,12 +118,9 @@ StatusChip dueChip(DateTime? due, DateTime today) {
   return StatusChip(dueText(due, today), tone: tone);
 }
 
-/// "Bal ₹1,200.00 Dr" for a party ledger line.
-String ledgerBalanceText(double balance) => 'Bal ${inrPlain(balance.abs())} ${balance >= 0 ? 'Dr' : 'Cr'}';
-
 /// Ledger lines newest first, grouped by month under a header with the
 /// month's closing balance. Tapping a line opens its document.
-List<Widget> ledgerByMonth(BuildContext context, List<LedgerEntry> newestFirst, {bool drCr = true}) {
+List<Widget> ledgerByMonth(BuildContext context, List<LedgerEntry> newestFirst) {
   final out = <Widget>[];
   String? month;
   for (final e in newestFirst) {
@@ -136,19 +133,17 @@ List<Widget> ledgerByMonth(BuildContext context, List<LedgerEntry> newestFirst, 
       month = m;
       out.add(PhoneGroupHeader(
         m,
-        trailing: drCr ? ledgerBalanceText(e.balance) : 'Bal ${inrPlain(e.balance)}',
+        trailing: getGiveText(e.balance),
       ));
     }
-    final incoming = e.debit > 0;
-    final amount = incoming ? e.debit : e.credit;
-    final color = amount == 0 ? null : (incoming ? AppColors.positive : AppColors.negative);
+    final amount = e.debit > 0 ? e.debit : e.credit;
     out.add(PhoneListRow(
       title: e.label,
       subtitle: dateFmt(e.date),
-      amount: amount == 0 ? null : '${incoming ? '+' : '−'} ${inr(amount)}',
-      amountColor: color,
+      amount: amount == 0 ? null : inr(amount),
+      amountColor: ledgerColor(e),
       status: Text(
-        drCr ? ledgerBalanceText(e.balance) : 'Bal ${inrPlain(e.balance)}',
+        getGiveText(e.balance),
         style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant, fontFeatures: tabular),
       ),
       onTap: e.txn == null ? null : () => openTxn(context, e.txn!),

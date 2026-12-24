@@ -586,6 +586,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
         _notes.text = t.notes;
         if (spec.returnOfId != null) _refNo.text = '${t.prefix}${t.number}';
         if (spec.convertFromId != null) _refNo.text = t.refNo;
+        _applyPartyTerms();
       } else if (spec.partyId != null) {
         _party = await ref.read(partyRepoProvider).byId(spec.partyId!);
         _partyText.text = _party?.name ?? '';
@@ -622,8 +623,14 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
     final p = _party;
     if (p == null) return;
     _placeOfSupply = p.stateCode.isNotEmpty ? p.stateCode : _business.stateCode;
-    if (p.creditDays > 0 && (type == TxnType.saleInvoice || type == TxnType.purchaseBill)) {
-      _dueDate = dueDateFor(_date, p.creditDays);
+    _applyPartyTerms();
+  }
+
+  /// Due date from the party's credit period, else the shop's usual term.
+  void _applyPartyTerms() {
+    final days = _party?.creditDays ?? 0;
+    if (days != 0 && (type == TxnType.saleInvoice || type == TxnType.purchaseBill)) {
+      _dueDate = days == dueOnReceipt ? dateOnly(_date) : dueDateFor(_date, days);
     } else if (spec.editId == null) {
       _dueDate = _defaultDue();
     }
