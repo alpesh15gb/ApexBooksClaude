@@ -1278,6 +1278,10 @@ class ActionStrip extends StatelessWidget {
                       a.label,
                       maxLines: 2,
                       textAlign: TextAlign.center,
+                      // Five across leaves too little room for larger text.
+                      textScaler: actions.length > 4
+                          ? MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1)
+                          : null,
                       overflow: TextOverflow.ellipsis,
                       style: context.tt.labelMedium?.copyWith(fontWeight: FontWeight.w600),
                     ),

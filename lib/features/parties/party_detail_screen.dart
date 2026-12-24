@@ -213,10 +213,13 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
         padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.md),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Expanded(child: Text('Ledger', style: context.tt.titleMedium)),
-            Flexible(
-              flex: 2,
-              child: StatementPeriodButton(period: _period, onChanged: (v) => setState(() => _period = v)),
+            Text('Ledger', style: context.tt.titleMedium),
+            const SizedBox(width: Space.sm),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: StatementPeriodButton(period: _period, onChanged: (v) => setState(() => _period = v)),
+              ),
             ),
             const SizedBox(width: Space.sm),
             PillToggle<_LedgerView>(
@@ -504,6 +507,8 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
     final shown = _all ? newestFirst : newestFirst.take(15).toList();
     final mine = s.txns.where((t) => t.partyId == p.id && isActive(t)).toList();
     double sum(TxnType type) => mine.where((t) => typeOf(t) == type).fold(0.0, (a, t) => a + t.total);
+    double cash(TxnType type) =>
+        mine.where((t) => typeOf(t) == type).fold(0.0, (a, t) => a + t.total - t.discount);
     double paidAt(TxnType type) => mine.where((t) => typeOf(t) == type).fold(0.0, (a, t) => a + t.paid);
 
     return Scaffold(
@@ -594,12 +599,12 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
               const SizedBox(height: 4),
               if (sum(TxnType.saleInvoice) > 0 || p.partyType != 'supplier') ...[
                 AmountLine('Total sales', inr(sum(TxnType.saleInvoice))),
-                AmountLine('Received', inr(sum(TxnType.paymentIn) + paidAt(TxnType.saleInvoice)),
+                AmountLine('Received', inr(cash(TxnType.paymentIn) + paidAt(TxnType.saleInvoice)),
                     color: AppColors.positive),
               ],
               if (sum(TxnType.purchaseBill) > 0 || p.partyType != 'customer') ...[
                 AmountLine('Total purchases', inr(sum(TxnType.purchaseBill))),
-                AmountLine('Paid', inr(sum(TxnType.paymentOut) + paidAt(TxnType.purchaseBill)),
+                AmountLine('Paid', inr(cash(TxnType.paymentOut) + paidAt(TxnType.purchaseBill)),
                     color: AppColors.negative),
               ],
               const SizedBox(height: 4),
@@ -811,12 +816,15 @@ class _StatsPanel extends StatelessWidget {
     final mine = s.txns.where((t) => t.partyId == party.id && isActive(t)).toList();
     double sum(Set<TxnType> types) =>
         mine.where((t) => types.contains(typeOf(t))).fold(0.0, (a, t) => a + t.total);
+    // A payment's total includes its discount, which is not money.
+    double cash(TxnType type) =>
+        mine.where((t) => typeOf(t) == type).fold(0.0, (a, t) => a + t.total - t.discount);
     double paidAt(TxnType type) =>
         mine.where((t) => typeOf(t) == type).fold(0.0, (a, t) => a + t.paid);
     final sales = sum({TxnType.saleInvoice});
-    final received = sum({TxnType.paymentIn}) + paidAt(TxnType.saleInvoice);
+    final received = cash(TxnType.paymentIn) + paidAt(TxnType.saleInvoice);
     final purchases = sum({TxnType.purchaseBill});
-    final paid = sum({TxnType.paymentOut}) + paidAt(TxnType.purchaseBill);
+    final paid = cash(TxnType.paymentOut) + paidAt(TxnType.purchaseBill);
     // Money handed over with an invoice or bill is a payment too.
     final payments = mine
         .where((t) => t.status == 'active' && (typeOf(t).isPayment || (hasDue(typeOf(t)) && t.paid > 0)))

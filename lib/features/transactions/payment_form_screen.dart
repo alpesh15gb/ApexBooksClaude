@@ -687,7 +687,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
       ],
       const Divider(height: Space.xl),
       for (final (label, v) in _totals(plan)) TotalLine(label, inr(v)),
-      TotalLine('Total', inr(_value), strong: true),
+      TotalLine(_in ? 'Money received' : 'Money paid', inr(_value), strong: true),
     ]);
   }
 
@@ -853,13 +853,11 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
       confirmClose: () => _dirty,
       bottomBar: PhoneActionBar(
         amount: inr(_value),
-        caption: showAfter ? _afterText(after) : (_in ? 'Amount received' : 'Amount paid'),
-        captionColor: showAfter ? balanceColor(context, after) : null,
+        caption: _in ? 'Received' : 'Paid',
         busy: _saving,
         secondary: BarButton('WhatsApp', ready ? () => _save(s, share: true) : null,
             icon: Icons.chat_rounded, key: const Key('payment-share')),
-        primary: BarButton(_editing ? 'Save changes' : 'Save', _saving ? null : () => _save(s),
-            key: const Key('payment-save')),
+        primary: BarButton('Save', _saving ? null : () => _save(s), key: const Key('payment-save')),
       ),
       children: [
         FormSection(title: role, children: [
@@ -922,7 +920,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
           ),
           if (full > 0.009 || lines.length > 1)
             Padding(
-              padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
+              padding: const EdgeInsets.fromLTRB(kPhonePad, Space.sm, kPhonePad, Space.md),
               child: Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
                 if (full > 0.009)
                   QuickChip(
@@ -1031,7 +1029,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
           FormSection(children: [
             AmountLine(_in ? 'Received' : 'Paid', inr(_value), color: color),
             for (final (label, v) in _totals(plan)) AmountLine(label, inr(v)),
-            AmountLine('Balance after', inr(after.abs()), strong: true, color: balanceColor(context, after)),
+            AmountLine(after > 0.009 ? 'They still owe' : (after < -0.009 ? 'You will owe' : 'Balance after'), inr(after.abs()), strong: true, color: balanceColor(context, after)),
           ]),
         const SizedBox(height: Space.lg),
       ],

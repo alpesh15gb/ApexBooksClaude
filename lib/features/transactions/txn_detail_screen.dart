@@ -239,7 +239,7 @@ class _Detail extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.only(top: Space.sm),
               child: Text(
-                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first.',
+                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first, unless you choose others.',
                 style: context.tt.bodySmall,
               ),
             ),
@@ -947,7 +947,7 @@ class _PhoneDetail extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: kPhonePad),
               child: Text(
-                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first.',
+                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first, unless you choose others.',
                 style: context.tt.bodySmall,
               ),
             ),

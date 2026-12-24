@@ -322,6 +322,91 @@ void main() {
     await done(tester, db);
   });
 
+  testWidgets('invoices and bills of one party are set off and put back', (tester) async {
+    final db = memoryDb();
+    final ids = await seed(db);
+    await (db.update(db.parties)..where((p) => p.id.equals(ids.customer)))
+        .write(const PartiesCompanion(partyType: Value('both')));
+    final bill = await TxnRepo(db).save(
+        TxnsCompanion.insert(
+            type: 'purchaseBill', date: DateTime(2026, 11, 5), total: const Value(300), partyId: Value(ids.customer)),
+        const []);
+    final first = (await txnsOf(db, TxnType.saleInvoice)).first.id;
+    final balance = (await books(db)).partyBalance[ids.customer];
+    await pumpPhone(tester, db, PartyDetailScreen(partyId: ids.customer));
+    await tapKey(tester, 'party-set-off');
+    await tester.tap(find.text('Set off'));
+    await tester.pumpAndSettle();
+    var s = await books(db);
+    expect((s.dues[bill], s.dues[first], s.partyBalance[ids.customer]), (0, 700, balance));
+
+    await tester.pumpWidget(const SizedBox());
+    await pumpPhone(tester, db, TxnDetailScreen(txnId: bill));
+    await tester.scrollUntilVisible(find.text('Undo the set-off'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Undo the set-off'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Undo the set-off'));
+    await tester.pumpAndSettle();
+    s = await books(db);
+    expect((s.dues[bill], s.dues[first]), (300, 1000));
+    await done(tester, db);
+  });
+
+  testWidgets('a statement for chosen dates starts with the balance before them', (tester) async {
+    final db = memoryDb();
+    final ids = await seed(db);
+    final now = DateTime.now();
+    await TxnRepo(db).save(
+        TxnsCompanion.insert(
+            type: 'saleInvoice', date: DateTime(now.year, now.month, now.day, 15), total: const Value(70), partyId: Value(ids.customer)),
+        const []);
+    await (db.update(db.txns)..where((t) => t.total.equals(70).not())).write(TxnsCompanion(date: Value(DateTime(2025, 1, 2))));
+    await pumpPhone(tester, db, PartyDetailScreen(partyId: ids.customer));
+    await tapKey(tester, 'statement-period');
+    await tester.tap(find.text('Today').last);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('₹70.00'), 100, scrollable: find.byType(Scrollable).first);
+    expect(find.textContaining('₹1,870.00'), findsWidgets);
+    await tester.scrollUntilVisible(find.textContaining('Opening balance'), 100, scrollable: find.byType(Scrollable).first);
+    expect(find.textContaining('₹1,800.00'), findsWidgets);
+    await done(tester, db);
+  });
+
+  testWidgets('a transfer number in use asks first', (tester) async {
+    final db = memoryDb();
+    final cash = await db.cashAccountId();
+    final bank = await AccountRepo(db).save(AccountsCompanion.insert(name: 'Bank'));
+    for (final n in [1, 2]) {
+      await TxnRepo(db).save(
+          TxnsCompanion.insert(
+              type: 'transfer', date: DateTime(2026, 11, n), number: Value(n), total: const Value(5), accountId: Value(cash), toAccountId: Value(bank)),
+          const []);
+    }
+    final second = (await txnsOf(db, TxnType.transfer)).last;
+    await (db.update(db.txns)..where((t) => t.id.equals(second.id))).write(const TxnsCompanion(number: Value(1)));
+    await pumpPhone(tester, db, TransferFormScreen(editId: second.id));
+    await tester.tap(find.byKey(const Key('transfer-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('Number already used'), findsOneWidget);
+    await done(tester, db);
+  });
+
+  testWidgets('a removed account can be shown again', (tester) async {
+    final db = memoryDb();
+    await db.cashAccountId();
+    final id = await AccountRepo(db).save(AccountsCompanion.insert(name: 'Old bank'));
+    await AccountRepo(db).deactivate(id);
+    await pumpPhone(tester, db, const CashBankScreen());
+    await tapKey(tester, 'removed-accounts');
+    await tester.ensureVisible(find.text('Show again'));
+    await tester.tap(find.text('Show again'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('removed-accounts')), findsNothing);
+    expect([for (final a in await AccountRepo(db).all()) a.name], contains('Old bank'));
+    await done(tester, db);
+  });
+
   testWidgets('reminders list names who is next', (tester) async {
     final db = memoryDb();
     final ids = await seed(db);
