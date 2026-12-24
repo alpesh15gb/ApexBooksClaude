@@ -341,6 +341,25 @@ void main() {
       await done(tester, db);
     });
 
+    testWidgets('a credit note made from an invoice settles that one, not the oldest', (tester) async {
+      final db = memoryDb();
+      final ids = await stocked(db);
+      final sale = await book(db, TxnType.saleInvoice, 7, [bottle(ids.item, 5)], partyId: ids.party);
+      await pumpScreen(tester, db, TxnFormScreen(type: TxnType.saleReturn, returnOfId: sale), size: desk);
+      await type(tester, 'qty-0', '2');
+      await save(tester);
+      final note = (await docs(db, TxnType.saleReturn)).single;
+      final link = (await TxnRepo(db).settlements()).single;
+      expect((link.sourceId, link.docId, link.amount), (note.id, sale, 1180));
+      expect([for (final t in await TxnRepo(db).returnsOf(sale)) t.id], [note.id]);
+
+      final c = ProviderContainer(overrides: [databaseProvider.overrideWithValue(db)]);
+      final books = (await tester.runAsync(() => c.read(snapshotProvider.future)))!;
+      c.dispose();
+      expect((books.dues[sale], books.dues[ids.inv1]), (1770, 1180));
+      await done(tester, db);
+    });
+
     testWidgets('a walk-in cash sale can be returned for cash', (tester) async {
       final db = memoryDb();
       final ids = await stocked(db);

@@ -58,7 +58,7 @@ class PurchaseRow extends ConsumerWidget {
       if (type == TxnType.expense && txn.partyName.isNotEmpty && txn.category.isNotEmpty) txn.category,
       if (number.isNotEmpty) number,
       if (txn.refNo.isNotEmpty && txn.number != 0) 'Bill ${txn.refNo}',
-      if ((type == TxnType.expense || type == TxnType.paymentOut) && txn.paymentMode.isNotEmpty) txn.paymentMode,
+      if ((type == TxnType.expense || type == TxnType.paymentOut) && !isUnpaidExpense(txn) && txn.paymentMode.isNotEmpty) txn.paymentMode,
     ].join(' · ');
     final badge = purchaseBadge(txn, due);
 

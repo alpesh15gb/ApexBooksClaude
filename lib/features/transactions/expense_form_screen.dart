@@ -741,8 +741,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   static const _notPaid = 0;
 
   Widget _paymentBlock(BuildContext context, BooksSnapshot s) {
-    final accounts = s.accounts;
     final account = s.accountById[_accountId];
+    // An account removed since keeps its place on the entries it paid.
+    final accounts = [...s.accounts, if (account != null && !s.accounts.contains(account)) account];
     final muted = context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant);
     Widget row(String label, Widget child) => Padding(
           padding: const EdgeInsets.only(bottom: Space.sm),

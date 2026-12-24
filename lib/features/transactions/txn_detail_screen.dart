@@ -535,7 +535,7 @@ class _PartyCard extends StatelessWidget {
     return Panel(
       onTap: partyId == null ? null : () => openParty(context, partyId),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(purchase ? 'SUPPLIER' : 'BILL TO',
+        Text(purchase ? 'SUPPLIER' : (typeOf(txn).isPayment ? 'CUSTOMER' : 'BILL TO'),
             style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant, letterSpacing: 0.8)),
         const SizedBox(height: Space.md),
         Row(children: [
@@ -672,7 +672,7 @@ class _MoneyInfo extends StatelessWidget {
             InfoRow(type == TxnType.transfer ? 'From' : (type.cashSign > 0 ? 'Received in' : 'Paid from'),
                 snapshot.accountById[txn.accountId]?.name ?? ''),
           if (type == TxnType.transfer) InfoRow('To', snapshot.accountById[txn.toAccountId]?.name ?? ''),
-          if (type != TxnType.transfer && txn.paymentMode.isNotEmpty) InfoRow('Mode', txn.paymentMode),
+          if (type != TxnType.transfer && !isUnpaidExpense(txn) && txn.paymentMode.isNotEmpty) InfoRow('Mode', txn.paymentMode),
           if (txn.taxable > 0 && txn.taxable != txn.total) InfoRow('Before tax', inr(txn.taxable)),
           if (type.isPayment && txn.discount > 0) ...[
             InfoRow(type == TxnType.paymentIn ? 'Received' : 'Paid', inr(cashAmount(txn))),
@@ -951,7 +951,7 @@ class _PhoneDetail extends ConsumerWidget {
             _PhoneMoneyInfo(txn: t, type: type, snapshot: snapshot),
           if (t.partyId != null || t.partyName.isNotEmpty)
             FormSection(
-              title: purchase ? 'Supplier' : 'Bill to',
+              title: purchase ? 'Supplier' : (type.isPayment ? 'Customer' : 'Bill to'),
               children: [
                 FieldTile(
                   key: const Key('detail-party'),
@@ -1162,7 +1162,7 @@ class _PhoneMoneyInfo extends StatelessWidget {
             AmountLine(type == TxnType.transfer ? 'From' : (type.cashSign > 0 ? 'Received in' : 'Paid from'),
                 snapshot.accountById[txn.accountId]?.name ?? ''),
           if (type == TxnType.transfer) AmountLine('To', snapshot.accountById[txn.toAccountId]?.name ?? ''),
-          if (type != TxnType.transfer && txn.paymentMode.isNotEmpty) AmountLine('Mode', txn.paymentMode),
+          if (type != TxnType.transfer && !isUnpaidExpense(txn) && txn.paymentMode.isNotEmpty) AmountLine('Mode', txn.paymentMode),
           if (txn.taxable > 0 && txn.taxable != txn.total) AmountLine('Before tax', inr(txn.taxable)),
           if (type.isPayment && txn.discount > 0) ...[
             AmountLine(type == TxnType.paymentIn ? 'Received' : 'Paid', inr(cashAmount(txn))),

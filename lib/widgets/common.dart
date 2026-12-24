@@ -76,10 +76,13 @@ class SectionTitle extends StatelessWidget {
 
 /// Balance with colour: green when the party owes us, red when we owe.
 class BalanceText extends StatelessWidget {
-  const BalanceText(this.balance, {super.key, this.style, this.showLabel = false});
+  const BalanceText(this.balance, {super.key, this.style, this.showLabel = false, this.align = CrossAxisAlignment.end});
   final double balance;
   final TextStyle? style;
   final bool showLabel;
+
+  /// Which side the amount and its label line up on.
+  final CrossAxisAlignment align;
 
   @override
   Widget build(BuildContext context) {
@@ -94,7 +97,7 @@ class BalanceText extends StatelessWidget {
             ? 'To pay'
             : 'Settled';
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
+      crossAxisAlignment: align,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(inr(balance.abs()),
@@ -113,7 +116,7 @@ class StatusPill extends StatelessWidget {
 
   factory StatusPill.pay(PayStatus s) => switch (s) {
         PayStatus.paid => const StatusPill(label: 'Paid', color: AppColors.positive),
-        PayStatus.partial => const StatusPill(label: 'Partial', color: AppColors.sky),
+        PayStatus.partial => const StatusPill(label: 'Partly paid', color: AppColors.sky),
         PayStatus.unpaid => const StatusPill(label: 'Unpaid', color: AppColors.warning),
         PayStatus.overdue => const StatusPill(label: 'Overdue', color: AppColors.negative),
       };

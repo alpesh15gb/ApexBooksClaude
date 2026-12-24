@@ -39,7 +39,7 @@ String purchaseSubtitle(Txn t) {
     if (number.isNotEmpty) number,
     if (t.refNo.isNotEmpty && t.number != 0 && takesBill(t)) 'Bill ${t.refNo}',
     if (type == TxnType.expense || type == TxnType.paymentOut)
-      if (t.paymentMode.isNotEmpty) t.paymentMode,
+      if (!isUnpaidExpense(t) && t.paymentMode.isNotEmpty) t.paymentMode,
   ].join(' · ');
 }
 

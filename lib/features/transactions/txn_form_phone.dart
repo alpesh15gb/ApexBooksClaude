@@ -126,7 +126,7 @@ extension _PhoneDocForm on _TxnFormState {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
-                  if (balance != null && balance.abs() > 0.009) BalanceText(balance, showLabel: true),
+                  if (balance != null && balance.abs() > 0.009) BalanceText(balance, showLabel: true, align: CrossAxisAlignment.start),
                   ?limit,
                 ]),
               ),

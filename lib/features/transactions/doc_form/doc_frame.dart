@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/command_palette.dart' show shortcutLabel;
 import '../../../core/format.dart';
 import '../../../data/txn_type.dart';
 import '../../../ui/ui.dart';
@@ -143,14 +144,14 @@ class DocHeader extends StatelessWidget {
             ...trailing,
             if (wide)
               Tooltip(
-                message: 'Ctrl S saves',
+                message: '${shortcutLabel('S')} saves',
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 2),
                   decoration: BoxDecoration(
                     border: Border.all(color: context.line),
                     borderRadius: BorderRadius.circular(Radii.sm),
                   ),
-                  child: Text('Ctrl S',
+                  child: Text(shortcutLabel('S'),
                       style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant, fontWeight: FontWeight.w700)),
                 ),
               ),

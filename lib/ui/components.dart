@@ -574,11 +574,14 @@ class ActionTile extends StatelessWidget {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             IconBadge(icon, color: color, size: 42),
             const SizedBox(height: 8),
-            Text(label,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: context.tt.labelMedium?.copyWith(height: 1.2)),
+            // Shrinks rather than breaking a word when the tile is narrow or
+            // the text is large.
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(label,
+                  maxLines: 1,
+                  style: context.tt.labelMedium?.copyWith(height: 1.2)),
+            ),
           ]),
         ),
       );

@@ -28,7 +28,7 @@ enum PurchaseTab {
 enum PurchaseFilter {
   all('All'),
   unpaid('Unpaid'),
-  partial('Partial'),
+  partial('Partly paid'),
   overdue('Overdue'),
   paid('Paid'),
   open('Open'),

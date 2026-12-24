@@ -1446,7 +1446,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
                         overflow: TextOverflow.ellipsis,
                         style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
                   ),
-                if (hasBalance) BalanceText(balance, showLabel: true),
+                if (hasBalance) BalanceText(balance, showLabel: true, align: CrossAxisAlignment.start),
                 ?limit,
               ],
             ),
@@ -1615,7 +1615,9 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
                 avatar: Icon(BillAttachments.isImage(f) ? Icons.image_outlined : Icons.picture_as_pdf_outlined,
                     size: 18),
                 label: Text(BillAttachments.displayName(f)),
-                onDeleted: () => setState(() => _dropFiles.add(f)),
+                onDeleted: () async {
+                  if (await confirmRemoveFile(context) && mounted) setState(() => _dropFiles.add(f));
+                },
               ),
             for (final f in _newFiles)
               InputChip(
