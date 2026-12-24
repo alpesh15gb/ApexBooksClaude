@@ -224,7 +224,7 @@ class _Detail extends ConsumerWidget {
             _Timeline(txn: t, type: type, due: due, snapshot: snapshot),
             const SizedBox(height: Space.lg),
           ],
-          if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder) ...[
+          if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder || type == TxnType.expense) ...[
             BillAttachmentsPanel(txnId: t.id),
             const SizedBox(height: Space.lg),
           ] else if (BillAttachments.supported &&
@@ -914,7 +914,7 @@ class _PhoneDetail extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
               child: _Timeline(txn: t, type: type, due: due, snapshot: snapshot),
             ),
-          if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder)
+          if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder || type == TxnType.expense)
             Padding(
               padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
               child: BillAttachmentsPanel(txnId: t.id),

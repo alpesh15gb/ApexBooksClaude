@@ -154,9 +154,10 @@ Future<bool> restoreDoc(BuildContext context, WidgetRef ref, Txn txn) async {
 /// Deletes documents and their attached files with no way back.
 Future<void> eraseDocs(WidgetRef ref, Iterable<Txn> docs) async {
   final repo = ref.read(txnRepoProvider);
+  final files = ref.read(billFilesProvider);
   for (final t in [...docs]) {
     await repo.deleteForever(t.id);
-    await BillAttachments.clear(t.id);
+    await files.clear(t.id);
   }
 }
 

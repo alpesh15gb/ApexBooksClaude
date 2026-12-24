@@ -183,7 +183,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     }
     if (widget.editId != null && BillAttachments.supported) {
       try {
-        _oldFiles = await BillAttachments.list(widget.editId!);
+        _oldFiles = await ref.read(billFilesProvider).list(widget.editId!);
       } catch (_) {}
     }
     _showNotes = _notes.text.isNotEmpty;
@@ -300,7 +300,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
           await BillAttachments.remove(f);
         }
         for (final f in _newFiles) {
-          await BillAttachments.add(id, f.name, f.bytes);
+          await ref.read(billFilesProvider).add(id, f.name, f.bytes);
         }
       } catch (_) {
         if (mounted) showSnack(context, 'Saved, but the attached bill could not be stored');

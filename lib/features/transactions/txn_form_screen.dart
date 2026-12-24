@@ -565,7 +565,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
         _partyText.text = t.partyName == type.cashName ? '' : t.partyName;
         _phone.text = t.partyPhone;
       }
-      _oldFiles = await BillAttachments.list(t.id);
+      _oldFiles = await ref.read(billFilesProvider).list(t.id);
     } else {
       _prefix = _prefs.prefixFor(type);
       _number = await repo.nextNumber(type, prefix: _prefix);
@@ -876,7 +876,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
           await BillAttachments.remove(f);
         }
         for (final f in _newFiles) {
-          await BillAttachments.add(id, f.name, f.bytes);
+          await ref.read(billFilesProvider).add(id, f.name, f.bytes);
         }
         refreshAttachments(ref);
       } catch (e) {

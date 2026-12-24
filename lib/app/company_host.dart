@@ -7,6 +7,7 @@ import '../data/db.dart';
 import '../data/providers.dart';
 import '../data/sync/sync_api.dart';
 import '../data/sync/sync_service.dart';
+import '../features/purchases/bill_attachments.dart';
 
 /// Loads the list of companies, opens the current company's books and runs
 /// the app on them.
@@ -57,6 +58,7 @@ class _CompanyHostState extends State<CompanyHost> {
       manager.dispose();
       return;
     }
+    BillFiles.sortByCompany(manager, open);
     final sync = SyncService(manager: manager, store: store, api: widget.api ?? HttpSyncApi(defaultServerUrl()), openDb: open);
     try {
       await sync.init();

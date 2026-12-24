@@ -196,17 +196,18 @@ void main() {
   test('bill attachments are stored per document and can be removed', () async {
     final tmp = await Directory.systemTemp.createTemp('bills');
     BillAttachments.rootDir = () async => tmp;
-    expect(await BillAttachments.list(7), isEmpty);
-    final f = await BillAttachments.add(7, 'Supplier bill (Dec).pdf', [1, 2, 3]);
-    await BillAttachments.add(8, 'photo.jpg', [4]);
-    final list = await BillAttachments.list(7);
+    const files = BillFiles('apexbooks');
+    expect(await files.list(7), isEmpty);
+    final f = await files.add(7, 'Supplier bill (Dec).pdf', [1, 2, 3]);
+    await files.add(8, 'photo.jpg', [4]);
+    final list = await files.list(7);
     expect(list.length, 1);
     expect(BillAttachments.displayName(list.single), 'Supplier_bill_Dec_.pdf');
     expect(BillAttachments.isImage(list.single), isFalse);
     await BillAttachments.remove(f);
-    expect(await BillAttachments.list(7), isEmpty);
-    expect(await Directory('${tmp.path}/7').exists(), isFalse);
-    expect((await BillAttachments.list(8)).length, 1);
+    expect(await files.list(7), isEmpty);
+    expect(await Directory('${tmp.path}/apexbooks/7').exists(), isFalse);
+    expect((await files.list(8)).length, 1);
     await tmp.delete(recursive: true);
   });
 }
