@@ -199,52 +199,19 @@ extension _PhoneDocForm on _TxnFormState {
   Future<void> _phoneEditNumber() async {
     // The zeros of INV-0012 belong to the number as far as the user can see.
     final base = _basePrefix;
-    final prefix = TextEditingController(text: base);
-    final number = TextEditingController(text: '${_prefix.substring(base.length)}$_number');
-    int? valid() => switch (int.tryParse(number.text.trim())) { final n? when n > 0 => n, _ => null };
-    final ok = await showDialog<bool>(
+    final typed = await showDialog<(String, int)>(
       context: context,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, rebuild) => AlertDialog(
-        title: Text(_numberLabel.replaceAll('.', '')),
-        content: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(
-            child: TextField(
-              controller: prefix,
-              decoration: const InputDecoration(labelText: 'Prefix'),
-            ),
-          ),
-          const SizedBox(width: Space.md),
-          Expanded(
-            child: TextField(
-              key: const Key('doc-number-phone'),
-              controller: number,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: InputDecoration(
-                  labelText: 'Number', errorText: valid() == null ? 'Enter a number above 0' : null, errorMaxLines: 2),
-              onChanged: (_) => rebuild(() {}),
-            ),
-          ),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(
-              onPressed: valid() == null ? null : () => Navigator.pop(ctx, true), child: const Text('Done')),
-        ],
-      )),
+      builder: (_) => _NumberDialog(
+        title: _numberLabel.replaceAll('.', ''),
+        prefix: base,
+        number: '${_prefix.substring(base.length)}$_number',
+      ),
     );
-    final n = valid();
-    if (ok == true && n != null && mounted) {
-      final zeros = RegExp('^0*').stringMatch(number.text.trim())!;
-      _update(() {
-        _prefix = '${prefix.text.trim()}$zeros';
-        _number = n;
-        _numberTyped = true;
-      });
-    }
-    prefix.dispose();
-    number.dispose();
+    if (typed == null || !mounted) return;
+    _update(() {
+      _useNumber(typed);
+      _numberTyped = true;
+    });
   }
 
   Future<void> _phonePickDate() async {
@@ -757,5 +724,72 @@ extension _PhoneDocForm on _TxnFormState {
           ]),
         ),
     ]);
+  }
+}
+
+/// Prefix and number of a document in two boxes. Zeros typed before the
+/// number come back at the end of the prefix.
+class _NumberDialog extends StatefulWidget {
+  const _NumberDialog({required this.title, required this.prefix, required this.number});
+  final String title;
+  final String prefix;
+  final String number;
+
+  @override
+  State<_NumberDialog> createState() => _NumberDialogState();
+}
+
+class _NumberDialogState extends State<_NumberDialog> {
+  late final _prefix = TextEditingController(text: widget.prefix);
+  late final _number = TextEditingController(text: widget.number);
+
+  @override
+  void dispose() {
+    _prefix.dispose();
+    _number.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final digits = _number.text;
+    final n = int.tryParse(digits) ?? 0;
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: TextField(
+            controller: _prefix,
+            decoration: const InputDecoration(labelText: 'Prefix'),
+          ),
+        ),
+        const SizedBox(width: Space.md),
+        Expanded(
+          child: TextField(
+            key: const Key('doc-number-phone'),
+            controller: _number,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: InputDecoration(
+              labelText: 'Number',
+              errorText: n > 0 ? null : 'Enter a number above 0',
+              errorMaxLines: 3,
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+        ),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: n <= 0
+              ? null
+              : () => Navigator.pop(
+                  context, ('${_prefix.text.trim()}${digits.substring(0, digits.length - '$n'.length)}', n)),
+          child: const Text('Done'),
+        ),
+      ],
+    );
   }
 }

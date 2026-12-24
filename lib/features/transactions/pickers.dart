@@ -307,7 +307,8 @@ class _ItemPickerSheetState extends ConsumerState<_ItemPickerSheet> {
               if (widget.gst) 'GST ${rateLabel(i.taxRate)}',
               if (i.itemType == 'product') 'Stock ${qtyFmt(stock)} ${i.unit}',
             ].join(' · '),
-            badge: out && sale ? const Badge2('Out of stock', color: AppColors.warning) : null,
+            // The quantity buttons need the room; the stock is in the line above.
+            badge: out && sale && qty == 0 ? const Badge2('Out of stock', color: AppColors.warning) : null,
             onTap: () => _set(i.id, qty + 1),
             trailing: qty == 0
                 ? OutlinedButton(onPressed: () => _set(i.id, 1), child: const Text('Add'))
