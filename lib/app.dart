@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'data/companies.dart';
 import 'data/providers.dart';
 import 'data/sync/sync_service.dart';
+import 'app/lock_screen.dart';
+import 'app/recovery_screen.dart';
 import 'app/shell.dart';
 import 'features/account/sign_in_screen.dart';
 import 'features/account/sync_banner.dart';
@@ -36,7 +38,8 @@ class _ApexBooksAppState extends ConsumerState<ApexBooksApp> {
       darkTheme: AppTheme.dark(),
       themeMode: mode,
       navigatorKey: _navigatorKey,
-      builder: (context, child) => SyncBanner(navigatorKey: _navigatorKey, child: child ?? const SizedBox()),
+      builder: (context, child) =>
+          AppLockGate(child: SyncBanner(navigatorKey: _navigatorKey, child: child ?? const SizedBox())),
       home: const _RootGate(),
     );
   }
@@ -51,6 +54,10 @@ class _RootGate extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final business = ref.watch(businessProvider);
     final companies = ref.watch(companyManagerProvider);
+    // Asked directly: what waits for these settings stays "loading" while
+    // reading them is retried.
+    final settings = ref.watch(settingsMapProvider);
+    if (settings.hasError && !settings.hasValue) return RecoveryScreen(error: settings.error!);
     return AsyncBody(
       value: business,
       builder: (b) {

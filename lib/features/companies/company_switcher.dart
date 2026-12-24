@@ -7,6 +7,7 @@ import '../../data/providers.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/responsive.dart';
+import '../../app/sections.dart';
 
 /// "2 companies", "1 company".
 String companyCount(int n) => n == 1 ? '1 company' : '$n companies';
@@ -15,6 +16,33 @@ String companyCount(int n) => n == 1 ? '1 company' : '$n companies';
 /// are several companies, "ApexBooks on this device" otherwise.
 String openBooksLabel(CompanyManager? m) =>
     m != null && m.companies.length > 1 ? m.current.displayName : 'ApexBooks on this device';
+
+/// Closes the open screens before another company's books replace them. A
+/// form with unsaved work asks first; false when the user keeps editing.
+Future<bool> closeOpenScreens(BuildContext context) async {
+  final root = Navigator.of(context, rootNavigator: true);
+  final scope = ProviderScope.containerOf(context, listen: false);
+  // The screens that cover the whole app first: they are on top.
+  if (!await popToFirst(root)) return false;
+  for (final e in scope.read(sectionNavigatorsProvider).entries) {
+    final nav = e.value.currentState;
+    if (nav == null || !nav.canPop()) continue;
+    // So the user sees the form the question is about.
+    scope.read(sectionProvider.notifier).go(e.key);
+    if (!await popToFirst(nav)) return false;
+  }
+  return true;
+}
+
+/// Opens another company's books, unless the user stays with an open form.
+Future<void> openCompany(BuildContext context, CompanyManager manager, String id) async {
+  if (await closeOpenScreens(context)) await manager.switchTo(id);
+}
+
+/// Starts a new company, unless the user stays with an open form.
+Future<void> addCompany(BuildContext context, CompanyManager manager) async {
+  if (await closeOpenScreens(context)) await manager.add();
+}
 
 /// Lists every company, marks the open one, and offers Add company, and
 /// Rename and Delete for each company.
@@ -50,9 +78,9 @@ Future<void> showCompanySwitcher(BuildContext context, WidgetRef ref) async {
   switch (action.kind) {
     // Switching rebuilds the whole app around the other company's books.
     case _Kind.add:
-      await manager.add();
+      await addCompany(context, manager);
     case _Kind.open:
-      await manager.switchTo(action.id!);
+      await openCompany(context, manager, action.id!);
     case _Kind.upload:
       await sync?.upload([for (final c in manager.companies) if (c.id == action.id) c]);
     case _Kind.rename:
@@ -104,7 +132,7 @@ Future<void> deleteCompanyFlow(BuildContext context, CompanyManager manager, Syn
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) =>
-        _DeleteDialog(company: company, onServer: sync?.isSynced(company) ?? false, opensNext: next?.displayName),
+        _DeleteDialog(company: company, onServer: sync?.isOnServer(company) ?? false, opensNext: next?.displayName),
   );
   if (ok != true) return;
   final name = company.displayName;
@@ -269,10 +297,14 @@ class _CompanySwitcherSheetState extends State<CompanySwitcherSheet> {
   Widget? _where(Company c) {
     final s = sync;
     if (s == null || !s.signedIn || c.name.trim().isEmpty) return null;
-    if (s.isSynced(c)) return const Badge2('Synced', color: AppColors.positive, icon: Icons.cloud_done_rounded);
-    return s.linkFor(c.id) == null
-        ? const Badge2('This device only', color: AppColors.warning, icon: Icons.devices_rounded)
-        : const Badge2('Another account', color: AppColors.muted, icon: Icons.cloud_off_rounded);
+    return switch (s.statusOf(c)) {
+      CompanySync.synced => const Badge2('Synced', color: AppColors.positive, icon: Icons.cloud_done_rounded),
+      CompanySync.waiting =>
+        const Badge2('Waiting to upload', color: AppColors.warning, icon: Icons.cloud_upload_rounded),
+      CompanySync.inAccount => const Badge2('In your account', color: AppColors.brand, icon: Icons.cloud_rounded),
+      CompanySync.notKept => const Badge2('This device only', color: AppColors.warning, icon: Icons.devices_rounded),
+      CompanySync.otherAccount => const Badge2('Another account', color: AppColors.muted, icon: Icons.cloud_off_rounded),
+    };
   }
 
   @override
@@ -321,20 +353,15 @@ class _CompanySwitcherSheetState extends State<CompanySwitcherSheet> {
                 child: Column(
                   children: [
                     for (final c in shown)
-                      ListRow(
+                      _CompanyTile(
                         key: ValueKey('company-${c.id}'),
-                        leading: InitialsAvatar(c.displayName, radius: 20),
-                        title: c.displayName,
-                        subtitle: c.name.trim().isEmpty
-                            ? 'Not set up yet'
-                            : (c.gstin.isNotEmpty ? 'GSTIN ${c.gstin}' : 'Not GST registered'),
-                        badge: _where(c),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (c.id == current.id)
-                              const Badge2('Open', color: AppColors.positive, icon: Icons.check_rounded),
-                            PopupMenuButton<_Kind>(
+                        company: c,
+                        badges: [
+                          if (c.id == current.id)
+                            const Badge2('Open', color: AppColors.positive, icon: Icons.check_rounded),
+                          ?_where(c),
+                        ],
+                        menu: PopupMenuButton<_Kind>(
                               key: ValueKey('company-menu-${c.id}'),
                               tooltip: 'More for ${c.displayName}',
                               icon: Icon(Icons.more_vert_rounded, color: context.cs.onSurfaceVariant),
@@ -371,8 +398,6 @@ class _CompanySwitcherSheetState extends State<CompanySwitcherSheet> {
                                 ),
                               ],
                             ),
-                          ],
-                        ),
                         onTap: () =>
                             Navigator.pop(context, c.id == current.id ? null : _SwitcherAction(_Kind.open, c.id)),
                       ),
@@ -396,6 +421,53 @@ class _CompanySwitcherSheetState extends State<CompanySwitcherSheet> {
       },
     );
   }
+}
+
+/// One company in the list. Its badges have a line of their own, so the name
+/// stays readable on a small phone.
+class _CompanyTile extends StatelessWidget {
+  const _CompanyTile(
+      {super.key, required this.company, required this.badges, required this.menu, required this.onTap});
+  final Company company;
+  final List<Widget> badges;
+  final Widget menu;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(Radii.md),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 12),
+            child: Row(children: [
+              InitialsAvatar(company.displayName, radius: 20),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(company.displayName,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.titleSmall),
+                  const SizedBox(height: 2),
+                  Text(
+                    company.name.trim().isEmpty
+                        ? 'Not set up yet'
+                        : (company.gstin.isNotEmpty ? 'GSTIN ${company.gstin}' : 'Not GST registered'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.tt.bodySmall,
+                  ),
+                  if (badges.isNotEmpty) ...[
+                    const SizedBox(height: Space.xs),
+                    Wrap(spacing: Space.xs, runSpacing: Space.xs, children: badges),
+                  ],
+                ]),
+              ),
+              menu,
+            ]),
+          ),
+        ),
+      );
 }
 
 /// The company name with a small switch arrow, for headers. Taps open the

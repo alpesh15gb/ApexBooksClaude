@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'backup.dart';
 import 'books.dart';
 import 'business.dart';
 import 'companies.dart';
@@ -60,9 +61,38 @@ final accountRepoProvider = Provider((ref) => AccountRepo(ref.watch(databaseProv
 final txnRepoProvider = Provider((ref) =>
     TxnRepo(ref.watch(databaseProvider), user: () => ref.read(syncServiceProvider)?.account?.user.email ?? ''));
 
+/// The settings of this device ([deviceSettingKeys]): kept beside the list of
+/// companies, never in the books, so changing one is not synced.
+final deviceSettingsProvider =
+    AsyncNotifierProvider<DeviceSettings, Map<String, String>>(DeviceSettings.new);
+
+class DeviceSettings extends AsyncNotifier<Map<String, String>> {
+  /// The theme is for the whole app; the last backup is each company's own.
+  String _storedAs(String key) =>
+      key == themeKey ? key : '$key.${ref.read(companyManagerProvider)?.current.id}';
+
+  @override
+  Future<Map<String, String>> build() async {
+    final companies = ref.watch(companyManagerProvider);
+    if (companies == null) return const {};
+    return {for (final k in deviceSettingKeys) k: ?await companies.devicePref(_storedAs(k))};
+  }
+
+  Future<void> set(String key, String value) async {
+    final companies = ref.read(companyManagerProvider);
+    // On a single database (tests) there is nowhere else to keep it.
+    if (companies == null) return ref.read(settingsRepoProvider).set(key, value);
+    await companies.setDevicePref(_storedAs(key), value);
+    state = AsyncData({...?state.value, key: value});
+  }
+}
+
+/// Every setting. Books from before device settings moved out still hold
+/// them, which counts until this device has its own.
 final settingsMapProvider = FutureProvider<Map<String, String>>((ref) async {
   ref.watch(settingsVersionProvider);
-  return ref.watch(settingsRepoProvider).all();
+  final device = await ref.watch(deviceSettingsProvider.future);
+  return {...await ref.watch(settingsRepoProvider).all(), ...device};
 });
 
 final businessProvider = FutureProvider<BusinessProfile>((ref) async =>

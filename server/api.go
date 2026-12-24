@@ -606,9 +606,19 @@ func (s *Server) readBlob(w http.ResponseWriter, r *http.Request) ([]byte, bool)
 	return data, true
 }
 
-// putSnapshot: PUT /api/companies/{id}/snapshot?base=N[&force=1][&name=..&gstin=..]
+// uploadFormat reads the format of the app's data. Apps from before it was
+// sent use format 1.
+func uploadFormat(r *http.Request) int {
+	if f, err := strconv.Atoi(r.URL.Query().Get("format")); err == nil && f > 0 && f < 1_000_000 {
+		return f
+	}
+	return 1
+}
+
+// putSnapshot: PUT /api/companies/{id}/snapshot?base=N&format=F[&force=1][&name=..&gstin=..]
 // with the books as the body. 409 with the server's version when another
-// device uploaded since version N.
+// device uploaded since version N, and 409 "update_app" when the stored books
+// came from a newer app than this upload.
 func (s *Server) putSnapshot(w http.ResponseWriter, r *http.Request, a authInfo) {
 	id, ok := s.companyID(w, r)
 	if !ok {
@@ -624,9 +634,12 @@ func (s *Server) putSnapshot(w http.ResponseWriter, r *http.Request, a authInfo)
 	if !ok {
 		return
 	}
-	c, err := s.store.PutSnapshot(r.Context(), a.user.ID, id, base, q.Get("force") == "1", data,
+	c, err := s.store.PutSnapshot(r.Context(), a.user.ID, id, base, q.Get("force") == "1", uploadFormat(r), data,
 		clip(q.Get("name"), 200), clip(q.Get("gstin"), 20), deviceName(r), s.cfg.KeepVersions)
 	switch {
+	case errors.Is(err, errOldFormat):
+		writeErr(w, http.StatusConflict, "update_app",
+			"Update ApexBooks on this device. These books were saved by a newer version of the app on another device.")
 	case errors.Is(err, errVersionClash):
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "version_clash",
 			"message": "These books were changed on another device.", "version": c.Version})
@@ -648,7 +661,7 @@ func (s *Server) putConflictCopy(w http.ResponseWriter, r *http.Request, a authI
 	if !ok {
 		return
 	}
-	err := s.store.PutConflictCopy(r.Context(), a.user.ID, id, data, deviceName(r))
+	err := s.store.PutConflictCopy(r.Context(), a.user.ID, id, uploadFormat(r), data, deviceName(r))
 	switch {
 	case errors.Is(err, errNotFound):
 		writeErr(w, http.StatusNotFound, "no_company", "That company isn't in this account.")

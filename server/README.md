@@ -15,6 +15,9 @@ container.
   (HTTP 409) and the app asks which books to keep. The copy that isn't kept
   stays on the server (as an older version, or a "conflict" copy), so nothing
   typed is lost.
+- Each upload carries the format of the app's data (none counts as 1). Once a
+  newer app has uploaded, older apps are told to update instead of replacing
+  the books with data they don't fully understand.
 - Every 45 seconds, and when a company is opened, the app checks for newer
   books from other devices and downloads them.
 - The server keeps the last 30 versions of each company (`KEEP_VERSIONS`)
@@ -40,7 +43,7 @@ All under `/api`. Signed-in calls send `Authorization: Bearer <token>`.
 | `PATCH /api/companies/{id}` | `{name}` → renames the company |
 | `DELETE /api/companies/{id}` | deletes the company's books and every kept copy; other devices then drop it |
 | `GET /api/companies/{id}/snapshot` | the current books (`X-Version` header); 204 when none yet |
-| `PUT /api/companies/{id}/snapshot?base=N[&force=1]&name=..&gstin=..` | upload books as version N+1; 409 `{version}` if the server is past N |
+| `PUT /api/companies/{id}/snapshot?base=N&format=F[&force=1]&name=..&gstin=..` | upload books as version N+1; 409 `version_clash` with `{version}` if the server is past N, 409 `update_app` if the stored books are in a newer format than F |
 | `POST /api/companies/{id}/conflict-copy` | keep a device's books that lost a clash |
 | `GET /api/companies/{id}/history` | kept versions and conflict copies |
 | `GET /api/companies/{id}/history/{snapshotId}` | one kept copy |

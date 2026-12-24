@@ -2,12 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/theme.dart';
 
-/// The question on screen now, so [popToFirst] can wait for the answer.
-Future<bool?>? _asking;
-
 /// Asks before throwing away what was typed. True to go ahead.
 Future<bool> confirmDiscard(BuildContext context) async {
-  final ok = await (_asking = showDialog<bool>(
+  final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
       title: const Text('Discard changes?'),
@@ -21,8 +18,7 @@ Future<bool> confirmDiscard(BuildContext context) async {
         ),
       ],
     ),
-  ));
-  _asking = null;
+  );
   return ok ?? false;
 }
 
@@ -34,43 +30,51 @@ class UnsavedGuard extends StatelessWidget {
   final VoidCallback? onDiscard;
   final Widget child;
 
+  /// The answer being waited for, so [popToFirst] can wait too.
+  static Future<void>? _asking;
+
+  Future<void> _leave(BuildContext context, Object? result) async {
+    final nav = Navigator.of(context);
+    if (isDirty()) {
+      if (!await confirmDiscard(context)) return;
+      onDiscard?.call();
+    }
+    if (nav.mounted) nav.pop(result);
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
         // Always asked, never worked out ahead: typing in a field doesn't
         // rebuild this widget, so a value from the last build could be old.
         canPop: false,
         onPopInvokedWithResult: (didPop, result) async {
-          if (didPop) return;
-          final nav = Navigator.of(context);
-          if (!isDirty()) return nav.pop(result);
-          if (!await confirmDiscard(context)) return;
-          onDiscard?.call();
-          nav.pop(result);
+          if (!didPop) await (_asking = _leave(context, result));
         },
         child: child,
       );
 }
 
 /// Closes every screen above the first one, stopping at a form with unsaved
-/// work the user wants to keep.
-Future<void> popToFirst(NavigatorState nav) async {
+/// work so it can ask. False when the user keeps editing.
+Future<bool> popToFirst(NavigatorState nav) async {
   while (nav.mounted && nav.canPop()) {
     Route<dynamic>? top;
     nav.popUntil((r) {
       top = r;
       return true;
     });
-    if (top == null || top!.isFirst) return;
+    if (top == null || top!.isFirst) return true;
     if (top!.popDisposition == RoutePopDisposition.doNotPop) {
       await nav.maybePop();
-      if (_asking != null) {
-        await _asking;
+      if (UnsavedGuard._asking != null) {
+        await UnsavedGuard._asking;
         // The form closes itself once it has the answer.
         await Future<void>.delayed(Duration.zero);
       }
-      if (top!.isActive) return;
+      if (top!.isActive) return false;
     } else {
       nav.pop();
     }
   }
+  return true;
 }

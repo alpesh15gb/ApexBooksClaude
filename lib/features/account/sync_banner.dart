@@ -4,10 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/providers.dart';
 import '../../data/sync/sync_service.dart';
 import '../../ui/ui.dart';
+import 'conflict_dialog.dart';
 import 'sign_in_screen.dart';
 
 /// Shows, above every screen, the few sync matters that need the user:
-/// books changed on two devices, an account that was signed out, and books
+/// books changed on two devices, something the server refused, a company that
+/// was deleted elsewhere, an account that was signed out, and books
 /// on this device that aren't in the account yet. That last one is only about
 /// the open company; the company list marks the others.
 class SyncBanner extends ConsumerWidget {
@@ -50,10 +52,36 @@ class SyncBanner extends ConsumerWidget {
         color: AppColors.warning,
         text:
             '${sync.message ?? 'These books were changed on two devices.'} '
-            "Choose which books to keep. The other copy stays saved on the server.",
+            'Compare the two and choose which to keep.',
         actions: [
-          TextButton(style: quiet, onPressed: sync.useServerBooks, child: const Text("Use the other device's")),
-          FilledButton(onPressed: sync.keepThisDevice, child: const Text("Keep this device's")),
+          FilledButton(
+            key: const Key('sync-compare'),
+            onPressed: () {
+              final ctx = navigatorKey.currentContext;
+              if (ctx != null) showConflict(ctx, sync);
+            },
+            child: const Text('Compare'),
+          ),
+        ],
+      );
+    }
+    if (sync.notice != null) {
+      return _Bar(
+        key: const Key('sync-notice'),
+        icon: Icons.info_outline_rounded,
+        color: AppColors.warning,
+        text: sync.notice!,
+        actions: [FilledButton(onPressed: sync.dismissNotice, child: const Text('OK'))],
+      );
+    }
+    if (sync.refused) {
+      return _Bar(
+        key: const Key('sync-refused'),
+        icon: Icons.sync_problem_rounded,
+        color: AppColors.warning,
+        text: "Your latest changes are only on this device. ${sync.message ?? ''}",
+        actions: [
+          FilledButton(onPressed: () => sync.syncNow(refreshList: true), child: const Text('Try again')),
         ],
       );
     }

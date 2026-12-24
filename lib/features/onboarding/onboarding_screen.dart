@@ -234,8 +234,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: LayoutBuilder(
+    return PopScope(
+      canPop: _step == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _step > 0) _go(_step - 1);
+      },
+      child: Scaffold(body: LayoutBuilder(
         builder: (context, c) {
           final wide = c.maxWidth >= 840;
           final content = Form(
@@ -312,7 +316,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             ),
           );
         },
-      ),
+      )),
     );
   }
 

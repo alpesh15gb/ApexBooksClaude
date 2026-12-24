@@ -14,6 +14,7 @@ import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/responsive.dart';
 import '../nav.dart';
+import 'older_copies_screen.dart';
 import 'vyapar_import_screen.dart';
 
 /// Makes a backup file and hands it to the user. Records the time when the
@@ -25,7 +26,7 @@ Future<bool> runBackup(BuildContext context, WidgetRef ref) async {
     final companies = ref.read(companyManagerProvider);
     final name = (companies?.companies.length ?? 1) > 1 ? companies!.current.displayName : '';
     final ok = await shareTextFile(backupFileName(now, company: name), json, mime: 'application/json');
-    if (ok) await ref.read(settingsRepoProvider).set(lastBackupKey, now.toIso8601String());
+    if (ok) await ref.read(deviceSettingsProvider.notifier).set(lastBackupKey, now.toIso8601String());
     if (context.mounted) showSnack(context, ok ? 'Backup saved' : 'Backup cancelled');
     return ok;
   } catch (e) {
@@ -68,11 +69,12 @@ Future<bool> runRestore(BuildContext context, WidgetRef ref, {bool firstRun = fa
       context,
       title: firstRun ? 'Restore this backup?' : 'Replace all data?',
       message: 'The backup has ${s.parties} parties, ${s.items} items and ${s.txns} transactions.'
-          '${firstRun ? '' : ' ${_replaceScope(ref)} This cannot be undone.'}',
+          '${firstRun ? '' : ' ${_replaceScope(ref)} ${replaceWarning(ref)}'}',
       confirm: firstRun ? 'Restore' : 'Replace',
       destructive: !firstRun,
     );
     if (!ok) return false;
+    await keepSafetyCopy(ref, 'Before restoring a backup');
     await restoreBackup(ref.read(databaseProvider), json);
     if (context.mounted) showSnack(context, 'Backup restored');
     return true;
@@ -231,8 +233,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
               const SizedBox(width: Space.sm),
               Expanded(
                 child: Text(
-                  'Restoring replaces everything on this device with the backup. '
-                  'Back up first if you might need today\'s data.',
+                  'Restoring replaces everything in these books with the backup. ${replaceWarning(ref)}',
                   style: context.tt.bodySmall?.copyWith(color: context.cs.onSurface),
                 ),
               ),
@@ -247,6 +248,29 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
         ]),
       ),
     );
+
+    final older = ref.watch(companyManagerProvider) == null
+        ? null
+        : FadeSlideIn(
+            index: 3,
+            child: Panel(
+              key: const Key('older-copies'),
+              onTap: () => push(context, const OlderCopiesScreen()),
+              child: Row(children: [
+                const IconBadge(Icons.history_rounded, color: AppColors.brand),
+                const SizedBox(width: Space.md),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Older copies', style: context.tt.titleMedium),
+                    const SizedBox(height: 2),
+                    Text('Go back to how your books were before a restore, an import or a sync.',
+                        style: context.tt.bodySmall),
+                  ]),
+                ),
+                Icon(Icons.chevron_right_rounded, color: context.cs.onSurfaceVariant),
+              ]),
+            ),
+          );
 
     final vyapar = FadeSlideIn(
       index: 3,
@@ -325,6 +349,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
                 child: Column(children: [
               restore,
               const SizedBox(height: Space.lg),
+              if (older != null) ...[older, const SizedBox(height: Space.lg)],
               vyapar,
               const SizedBox(height: Space.lg),
               oldApex,
@@ -339,6 +364,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
           const SizedBox(height: Space.lg),
           restore,
           const SizedBox(height: Space.lg),
+          if (older != null) ...[older, const SizedBox(height: Space.lg)],
           vyapar,
           const SizedBox(height: Space.lg),
           oldApex,
@@ -367,8 +393,12 @@ class _Count extends StatelessWidget {
         child: Row(children: [
           Icon(icon, size: 18, color: color),
           const SizedBox(width: Space.sm),
-          Expanded(child: Text(label, style: context.tt.bodySmall)),
-          Text(value?.toString() ?? '-', style: context.tt.titleSmall?.copyWith(fontFeatures: tabular)),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(value?.toString() ?? '-', style: context.tt.titleSmall?.copyWith(fontFeatures: tabular)),
+              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
+            ]),
+          ),
         ]),
       );
 }

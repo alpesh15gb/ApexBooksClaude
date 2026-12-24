@@ -96,6 +96,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   Widget build(BuildContext context) {
     final cs = context.cs;
     final signupClosed = _config != null && !_config!.signup;
+    final closed = _create && signupClosed;
     final needsCode = _config?.signupNeedsCode ?? false;
     return Scaffold(
       appBar: AppBar(
@@ -133,7 +134,22 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                         style: context.tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
                       ),
                       const SizedBox(height: Space.xl),
-                      if (_create) ...[
+                      if (closed)
+                        Container(
+                          key: const Key('signup-closed'),
+                          padding: const EdgeInsets.all(Space.lg),
+                          decoration: BoxDecoration(
+                            color: AppColors.warning.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(Radii.md),
+                          ),
+                          child: Text(
+                            'This ApexBooks server is not taking new accounts. '
+                            'Ask the person who runs it to open sign-up or to make an account for you. '
+                            'Your books stay on this device until then.',
+                            style: context.tt.bodyMedium,
+                          ),
+                        ),
+                      if (_create && !closed) ...[
                         TextFormField(
                           key: const Key('signin-name'),
                           controller: _name,
@@ -147,6 +163,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                         ),
                         const SizedBox(height: Space.md),
                       ],
+                      if (!closed) ...[
                       TextFormField(
                         key: const Key('signin-email'),
                         controller: _email,
@@ -224,6 +241,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                         expand: true,
                         onPressed: _busy ? null : _submit,
                       ),
+                      ],
                       const SizedBox(height: Space.md),
                       if (!_create && !signupClosed)
                         TextButton(
@@ -246,7 +264,8 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                       if (!_create) ...[
                         const SizedBox(height: Space.sm),
                         Text(
-                          'Forgot your password? The owner of your ApexBooks server can set a new one.',
+                          "Forgot your password? ApexBooks can't email you a new one. "
+                          'Ask the person who runs your ApexBooks server to set it.',
                           textAlign: TextAlign.center,
                           style: context.tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                         ),

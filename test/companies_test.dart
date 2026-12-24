@@ -75,7 +75,8 @@ void main() {
       expect(await m.db.select(m.db.accounts).get(), hasLength(1), reason: 'cash in hand is created');
       final settings = await SettingsRepo(m.db).all();
       expect((await SettingsRepo(m.db).business()).isSetUp, isFalse);
-      expect(settings['app.theme'], 'dark', reason: 'the look carries over');
+      expect(await m.devicePref(themeKey), 'dark', reason: 'the look carries over, kept with the device');
+      expect(settings.containsKey(themeKey), isFalse);
       expect(AppPrefs.fromMap(settings).prefixFor(TxnType.saleInvoice), TxnType.saleInvoice.defaultPrefix);
 
       await SettingsRepo(m.db).saveBusiness(const BusinessProfile(name: 'Apex Integrations', stateCode: '29'));

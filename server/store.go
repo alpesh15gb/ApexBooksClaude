@@ -31,6 +31,7 @@ var (
 	errNotFound     = errors.New("not found")
 	errEmailTaken   = errors.New("email taken")
 	errVersionClash = errors.New("version clash")
+	errOldFormat    = errors.New("older format than the stored books")
 )
 
 func openStore(ctx context.Context, url string) (*Store, error) {
@@ -245,16 +246,17 @@ type Company struct {
 	GSTIN     string    `json:"gstin"`
 	Version   int       `json:"version"`
 	Size      int       `json:"size"`
+	Format    int       `json:"format"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 	Device    string    `json:"updatedBy"`
 }
 
-const companyCols = `id, name, gstin, version, size, created_at, updated_at, updated_by`
+const companyCols = `id, name, gstin, version, size, format, created_at, updated_at, updated_by`
 
 func scanCompany(r pgx.Row) (Company, error) {
 	var c Company
-	err := r.Scan(&c.ID, &c.Name, &c.GSTIN, &c.Version, &c.Size, &c.CreatedAt, &c.UpdatedAt, &c.Device)
+	err := r.Scan(&c.ID, &c.Name, &c.GSTIN, &c.Version, &c.Size, &c.Format, &c.CreatedAt, &c.UpdatedAt, &c.Device)
 	return c, err
 }
 
@@ -339,30 +341,34 @@ func (s *Store) Snapshot(ctx context.Context, userID, id string) (Company, []byt
 
 // PutSnapshot stores new books for the company as version base+1. It fails
 // with errVersionClash when another device uploaded since [base], unless
-// [force] is set. Older versions are kept up to [keep] per company.
-func (s *Store) PutSnapshot(ctx context.Context, userID, id string, base int, force bool, data []byte, name, gstin, device string, keep int) (Company, error) {
+// [force] is set, and always with errOldFormat when the stored books are in a
+// newer format. Older versions are kept up to [keep] per company.
+func (s *Store) PutSnapshot(ctx context.Context, userID, id string, base int, force bool, format int, data []byte, name, gstin, device string, keep int) (Company, error) {
 	var out Company
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var current int
-		err := tx.QueryRow(ctx, `SELECT version FROM companies WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL FOR UPDATE`, id, userID).Scan(&current)
+		var current, storedFormat int
+		err := tx.QueryRow(ctx, `SELECT version, format FROM companies WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL FOR UPDATE`, id, userID).Scan(&current, &storedFormat)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
 		if err != nil {
 			return err
 		}
+		if format < storedFormat {
+			return errOldFormat
+		}
 		if current != base && !force {
 			out.Version = current
 			return errVersionClash
 		}
 		next := current + 1
-		if _, err := tx.Exec(ctx, `INSERT INTO snapshots (company_id, version, kind, data, size, device) VALUES ($1, $2, 'books', $3, $4, $5)`,
-			id, next, data, len(data), device); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO snapshots (company_id, version, kind, data, size, device, format) VALUES ($1, $2, 'books', $3, $4, $5, $6)`,
+			id, next, data, len(data), device, format); err != nil {
 			return err
 		}
 		out, err = scanCompany(tx.QueryRow(ctx, `UPDATE companies SET version = $2, size = $3,
-			name = CASE WHEN $4 = '' THEN name ELSE $4 END, gstin = $5, updated_at = now(), updated_by = $6
-			WHERE id = $1 RETURNING `+companyCols, id, next, len(data), name, gstin, device))
+			name = CASE WHEN $4 = '' THEN name ELSE $4 END, gstin = $5, updated_at = now(), updated_by = $6, format = $7
+			WHERE id = $1 RETURNING `+companyCols, id, next, len(data), name, gstin, device, format))
 		if err != nil {
 			return err
 		}
@@ -378,7 +384,7 @@ func (s *Store) PutSnapshot(ctx context.Context, userID, id string, base int, fo
 // PutConflictCopy keeps a device's books that lost a clash, so nothing a
 // user typed is ever thrown away on the server. The newest 10 per company
 // are kept.
-func (s *Store) PutConflictCopy(ctx context.Context, userID, id string, data []byte, device string) error {
+func (s *Store) PutConflictCopy(ctx context.Context, userID, id string, format int, data []byte, device string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var version int
 		err := tx.QueryRow(ctx, `SELECT version FROM companies WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, id, userID).Scan(&version)
@@ -388,8 +394,8 @@ func (s *Store) PutConflictCopy(ctx context.Context, userID, id string, data []b
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO snapshots (company_id, version, kind, data, size, device) VALUES ($1, $2, 'conflict', $3, $4, $5)`,
-			id, version, data, len(data), device); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO snapshots (company_id, version, kind, data, size, device, format) VALUES ($1, $2, 'conflict', $3, $4, $5, $6)`,
+			id, version, data, len(data), device, format); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM snapshots WHERE company_id = $1 AND kind = 'conflict' AND id NOT IN
@@ -403,6 +409,7 @@ type SnapshotInfo struct {
 	Version   int       `json:"version"`
 	Kind      string    `json:"kind"`
 	Size      int       `json:"size"`
+	Format    int       `json:"format"`
 	CreatedAt time.Time `json:"createdAt"`
 	Device    string    `json:"device"`
 }
@@ -411,14 +418,14 @@ func (s *Store) History(ctx context.Context, userID, id string) ([]SnapshotInfo,
 	if _, err := s.GetCompany(ctx, userID, id); err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id, version, kind, size, created_at, device FROM snapshots
+	rows, err := s.pool.Query(ctx, `SELECT id, version, kind, size, format, created_at, device FROM snapshots
 		WHERE company_id = $1 ORDER BY id DESC`, id)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (SnapshotInfo, error) {
 		var i SnapshotInfo
-		err := r.Scan(&i.ID, &i.Version, &i.Kind, &i.Size, &i.CreatedAt, &i.Device)
+		err := r.Scan(&i.ID, &i.Version, &i.Kind, &i.Size, &i.Format, &i.CreatedAt, &i.Device)
 		return i, err
 	})
 }

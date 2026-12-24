@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/command_palette.dart' show shortcutLabel;
 import '../../core/gstin.dart';
 import '../../core/indian_states.dart';
 import '../../data/business.dart';
@@ -115,6 +116,7 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     setState(() => _stateMissing = _stateCode.isEmpty);
     if (!_form.currentState!.validate() || _stateCode.isEmpty) {
       showSnack(context, 'Check the highlighted fields');
@@ -141,9 +143,17 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
       showUpiQr: _showUpi,
       showBankDetails: _showBank,
     );
-    await ref.read(settingsRepoProvider).saveBusiness(profile);
+    try {
+      await ref.read(settingsRepoProvider).saveBusiness(profile);
+    } catch (e) {
+      debugPrint('Saving the profile failed: $e');
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showSnack(context, "Couldn't save your profile. Please try again.");
+      return;
+    }
+    // _saving stays on: the screen is closing.
     if (!mounted) return;
-    setState(() => _saving = false);
     Navigator.pop(context);
     showSnack(context, 'Business profile saved');
   }
@@ -357,7 +367,7 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
           bottomBar: StickyActionBar(
             child: Row(
               children: [
-                if (wide) Expanded(child: Text('Ctrl S to save', style: context.tt.bodySmall)) else const Spacer(),
+                if (wide) Expanded(child: Text('${shortcutLabel('S')} to save', style: context.tt.bodySmall)) else const Spacer(),
                 GradientButton(
                   label: _saving ? 'Saving' : 'Save changes',
                   icon: Icons.check_rounded,

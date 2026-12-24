@@ -175,7 +175,8 @@ void main() {
     expect(tester.takeException(), isNull);
     handle.dispose();
     await close(tester, db);
-  });
+    // Rows are taller where they are tapped with a finger, and scroll there.
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('a new sale from Settings opens in Sales', (tester) async {
     final db = memoryDb();
