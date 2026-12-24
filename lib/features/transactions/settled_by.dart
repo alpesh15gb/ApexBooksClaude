@@ -29,9 +29,9 @@ class SettledBySection extends ConsumerWidget {
     final left = isDoc ? 0.0 : snapshot.settled.free[txn.id] ?? 0.0;
     final due = isDoc ? snapshot.dues[txn.id] ?? 0.0 : 0.0;
     // As much of the party's advances as this one needs.
-    final parts = <({int sourceId, double amount})>[];
+    final parts = <({int? sourceId, double amount})>[];
     var need = due;
-    for (final a in due > 0.009 ? snapshot.advancesFor(txn) : const <({int sourceId, double amount})>[]) {
+    for (final a in due > 0.009 ? snapshot.advancesFor(txn) : const <({int? sourceId, double amount})>[]) {
       if (need < 0.01) break;
       final v = a.amount < need ? a.amount : need;
       parts.add((sourceId: a.sourceId, amount: v));
@@ -50,20 +50,25 @@ class SettledBySection extends ConsumerWidget {
     for (final l in to) {
       byId[l.docId] = round2((byId[l.docId] ?? 0) + l.amount);
     }
-    // Payments that can be taken off again and kept as an advance.
-    final payments = [
-      if (isDoc)
-        for (final id in byId.keys)
-          if (snapshot.txnById[id] case final t? when typeOf(t).isPayment) t.id,
-    ];
+    // Payments that can be taken off again and kept as an advance; returns
+    // only when there are no payments.
+    List<int> sources(bool Function(TxnType) test) => [
+          if (isDoc)
+            for (final id in byId.keys)
+              if (snapshot.txnById[id] case final t? when test(typeOf(t))) t.id,
+        ];
+    var payments = sources((t) => t.isPayment);
+    if (payments.isEmpty && !byId.containsKey(null)) {
+      payments = sources((t) => t == TxnType.saleReturn || t == TxnType.purchaseReturn);
+    }
     final phone = isPhone(context);
     final children = <Widget>[
       for (final e in byId.entries) _row(context, e.key, e.value),
       if (left > 0.009) _line(context, 'Left as advance', null, left, null),
       if (usable > 0.009)
-        _action(context, Icons.savings_outlined, 'Use advance ${inr(usable)}', () => _useAdvance(context, ref, parts),
+        _action(context, Icons.savings_outlined, 'Use ${parts.every((p) => p.sourceId == null) ? 'opening balance' : 'advance'} ${inr(usable)}', () => _useAdvance(context, ref, parts),
             key: const Key('use-advance')),
-      if (payments.isNotEmpty)
+      if (payments.isNotEmpty || isDoc && byId.containsKey(null))
         _action(context, Icons.link_off_rounded, 'Keep this money as advance', () => _takeOff(context, ref, payments),
             key: const Key('take-off')),
       if (type.isPayment)
@@ -89,7 +94,7 @@ class SettledBySection extends ConsumerWidget {
   }
 
   Future<void> _useAdvance(
-      BuildContext context, WidgetRef ref, List<({int sourceId, double amount})> parts) async {
+      BuildContext context, WidgetRef ref, List<({int? sourceId, double amount})> parts) async {
     await ref.read(txnRepoProvider).useAdvance(txn.id, parts);
     if (context.mounted) showSnack(context, 'Advance used');
   }

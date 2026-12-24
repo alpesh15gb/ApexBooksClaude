@@ -381,7 +381,7 @@ class TxnRepo {
   /// When [convertedFromId] is given, that document is marked converted.
   ///
   /// [settles] says which invoices or bills this payment or note settles
-  /// first; what it leaves goes to the oldest dues. Null keeps the links the
+  /// and how much of it; the rest stays an advance. Null keeps the links the
   /// document already has, an empty list removes them.
   Future<int> save(TxnsCompanion txn, List<TxnLinesCompanion> lines,
       {int? convertedFromId, List<SettleLink>? settles}) {
@@ -410,6 +410,10 @@ class TxnRepo {
         await _link([for (final s in settles) (sourceId: id, docId: s.docId, amount: s.amount)]);
       }
       final after = (await load(id))!;
+      if (settles == null && before != null && before.txn.partyId != after.txn.partyId) {
+        // An opening balance used on it was the other party's.
+        await (db.delete(db.settlements)..where((s) => s.sourceId.equals(id) & s.docId.isNull())).go();
+      }
       await _fillPurchasePrices(after);
       if (before == null) {
         await _log(id, 'created', inr(after.txn.total));
@@ -462,33 +466,50 @@ class TxnRepo {
         }
       });
 
-  /// Puts what is left of earlier payments or notes on the invoice or bill
-  /// [docId].
-  Future<void> useAdvance(int docId, List<({int sourceId, double amount})> parts) => db.transaction(() async {
-        await _link([for (final p in parts) (sourceId: p.sourceId, docId: docId, amount: p.amount)]);
+  /// Puts what is left of earlier payments or notes, or of the opening
+  /// balance (no source), on the invoice or bill [docId].
+  Future<void> useAdvance(int docId, List<({int? sourceId, double amount})> parts) => db.transaction(() async {
+        await _link([for (final p in parts) _stored(p.sourceId, docId, p.amount)]);
         for (final p in parts) {
-          await _log(p.sourceId, 'edited', 'Used ${inr(p.amount)} of the advance');
+          if (p.sourceId != null) await _log(p.sourceId!, 'edited', 'Used ${inr(p.amount)} of the advance');
         }
         await _log(docId, 'edited', 'Settled ${inr(parts.fold(0.0, (a, p) => a + p.amount))} from an advance');
       });
 
-  /// Takes payments off the invoice or bill [docId]. Each keeps the other
-  /// things it settles, in [sources], and the rest waits as an advance.
+  /// A link as it is stored: always with a source document, so an opening
+  /// credit is kept from the document's side.
+  ({int sourceId, int? docId, double amount}) _stored(int? sourceId, int? docId, double amount) =>
+      sourceId == null ? (sourceId: docId!, docId: null, amount: amount) : (sourceId: sourceId, docId: docId, amount: amount);
+
+  /// Keeps the matches [links] worked out by [settleBooks].
+  Future<void> allocate(Iterable<SettledLink> links) => db.transaction(() async {
+        await _link([for (final l in links) _stored(l.sourceId, l.docId, l.amount)]);
+        for (final id in {for (final l in links) ?(l.sourceId ?? l.docId)}) {
+          await _log(id, 'edited', 'Put on the oldest dues');
+        }
+      });
+
+  /// Takes payments, and the opening balance, off the invoice or bill
+  /// [docId]. Each payment keeps the other things it settles, in [sources],
+  /// and the rest waits as an advance.
   Future<void> takeOff(int docId, Map<int, List<SettleLink>> sources) => db.transaction(() async {
+        final returns = {for (final t in await returnsOf(docId)) t.id};
         for (final MapEntry(key: id, value: others) in sources.entries) {
           await (db.delete(db.settlements)..where((s) => s.sourceId.equals(id))).go();
           await _link([
             for (final l in others) (sourceId: id, docId: l.docId, amount: l.amount),
-            (sourceId: id, docId: null, amount: 0),
+            // A return still belongs to its invoice.
+            if (returns.contains(id)) (sourceId: id, docId: docId, amount: 0),
           ]);
           await _log(id, 'edited', 'Taken off a document and kept as an advance');
         }
+        await (db.delete(db.settlements)..where((s) => s.sourceId.equals(docId) & s.docId.isNull())).go();
         await _log(docId, 'edited', 'Payments taken off');
       });
 
   /// Takes back the set-offs of these bills.
   Future<void> undoSetOff(Iterable<int> billIds) => db.transaction(() async {
-        await (db.delete(db.settlements)..where((s) => s.sourceId.isIn(billIds))).go();
+        await (db.delete(db.settlements)..where((s) => s.sourceId.isIn(billIds) & s.docId.isNotNull())).go();
         for (final id in billIds) {
           await _log(id, 'edited', 'Set-off removed');
         }
