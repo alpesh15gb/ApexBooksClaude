@@ -7,6 +7,7 @@ import '../../data/providers.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/responsive.dart';
+import '../../app/sections.dart';
 
 /// "2 companies", "1 company".
 String companyCount(int n) => n == 1 ? '1 company' : '$n companies';
@@ -15,6 +16,33 @@ String companyCount(int n) => n == 1 ? '1 company' : '$n companies';
 /// are several companies, "ApexBooks on this device" otherwise.
 String openBooksLabel(CompanyManager? m) =>
     m != null && m.companies.length > 1 ? m.current.displayName : 'ApexBooks on this device';
+
+/// Closes the open screens before another company's books replace them. A
+/// form with unsaved work asks first; false when the user keeps editing.
+Future<bool> closeOpenScreens(BuildContext context) async {
+  final root = Navigator.of(context, rootNavigator: true);
+  final scope = ProviderScope.containerOf(context, listen: false);
+  // The screens that cover the whole app first: they are on top.
+  if (!await popToFirst(root)) return false;
+  for (final e in scope.read(sectionNavigatorsProvider).entries) {
+    final nav = e.value.currentState;
+    if (nav == null || !nav.canPop()) continue;
+    // So the user sees the form the question is about.
+    scope.read(sectionProvider.notifier).go(e.key);
+    if (!await popToFirst(nav)) return false;
+  }
+  return true;
+}
+
+/// Opens another company's books, unless the user stays with an open form.
+Future<void> openCompany(BuildContext context, CompanyManager manager, String id) async {
+  if (await closeOpenScreens(context)) await manager.switchTo(id);
+}
+
+/// Starts a new company, unless the user stays with an open form.
+Future<void> addCompany(BuildContext context, CompanyManager manager) async {
+  if (await closeOpenScreens(context)) await manager.add();
+}
 
 /// Lists every company, marks the open one, and offers Add company, and
 /// Rename and Delete for each company.
@@ -50,9 +78,9 @@ Future<void> showCompanySwitcher(BuildContext context, WidgetRef ref) async {
   switch (action.kind) {
     // Switching rebuilds the whole app around the other company's books.
     case _Kind.add:
-      await manager.add();
+      await addCompany(context, manager);
     case _Kind.open:
-      await manager.switchTo(action.id!);
+      await openCompany(context, manager, action.id!);
     case _Kind.upload:
       await sync?.upload([for (final c in manager.companies) if (c.id == action.id) c]);
     case _Kind.rename:

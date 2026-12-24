@@ -4,6 +4,7 @@ import '../data/txn_type.dart';
 import '../features/nav.dart';
 import '../ui/ui.dart';
 import '../widgets/responsive.dart';
+import 'command_palette.dart' show newSaleShortcut, shortcutLabel;
 
 /// The one place to start anything: every document type, plus a new party
 /// or item. A bottom sheet on phones, a centred dialog on desktop.
@@ -195,7 +196,7 @@ class _CreateMenu extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(child: Text('Create', style: context.tt.headlineSmall)),
-            Text('Ctrl N for a sale', style: context.tt.bodySmall),
+            if (newSaleShortcut) Text('${shortcutLabel('N')} for a sale', style: context.tt.bodySmall),
           ]),
           const SizedBox(height: Space.md),
           // Hero action: the most common job, one tap.

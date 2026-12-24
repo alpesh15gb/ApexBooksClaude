@@ -13,6 +13,7 @@ import '../../data/providers.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import 'backup_screen.dart';
+import 'older_copies_screen.dart';
 
 /// Where an import comes from.
 enum ImportSource {
@@ -132,7 +133,7 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
         title: 'Replace your ApexBooks data?',
         message: 'Everything currently in ${openBooksLabel(ref.read(companyManagerProvider))} will be replaced by '
             '${plan.businessName}\'s '
-            'data from ${plan.source}. This cannot be undone, so back up first if you might need it.',
+            'data from ${plan.source}. ${replaceWarning(ref)}',
         confirm: 'Replace and import',
       );
       if (!ok || !mounted) return;
@@ -140,6 +141,7 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
     setState(() => _stage = _Stage.importing);
     try {
       final db = ref.read(databaseProvider);
+      if (hasData) await keepSafetyCopy(ref, 'Before importing from ${plan.source}');
       await applyVyaparImport(db, plan);
       final report = await checkVyaparImport(db, plan);
       if (!mounted) return;
@@ -151,7 +153,7 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
       debugPrint('Import failed: $e');
       if (mounted) {
         setState(() {
-          _error = 'The import stopped and nothing was changed. Try again, and if it keeps failing, '
+          _error = e is FormatException ? e.message : 'The import stopped and nothing was changed. Try again, and if it keeps failing, '
               'send us the error: $e';
           _stage = _Stage.preview;
         });

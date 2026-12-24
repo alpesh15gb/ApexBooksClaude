@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +8,7 @@ import '../data/books.dart';
 import '../data/db.dart';
 import '../data/providers.dart';
 import '../data/txn_type.dart';
+import '../features/companies/company_switcher.dart';
 import '../features/nav.dart';
 import '../features/reports/reports_screen.dart' show reportCatalog;
 import '../ui/ui.dart';
@@ -74,7 +76,7 @@ class _PaletteState extends ConsumerState<_Palette> {
           title: 'New ${t.label.toLowerCase()}',
           icon: iconFor(t),
           color: colorFor(t),
-          trailing: t == TxnType.saleInvoice ? 'Ctrl N' : null,
+          trailing: t == TxnType.saleInvoice && newSaleShortcut ? shortcutLabel('N') : null,
           run: (h) => openNewTxn(h, t),
         ),
       _Cmd(group: 'Create', title: 'New party', icon: Icons.person_add_alt_1_rounded, color: AppColors.sky, run: (h) => openNewParty(h)),
@@ -88,14 +90,14 @@ class _PaletteState extends ConsumerState<_Palette> {
             title: 'Switch to ${c.displayName}',
             icon: Icons.swap_horiz_rounded,
             color: AppColors.brand,
-            run: (_) => companies.switchTo(c.id),
+            run: (h) => openCompany(h, companies, c.id),
           ),
         _Cmd(
           group: 'Companies',
           title: 'Add company',
           icon: Icons.add_business_rounded,
           color: AppColors.brand,
-          run: (_) => companies.add(),
+          run: (h) => addCompany(h, companies),
         ),
       ],
     ];
@@ -339,6 +341,12 @@ class _Kbd extends StatelessWidget {
         child: Text(label, style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant)),
       );
 }
+
+/// Ctrl N opens a browser window on the web, so it can't start a sale there.
+const newSaleShortcut = !kIsWeb;
+
+/// A shortcut as it is written on this computer: "Ctrl K", or "⌘ K" on a Mac.
+String shortcutLabel(String key) => defaultTargetPlatform == TargetPlatform.macOS ? '⌘ $key' : 'Ctrl $key';
 
 /// Small keyboard-key label, shared with the sidebar's search button.
 class KbdHint extends StatelessWidget {
