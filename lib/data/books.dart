@@ -142,14 +142,13 @@ class _Open {
   double left;
 }
 
-/// Whether [s] says to keep what its payment leaves as an advance, rather
-/// than an amount for a document or the opening balance.
-bool isHold(Settlement s) => s.docId == null && s.amount == 0;
-
-/// Matches what settles with what is owed, party by party: first the links
-/// in [settlements], then the oldest dues first. What is left of a payment
-/// kept as an advance (see [isHold]) settles nothing until it is linked.
-BooksDues settleBooks(List<Party> parties, List<Txn> txns, [List<Settlement> settlements = const []]) {
+/// Works out what is still due, party by party, from the amounts the user
+/// put on each document ([settlements]). Money that was not put on anything
+/// stays with the party as an advance.
+///
+/// With [oldestFirst] that money goes to the oldest dues too, for "put it on
+/// the oldest" where the user asks for it.
+BooksDues settleBooks(List<Party> parties, List<Txn> txns, [List<Settlement> settlements = const [], bool oldestFirst = false]) {
   final out = BooksDues();
   final byParty = <int, List<Txn>>{};
   final partyOf = <int, int>{};
@@ -160,19 +159,18 @@ BooksDues settleBooks(List<Party> parties, List<Txn> txns, [List<Settlement> set
     if (settlements.isNotEmpty) partyOf[t.id] = pid;
   }
   final chosen = <int, List<Settlement>>{};
-  final held = {for (final s in settlements) if (isHold(s)) s.sourceId};
   for (final s in settlements.sortedBy<num>((s) => s.id)) {
     final pid = partyOf[s.sourceId];
     if (pid != null && s.amount > 0) (chosen[pid] ??= []).add(s);
   }
   final partyById = {for (final p in parties) p.id: p};
   for (final pid in {...partyById.keys, ...byParty.keys}) {
-    _settleParty(out, pid, partyById[pid], byParty[pid] ?? const [], chosen[pid] ?? const [], held);
+    _settleParty(out, pid, partyById[pid], byParty[pid] ?? const [], chosen[pid] ?? const [], oldestFirst);
   }
   return out;
 }
 
-void _settleParty(BooksDues out, int pid, Party? party, List<Txn> txns, List<Settlement> chosen, Set<int> held) {
+void _settleParty(BooksDues out, int pid, Party? party, List<Txn> txns, List<Settlement> chosen, bool oldestFirst) {
   final opening = _Open(null, round2(party?.openingBalance ?? 0));
   final invoices = <_Open>[], bills = <_Open>[];
   // Payments, notes and anything paid over the total, by direction.
@@ -220,25 +218,39 @@ void _settleParty(BooksDues out, int pid, Party? party, List<Txn> txns, List<Set
 
   for (final s in chosen) {
     final source = byId[s.sourceId], doc = byId[s.docId];
-    if (source != null && doc != null) settle(source, doc, s.amount, chosen: true);
+    if (source == null || doc == null) continue;
+    // An opening credit used on a document is kept the other way round, as a
+    // settlement always has a source document.
+    final credit = s.docId == null && (invoices.contains(source) || bills.contains(source));
+    settle(credit ? doc : source, credit ? source : doc, s.amount, chosen: true);
   }
 
-  // Each side settles its own dues, the opening balance being the oldest.
-  // Money going the other way is a refund: it uses up the newest credit
-  // before what is left settles anything.
-  bool usable(_Open o) => !held.contains(o.id);
-  final theyOwe = opening.left > 0 ? [opening] : const <_Open>[];
-  final youOwe = opening.left < 0 ? [opening] : const <_Open>[];
-  if (party?.partyType == 'supplier') {
-    match(fromThem.where(usable), [...theyOwe, ...invoices]);
-    match(fromThem, toThem.reversed, link: false);
-    match([...theyOwe, ...toThem.where(usable)], [...youOwe, ...bills]);
-    match(youOwe, invoices);
-  } else {
-    match(toThem.where(usable), [...youOwe, ...bills]);
-    if (party?.partyType != 'both') match(toThem, fromThem.reversed, link: false);
-    match([...youOwe, ...fromThem.where(usable)], [...theyOwe, ...invoices]);
-    match(theyOwe, bills);
+  final net = party?.partyType != 'both';
+  if (oldestFirst) {
+    // Each side settles its own dues, the opening balance being the oldest.
+    // Money going the other way is a refund: it uses up the newest credit
+    // before what is left settles anything.
+    final theyOwe = opening.left > 0 ? [opening] : const <_Open>[];
+    final youOwe = opening.left < 0 ? [opening] : const <_Open>[];
+    if (party?.partyType == 'supplier') {
+      match(fromThem, [...theyOwe, ...invoices]);
+      match(fromThem, toThem.reversed, link: false);
+      match([...theyOwe, ...toThem], [...youOwe, ...bills]);
+      match(youOwe, invoices);
+    } else {
+      match(toThem, [...youOwe, ...bills]);
+      if (net) match(toThem, fromThem.reversed, link: false);
+      match([...youOwe, ...fromThem], [...theyOwe, ...invoices]);
+      match(theyOwe, bills);
+    }
+  } else if (net) {
+    // Money given back uses up the newest credit, so it can't be used twice.
+    // It may also be meant for a document that is still open.
+    if (party?.partyType == 'supplier') {
+      if (invoices.every((d) => d.left == 0)) match(fromThem, toThem.reversed, link: false);
+    } else if (bills.every((d) => d.left == 0)) {
+      match(toThem, fromThem.reversed, link: false);
+    }
   }
 
   for (final d in [...invoices, ...bills]) {

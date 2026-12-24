@@ -34,7 +34,7 @@ myBillBook or Swipe.
 - Configurable number prefixes, duplicate-number check
 
 **Money**
-- Payment in and payment out with mode (cash, UPI, bank transfer, cheque, card), settled against open invoices oldest first, or split across them by hand
+- Payment in and payment out with mode (cash, UPI, bank transfer, cheque, card), settled against open invoices split across them by hand
 - Cash and bank accounts with balances and statements, transfers between accounts
 - Expenses and other income by category
 
@@ -149,9 +149,8 @@ changes, so balances and reports are always in step with the latest entry.
 
 - Party balance = opening balance + invoices and debit notes − credit notes, purchase bills and
   payments received (and the reverse for purchases). Positive means the party owes you.
-- A payment can settle several invoices. It goes to the oldest open documents first unless you type
-  how much goes to each, and the split is saved with it. Money kept as an advance waits until you
-  use it on an invoice. Invoice status (paid, partial, unpaid, overdue) follows from this.
+- A payment can settle several invoices. It counts only where you put it, with an amount for each;
+  the rest stays as an advance until you use it on an invoice. Invoice status (paid, partial, unpaid, overdue) follows from this.
 - Additional charges on a document are treated as non-taxable.
 - Profit and loss values goods sold at each item's current purchase price, excluding GST.
 - GST reports are working summaries to check before filing on the GST portal. They do not cover

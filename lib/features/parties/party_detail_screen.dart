@@ -121,6 +121,7 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
     final isSupplier = p.partyType == 'supplier';
     final setOff = setOffAmount(s, invoices, bills);
     final advances = [for (final t in s.txns) if (t.partyId == p.id && s.settled.free.containsKey(t.id)) t];
+    final oldestLinks = oldestFirstLinks(s, p);
 
     if (isPhone(context)) {
       return _phone(context, s, p, bal, ledger, hasTxns, invoices, bills, overdue, today);
@@ -197,12 +198,16 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
         const SizedBox(height: Space.lg),
         Align(alignment: Alignment.centerLeft, child: _setOffButton(p, s, setOff)),
       ],
+      if (oldestLinks.isNotEmpty) ...[
+        const SizedBox(height: Space.lg),
+        Align(alignment: Alignment.centerLeft, child: _oldestButton(p, oldestLinks)),
+      ],
       if (advances.isNotEmpty) ...[
         const SizedBox(height: Space.lg),
         Panel(
           padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.sm, Space.sm),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Advance not used', style: context.tt.titleMedium),
+            Text('Money not on any ${isSupplier ? 'bill' : 'invoice'}', style: context.tt.titleMedium),
             const SizedBox(height: Space.xs),
             for (final t in advances) _advanceRow(s, t),
           ]),
@@ -337,6 +342,14 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
     );
   }
 
+  Widget _oldestButton(Party p, List<SettledLink> links) => OutlinedButton.icon(
+        key: const Key('party-oldest'),
+        style: OutlinedButton.styleFrom(minimumSize: const Size(0, kTapTarget)),
+        onPressed: () => allocateOldest(context, ref, p, links),
+        icon: const Icon(Icons.history_rounded, size: 18),
+        label: Text('Put ${inr(links.fold(0.0, (a, l) => a + l.amount))} on the oldest'),
+      );
+
   /// A payment with money left on it; opens it to put the rest on invoices.
   Widget _advanceRow(BooksSnapshot s, Txn t) => PhoneListRow(
         key: ValueKey('advance-${t.id}'),
@@ -381,6 +394,7 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
     final isSupplier = p.partyType == 'supplier';
     final setOff = setOffAmount(s, invoices, bills);
     final advances = [for (final t in s.txns) if (t.partyId == p.id && s.settled.free.containsKey(t.id)) t];
+    final oldestLinks = oldestFirstLinks(s, p);
     final openCount = bal >= 0 ? invoices.length : bills.length;
     final color = balanceColor(context, bal);
     final label = bal > 0.009
@@ -584,8 +598,13 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
                 padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.sm),
                 child: _setOffButton(p, s, setOff),
               ),
+            if (oldestLinks.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.sm),
+                child: _oldestButton(p, oldestLinks),
+              ),
             if (advances.isNotEmpty)
-              FormSection(title: 'Advance not used', children: [for (final t in advances) _advanceRow(s, t)]),
+              FormSection(title: 'Money not on any ${isSupplier ? 'bill' : 'invoice'}', children: [for (final t in advances) _advanceRow(s, t)]),
             if (invoices.isNotEmpty) dues('Unpaid invoices', invoices),
             if (bills.isNotEmpty) dues('Unpaid bills', bills),
             FormSection(

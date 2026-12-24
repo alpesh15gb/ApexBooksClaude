@@ -158,9 +158,9 @@ class BooksSnapshot {
   /// What settles an invoice or bill: payments, notes, the opening balance.
   List<SettledLink> settledBy(int docId) => [for (final l in settled.links) if (l.docId == docId) l];
 
-  /// What is left of earlier payments and notes that could settle [doc],
-  /// oldest first.
-  List<({int sourceId, double amount})> advancesFor(Txn doc) {
+  /// What is left of the opening balance (no source), earlier payments and
+  /// notes that could settle [doc], oldest first.
+  List<({int? sourceId, double amount})> advancesFor(Txn doc) {
     final sign = partyDelta(doc).sign;
     if (doc.partyId == null || sign == 0) return const [];
     final list = [
@@ -170,7 +170,11 @@ class BooksSnapshot {
         final c = a.date.compareTo(b.date);
         return c != 0 ? c : a.id.compareTo(b.id);
       });
-    return [for (final t in list) (sourceId: t.id, amount: settled.free[t.id]!)];
+    final opening = settled.opening[doc.partyId] ?? 0;
+    return [
+      if (opening.sign == -sign) (sourceId: null, amount: opening.abs()),
+      for (final t in list) (sourceId: t.id, amount: settled.free[t.id]!),
+    ];
   }
 
   /// What a payment or note settles.

@@ -751,7 +751,7 @@ class AgeingReport extends StatelessWidget {
             },
           ),
           after: [
-            ReportNote('Payments clear the oldest ${isSale ? 'invoice' : 'bill'} first. Opening balances are included, and '
+            ReportNote('A payment counts on the ${isSale ? 'invoice' : 'bill'} you put it on. Opening balances are included, and '
                 '${isSale ? 'advances' : 'advances you paid'} are taken off, so the total matches the party balances.'),
           ],
         );

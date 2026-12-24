@@ -46,7 +46,7 @@ Future<int> addDoc(AppDatabase db, TxnType type, int number,
   );
 }
 
-Future<void> addPayment(AppDatabase db, int partyId, double amount) => TxnRepo(db).save(
+Future<void> addPayment(AppDatabase db, int partyId, double amount, {int? on}) => TxnRepo(db).save(
       TxnsCompanion.insert(
         type: 'paymentIn',
         number: const Value(1),
@@ -56,6 +56,7 @@ Future<void> addPayment(AppDatabase db, int partyId, double amount) => TxnRepo(d
         total: Value(amount),
       ),
       const [],
+      settles: [if (on != null) (docId: on, amount: amount)],
     );
 
 void main() {
@@ -65,7 +66,7 @@ void main() {
   testWidgets('money received later is a row of its own, so the figures add up', (tester) async {
     final db = memoryDb();
     final ids = await seed(db);
-    await addPayment(db, ids.party, 500);
+    await addPayment(db, ids.party, 500, on: ids.inv1);
     await pumpPhone(tester, db, TxnDetailScreen(txnId: ids.inv1), size: const Size(360, 2400));
     final row = find.widgetWithText(AmountLine, 'From payments and credits');
     expect(find.descendant(of: row, matching: find.text('₹500.00')), findsOneWidget);
@@ -245,8 +246,9 @@ void main() {
   test('the due of an invoice follows later payments', () async {
     final db = memoryDb();
     final ids = await seed(db);
-    await addPayment(db, ids.party, 500);
-    final dues = documentDues(await PartyRepo(db).all(), await db.select(db.txns).get());
+    await addPayment(db, ids.party, 500, on: ids.inv1);
+    final dues = documentDues(
+        await PartyRepo(db).all(), await db.select(db.txns).get(), await db.select(db.settlements).get());
     expect(dues[ids.inv1], 680);
     await db.close();
   });

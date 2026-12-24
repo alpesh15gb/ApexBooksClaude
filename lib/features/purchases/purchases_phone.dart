@@ -304,7 +304,7 @@ class PurchasesPhoneView extends ConsumerWidget {
           'Add a supplier bill to track stock coming in and what you owe.'
         ),
       PurchaseTab.orders => ('No purchase orders', 'Send suppliers an order, then turn it into a bill when goods arrive.'),
-      PurchaseTab.paymentsOut => ('No payments yet', 'Payments to suppliers settle their oldest bills first.'),
+      PurchaseTab.paymentsOut => ('No payments yet', 'Record a payment and choose the bills it is for.'),
       PurchaseTab.debitNotes => ('No debit notes', 'Use a debit note when you return goods to a supplier.'),
       PurchaseTab.expenses => ('Track your first expense', 'Rent, salaries, electricity and more, sorted by category.'),
     };

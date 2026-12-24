@@ -123,6 +123,9 @@ String reminderMessage(
 }) {
   final now = dateOnly(today ?? DateTime.now());
   final shown = overdue.take(5).toList();
+  double due(Txn t) => dues[t.id] ?? round2(t.total - t.paid);
+  // Money received that isn't on any invoice yet.
+  final extra = round2(overdue.fold(0.0, (a, t) => a + due(t)) - amount);
   final lines = <String>[
     _greeting(partyName),
     '',
@@ -130,9 +133,10 @@ String reminderMessage(
     if (shown.isNotEmpty) ...[
       '',
       for (final t in shown)
-        '- ${docNumber(t)} of ${dateFmt(t.date)}: ${inr(dues[t.id] ?? round2(t.total - t.paid))}'
+        '- ${docNumber(t)} of ${dateFmt(t.date)}: ${inr(due(t))}'
             '${t.dueDate != null && t.dueDate!.isBefore(now) ? ' (due ${dateFmt(t.dueDate!)})' : ''}',
       if (overdue.length > shown.length) '- and ${overdue.length - shown.length} more',
+      if (extra > 0.009) '- Less ${inr(extra)} already on your account',
     ],
     ..._upiLines(b, amount, 'Payment to ${b.name}').let((l) => l.isEmpty ? l : ['', ...l]),
     '',

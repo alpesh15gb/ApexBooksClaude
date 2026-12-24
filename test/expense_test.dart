@@ -80,11 +80,13 @@ void main() {
             partyId: Value(supplier),
             accountId: Value(cash),
             total: const Value(500)),
-        const []);
+        const [],
+        settles: [(docId: id, amount: 500)]);
     txns = await repo.all();
     expect(partyBalances(parties, txns)[supplier], 0);
     expect(accountBalances(accounts, txns)[cash], -570);
-    expect(documentDues(parties, txns)[id], 0);
+    expect(documentDues(parties, txns)[id], 500);
+    expect(documentDues(parties, txns, await repo.settlements())[id], 0);
     expect(matchesFilter(expense, PurchaseFilter.paid, 0), isTrue);
     await db.close();
   });

@@ -229,15 +229,25 @@ void main() {
     await tapRow(1);
     expect(sw(1).value, isFalse);
 
-    // A typed amount goes to the oldest first and shows how far it reaches.
+    // A typed amount goes nowhere until it is put somewhere.
     await enter(tester, 'payment-amount', '1200', up: true);
     await tester.scrollUntilVisible(find.byKey(const ValueKey('settle-row-2')), 200,
         scrollable: find.byType(Scrollable).first);
+    for (var i = 0; i < 3; i++) {
+      expect(sw(i).value, isFalse);
+    }
+    // Ticks use it up in the order they are made.
+    await tapRow(0);
+    await tapRow(1);
     expect(sw(0).value, isTrue);
     expect(sw(1).value, isNull);
     expect(find.textContaining('₹300.00 left'), findsOneWidget);
+    await tapRow(1);
+    expect(sw(1).value, isFalse);
     await enter(tester, 'payment-amount', '1500', up: true);
     expect(barAmount('₹1,500.00'), findsOneWidget);
+    await tapRow(1);
+    expect(sw(1).value, isTrue);
 
     await tapKey(tester, 'payment-save');
     await tester.tap(find.text('Done'));
