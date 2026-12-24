@@ -48,18 +48,41 @@ class LineCalc {
   double get total => round2(taxable + tax);
 }
 
+/// Whether [rate] has more than two decimals: a price converted between with
+/// and without GST, or worked back from a typed line amount.
+bool _isFineRate(double rate) => (rate - round2(rate)).abs() > 1e-9;
+
 LineCalc calcLine(LineInput l, {required bool interState}) {
   final gross = round2(l.qty * l.rate);
-  final discount = round2(gross * l.discountPercent / 100);
-  final afterDiscount = gross - discount;
+  double discount;
   double taxable;
   double tax;
-  if (l.priceIncludesTax && l.taxRate > 0) {
-    taxable = round2(afterDiscount / (1 + l.taxRate / 100));
-    tax = round2(afterDiscount - taxable);
+  final inclusive = l.priceIncludesTax && l.taxRate > 0;
+  final factor = 1 + l.taxRate / 100;
+  if (_isFineRate(l.rate)) {
+    // Round once, at the end, so the amount the rate came from is kept:
+    // 10 with 18% GST x 100 is exactly 1,000.
+    final after = l.qty * l.rate * (1 - l.discountPercent / 100);
+    if (inclusive) {
+      final total = round2(after);
+      taxable = round2(after / factor);
+      tax = round2(total - taxable);
+      discount = round2(gross - total);
+    } else {
+      taxable = round2(after);
+      tax = round2(round2(after * factor) - taxable);
+      discount = round2(gross - taxable);
+    }
   } else {
-    taxable = round2(afterDiscount);
-    tax = round2(taxable * l.taxRate / 100);
+    discount = round2(gross * l.discountPercent / 100);
+    final afterDiscount = gross - discount;
+    if (inclusive) {
+      taxable = round2(afterDiscount / factor);
+      tax = round2(afterDiscount - taxable);
+    } else {
+      taxable = round2(afterDiscount);
+      tax = round2(taxable * l.taxRate / 100);
+    }
   }
   if (interState) {
     return LineCalc(
@@ -79,6 +102,15 @@ LineCalc calcLine(LineInput l, {required bool interState}) {
       sgst: round2(tax - half),
       igst: 0);
 }
+
+/// A line's [discount] without the GST inside it, so that subtotal less
+/// discount is the taxable amount.
+double discountBeforeTax(double discount, double taxRate, {required bool priceIncludesTax}) =>
+    priceIncludesTax && taxRate > 0 ? round2(discount / (1 + taxRate / 100)) : discount;
+
+/// Name of the discount row in the totals. When prices include GST the
+/// figure is smaller than the discount that was given, so it says why.
+String discountLabel({required bool beforeGst}) => beforeGst ? 'Discount (before GST)' : 'Discount';
 
 /// Tax summary for one GST rate.
 class TaxBucket {
@@ -101,10 +133,14 @@ class DocTotals {
     required this.roundOff,
     required this.total,
     required this.byRate,
-  });
+    double? discountExTax,
+  }) : discountExTax = discountExTax ?? discount;
 
   final double gross;
   final double discount;
+
+  /// [discount] without the GST inside it.
+  final double discountExTax;
   final double taxable;
   final double cgst;
   final double sgst;
@@ -115,6 +151,9 @@ class DocTotals {
   final Map<double, TaxBucket> byRate;
 
   double get tax => round2(cgst + sgst + igst);
+
+  /// Before discount and before tax.
+  double get subtotal => round2(taxable + discountExTax);
 }
 
 DocTotals calcDoc(
@@ -123,13 +162,14 @@ DocTotals calcDoc(
   double additionalCharges = 0,
   bool roundOff = true,
 }) {
-  var gross = 0.0, discount = 0.0, taxable = 0.0;
+  var gross = 0.0, discount = 0.0, discountExTax = 0.0, taxable = 0.0;
   var cgst = 0.0, sgst = 0.0, igst = 0.0;
   final byRate = <double, TaxBucket>{};
   for (final l in lines) {
     final c = calcLine(l, interState: interState);
     gross += c.gross;
     discount += c.discount;
+    discountExTax += discountBeforeTax(c.discount, l.taxRate, priceIncludesTax: l.priceIncludesTax);
     taxable += c.taxable;
     cgst += c.cgst;
     sgst += c.sgst;
@@ -154,5 +194,6 @@ DocTotals calcDoc(
     roundOff: round2(rounded - beforeRound),
     total: round2(rounded),
     byRate: byRate,
+    discountExTax: round2(discountExTax),
   );
 }
