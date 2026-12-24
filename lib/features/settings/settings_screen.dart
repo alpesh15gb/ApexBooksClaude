@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/indian_states.dart';
+import '../../data/app_lock.dart';
 import '../../data/backup.dart';
 import '../../data/business.dart';
 import '../../data/providers.dart';
@@ -22,6 +23,7 @@ import '../transactions/recycle_bin_screen.dart';
 import '../transactions/taxed_docs_screen.dart';
 import '../onboarding/business_form_screen.dart';
 import '../sharing/messages.dart';
+import 'app_lock_screen.dart';
 import 'backup_screen.dart';
 import 'invoice_templates.dart';
 import 'vyapar_import_screen.dart';
@@ -99,6 +101,7 @@ class _SettingsBody extends ConsumerWidget {
     final backup = backupStatus(last, DateTime.now(),
         synced: ref.watch(syncServiceProvider)?.state == SyncState.synced);
     final companies = ref.watch(companyManagerProvider);
+    final lock = ref.watch(appLockProvider);
     final signature = (settings[signatureImageKey] ?? '').isEmpty ? null : settings[signatureImageKey];
     final logo = (settings[logoImageKey] ?? '').isEmpty ? null : settings[logoImageKey];
 
@@ -331,6 +334,17 @@ class _SettingsBody extends ConsumerWidget {
           },
           onTap: () => push(context, const RecycleBinScreen()),
         ),
+        if (lock != null)
+          ListenableBuilder(
+            listenable: lock,
+            builder: (context, _) => _TileRow(
+              key: const Key('settings-lock'),
+              icon: Icons.lock_outline_rounded,
+              title: 'App lock',
+              subtitle: lock.enabled ? 'On. A PIN is asked before your books show' : 'Off. Set a PIN to hide your books',
+              onTap: () => push(context, const AppLockScreen()),
+            ),
+          ),
         if (companies != null)
           ListenableBuilder(
             listenable: companies,

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/app_lock.dart';
 import '../data/backup.dart' show themeKey;
 import '../data/providers.dart';
 import '../data/txn_type.dart';
@@ -63,6 +64,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// focus: after a click on plain page content nothing may have it.
   bool _onKey(KeyEvent e) {
     if (e is! KeyDownEvent || !mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    if (ref.read(appLockProvider)?.locked ?? false) return false;
     for (final s in _shortcuts.entries) {
       if (s.key.accepts(e, HardwareKeyboard.instance)) {
         s.value();
@@ -629,6 +631,8 @@ class _BottomBar extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(s.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: context.tt.labelSmall?.copyWith(
                   color: sel ? context.cs.onSurface : context.cs.onSurfaceVariant,
                   fontWeight: sel ? FontWeight.w700 : FontWeight.w500,

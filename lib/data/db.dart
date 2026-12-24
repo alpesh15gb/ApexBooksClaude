@@ -212,6 +212,12 @@ class AppDatabase extends _$AppDatabase {
         ),
       );
 
+  /// Where [open] keeps the books on this device (not on the web).
+  static Future<String> filePath(String name) async {
+    final dir = await (isDesktopPlatform ? getApplicationSupportDirectory() : getApplicationDocumentsDirectory());
+    return '${dir.path}/$name.sqlite';
+  }
+
   @override
   int get schemaVersion => 2;
 
