@@ -343,9 +343,10 @@ class TxnRepo {
         ..orderBy([(h) => OrderingTerm.asc(h.at), (h) => OrderingTerm.asc(h.id)]))
       .get();
 
-  Future<void> setStatus(int id, String status) => db.transaction(() async {
+  /// [reason] is kept in the document's history.
+  Future<void> setStatus(int id, String status, {String reason = ''}) => db.transaction(() async {
         await _setStatus(id, status);
-        await _log(id, status == 'active' ? 'restored' : status);
+        await _log(id, status == 'active' ? 'restored' : status, reason);
       });
 
   Future<void> _setStatus(int id, String status) =>

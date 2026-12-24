@@ -31,6 +31,7 @@ enum DocStatus {
   open('Open'),
   converted('Converted'),
   cancelled('Cancelled'),
+  deleted('Deleted'),
   done('Recorded');
 
   const DocStatus(this.label);
@@ -65,6 +66,7 @@ enum StatusFilter {
 bool hasDue(TxnType t) => t == TxnType.saleInvoice || t == TxnType.purchaseBill;
 
 DocStatus docStatus(Txn t, double due, {DateTime? today}) {
+  if (isDeleted(t)) return DocStatus.deleted;
   if (t.status == 'cancelled') return DocStatus.cancelled;
   if (t.status == 'converted') return DocStatus.converted;
   final type = typeOf(t);
@@ -292,6 +294,7 @@ DateTime? dueDateFor(DateTime date, int creditDays) =>
 /// Plain sentence about a document's due state, e.g. "Due in 5 days".
 String dueSentence(Txn t, double due, {DateTime? today}) {
   final now = dateOnly(today ?? DateTime.now());
+  if (isDeleted(t)) return 'Deleted';
   if (t.status == 'cancelled') return 'Cancelled';
   if (t.status == 'converted') return 'Converted';
   final type = typeOf(t);

@@ -1344,7 +1344,10 @@ StatusTone toneFor(DocStatus s) => switch (s) {
       DocStatus.unpaid => StatusTone.warning,
       DocStatus.open => StatusTone.info,
       DocStatus.overdue => StatusTone.danger,
-      DocStatus.converted || DocStatus.cancelled || DocStatus.done => StatusTone.neutral,
+      DocStatus.converted ||
+      DocStatus.cancelled ||
+      DocStatus.deleted ||
+      DocStatus.done => StatusTone.neutral,
     };
 
 /// A navigation or settings row for phones: icon badge, title, optional

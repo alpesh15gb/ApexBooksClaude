@@ -5,11 +5,13 @@ import '../../core/amount_in_words.dart';
 import '../../core/format.dart';
 import '../../core/gst.dart';
 import '../../core/indian_states.dart';
+import '../../core/transport.dart';
 import '../../data/books.dart';
 import '../../data/db.dart';
 import '../../data/providers.dart';
 import '../../data/repos.dart';
 import '../../data/txn_type.dart';
+import '../../pdf/invoice_pdf.dart' show documentTotalRows, hasTransport;
 import '../../pdf/pdf_actions.dart' show shareVerb;
 import '../purchases/bill_attachments.dart';
 import '../../ui/ui.dart';
@@ -21,7 +23,56 @@ import '../sales/sales_logic.dart';
 import '../sales/save_success_sheet.dart';
 import 'doc_draft.dart' show LineDraft;
 import 'doc_form/line_item_card.dart';
+import 'returns.dart';
 import 'txn_tile.dart' show docChip;
+
+/// Whether [doc] has anything to do with GST: the business is registered, or
+/// tax was charged when it was made.
+bool _hasGst(WidgetRef ref, TxnWithLines doc) =>
+    (ref.watch(businessProvider).value?.isGstRegistered ?? false) ||
+    doc.lines.any((l) => l.taxRate != 0) ||
+    doc.txn.cgst + doc.txn.sgst + doc.txn.igst != 0;
+
+/// The rows above the total, with the tax split by rate.
+List<(String, String)> _summaryRows(TxnWithLines doc, {required bool gst}) {
+  final byRate = <double, TaxBucket>{};
+  for (final l in doc.lines) {
+    final b = byRate.putIfAbsent(l.taxRate, TaxBucket.new);
+    b.cgst = round2(b.cgst + l.cgst);
+    b.sgst = round2(b.sgst + l.sgst);
+    b.igst = round2(b.igst + l.igst);
+  }
+  final rates = byRate.keys.where((r) => r > 0).toList()..sort();
+  return [
+    for (final row in documentTotalRows(doc, gst: gst))
+      if (row.$1 == 'Taxable amount') ...[
+        row,
+        for (final r in rates)
+          if (doc.txn.interState)
+            ('IGST @ ${rateLabel(r)}', inr(byRate[r]!.igst))
+          else ...[
+            ('CGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.cgst)),
+            ('SGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.sgst)),
+          ],
+      ] else if (!const {'CGST', 'SGST', 'IGST'}.contains(row.$1))
+        row,
+  ];
+}
+
+/// What was received with the document, what came later, and what was more
+/// than its total, so that the rows add up to the balance.
+List<(String, String)> _receivedRows(Txn t, TxnType type, double due) {
+  final later = round2(t.total - t.paid - due);
+  return [
+    if (t.paid > 0) (type.paidLabel, inr(t.paid)),
+    if (hasDue(type) && later > 0.009) ('${type.paidLabel} later', inr(later)),
+    if (hasDue(type) && later < -0.009) ('Extra, kept as advance', inr(-later)),
+  ];
+}
+
+/// Credit and debit notes show theirs too, for the invoice they return.
+bool _hasTimeline(Txn t, TxnType type) =>
+    hasDue(type) || type.isDraftLike || returnSourceType(type) != null || t.linkedTxnId != null || !isActive(t);
 
 /// Detail of any document: a hero with the amount and where it stands,
 /// one-tap actions (WhatsApp, PDF, print, record payment, convert), the
@@ -207,9 +258,9 @@ class _Detail extends ConsumerWidget {
           ],
           if (type.hasItems) ...[
             const SizedBox(height: Space.lg),
-            _Lines(doc: doc),
+            _Lines(doc: doc, gst: _hasGst(ref, doc)),
             const SizedBox(height: Space.lg),
-            _TaxSummary(doc: doc, due: due),
+            _TaxSummary(doc: doc, due: due, gst: _hasGst(ref, doc)),
           ] else ...[
             const SizedBox(height: Space.lg),
             _MoneyInfo(txn: t, type: type, snapshot: snapshot),
@@ -220,7 +271,7 @@ class _Detail extends ConsumerWidget {
             _PartyCard(txn: t, snapshot: snapshot, purchase: type.side == TxnSide.purchase),
             const SizedBox(height: Space.lg),
           ],
-          if (hasDue(type) || type.isDraftLike || t.linkedTxnId != null) ...[
+          if (_hasTimeline(t, type)) ...[
             _Timeline(txn: t, type: type, due: due, snapshot: snapshot),
             const SizedBox(height: Space.lg),
           ],
@@ -381,7 +432,7 @@ class _Hero extends StatelessWidget {
     final number = docNumber(txn);
     final paidShare = txn.total <= 0 ? 1.0 : ((txn.total - due) / txn.total).clamp(0.0, 1.0);
     final gradient = switch (status) {
-      DocStatus.cancelled => const LinearGradient(colors: [AppColors.inkSoft, AppColors.muted]),
+      DocStatus.cancelled || DocStatus.deleted => const LinearGradient(colors: [AppColors.inkSoft, AppColors.muted]),
       DocStatus.overdue => const LinearGradient(
           begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [AppColors.negative, AppColors.pink]),
       DocStatus.paid => const LinearGradient(
@@ -445,7 +496,10 @@ class _Hero extends StatelessWidget {
           if (type.hasItems && txn.placeOfSupply.isNotEmpty)
             _HeroMeta('Place of supply', stateName(txn.placeOfSupply)),
           if (txn.refNo.isNotEmpty) _HeroMeta('Reference', txn.refNo),
-          if (type.hasItems) _HeroMeta('Tax', txn.interState ? 'IGST' : 'CGST + SGST'),
+          if (type.hasItems && txn.cgst + txn.sgst + txn.igst != 0)
+            _HeroMeta('Tax', txn.interState ? 'IGST' : 'CGST + SGST'),
+          if (hasTransport(type))
+            for (final (k, v) in Transport.parse(txn.category).rows) _HeroMeta(k, v),
         ]),
       ]),
     );
@@ -516,8 +570,9 @@ class _PartyCard extends StatelessWidget {
 }
 
 class _Lines extends StatelessWidget {
-  const _Lines({required this.doc});
+  const _Lines({required this.doc, required this.gst});
   final TxnWithLines doc;
+  final bool gst;
 
   @override
   Widget build(BuildContext context) => Panel(
@@ -552,7 +607,7 @@ class _Lines extends StatelessWidget {
                     Text(
                       '${qtyFmt(doc.lines[i].qty)} ${doc.lines[i].unit} × ${inr(doc.lines[i].rate)}'
                       '${doc.lines[i].discount > 0 ? ' · ${inr(doc.lines[i].discount)} off' : ''}'
-                      ' · GST ${rateLabel(doc.lines[i].taxRate)}'
+                      '${gst ? ' · GST ${rateLabel(doc.lines[i].taxRate)}' : ''}'
                       '${doc.lines[i].hsn.isEmpty ? '' : ' · HSN ${doc.lines[i].hsn}'}',
                       style: context.tt.bodySmall,
                     ),
@@ -569,41 +624,24 @@ class _Lines extends StatelessWidget {
 }
 
 class _TaxSummary extends StatelessWidget {
-  const _TaxSummary({required this.doc, required this.due});
+  const _TaxSummary({required this.doc, required this.due, required this.gst});
   final TxnWithLines doc;
+  final bool gst;
   final double due;
 
   @override
   Widget build(BuildContext context) {
     final t = doc.txn;
     final type = doc.type;
-    final byRate = <double, TaxBucket>{};
-    for (final l in doc.lines) {
-      final b = byRate.putIfAbsent(l.taxRate, TaxBucket.new);
-      b.cgst = round2(b.cgst + l.cgst);
-      b.sgst = round2(b.sgst + l.sgst);
-      b.igst = round2(b.igst + l.igst);
-    }
-    final rates = byRate.keys.where((r) => r > 0).toList()..sort();
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Summary', style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
         const SizedBox(height: Space.sm),
-        if (t.discount > 0) InfoRow('Discount', '- ${inr(t.discount)}'),
-        InfoRow('Taxable value', inr(t.taxable)),
-        for (final r in rates)
-          if (t.interState)
-            InfoRow('IGST @ ${rateLabel(r)}', inr(byRate[r]!.igst))
-          else ...[
-            InfoRow('CGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.cgst)),
-            InfoRow('SGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.sgst)),
-          ],
-        if (t.additionalCharges != 0) InfoRow('Additional charges', inr(t.additionalCharges)),
-        if (t.roundOff != 0) InfoRow('Round off', inr(t.roundOff)),
+        for (final (k, v) in _summaryRows(doc, gst: gst)) InfoRow(k, v),
         Divider(height: Space.xl, color: context.line),
         InfoRow('Total', inr(t.total), emphasis: true),
         if (!type.isDraftLike && t.status == 'active') ...[
-          if (t.paid > 0) InfoRow(type.paidLabel, inr(t.paid), color: AppColors.positive),
+          for (final (k, v) in _receivedRows(t, type, due)) InfoRow(k, v, color: AppColors.positive),
           if (hasDue(type))
             InfoRow('Balance due', inr(due),
                 emphasis: true, color: due > 0.009 ? AppColors.negative : AppColors.positive),
@@ -664,7 +702,18 @@ class _Timeline extends ConsumerWidget {
     }
     events.add(_Event(iconFor(type), colorFor(type), '${type.shortLabel} created for ${inr(txn.total)}',
         dateFmt(txn.date)));
+    final returned = returnSourceOf(snapshot.txns, noteType: type, refNo: txn.refNo, partyId: txn.partyId);
+    if (returned != null) {
+      events.add(_Event(Icons.assignment_return_rounded, AppColors.violet,
+          'Return of ${typeOf(returned).shortLabel.toLowerCase()} ${docNumber(returned)}', dateFmt(returned.date),
+          onTap: () => openTxn(context, returned)));
+    }
     if (hasDue(type)) {
+      for (final n in returnsOf(snapshot.txns, txn).reversed) {
+        events.add(_Event(Icons.assignment_return_rounded, AppColors.violet,
+            '${inr(n.total)} returned on ${typeOf(n).shortLabel.toLowerCase()} ${docNumber(n)}', dateFmt(n.date),
+            onTap: () => openTxn(context, n)));
+      }
       if (txn.paid > 0) {
         final acc = snapshot.accountById[txn.accountId]?.name;
         events.add(_Event(Icons.payments_rounded, AppColors.positive, '${inr(txn.paid)} ${type.paidLabel.toLowerCase()}',
@@ -699,7 +748,11 @@ class _Timeline extends ConsumerWidget {
       if (e.action == 'created' || e.action == 'converted') continue;
       final (icon, color, title) = switch (e.action) {
         'edited' => (Icons.edit_rounded, AppColors.brand, e.detail.isEmpty ? 'Edited' : 'Edited: ${e.detail}'),
-        'cancelled' => (Icons.block_rounded, AppColors.negative, 'Cancelled'),
+        'cancelled' => (
+            Icons.block_rounded,
+            AppColors.negative,
+            e.detail.isEmpty ? 'Cancelled' : 'Cancelled: ${e.detail}'
+          ),
         'deleted' => (Icons.delete_outline_rounded, AppColors.negative, 'Moved to the recycle bin'),
         'restored' => (Icons.restore_rounded, AppColors.positive, 'Restored'),
         _ => (Icons.history_rounded, AppColors.muted, e.action),
@@ -883,10 +936,10 @@ class _PhoneDetail extends ConsumerWidget {
               title: '${doc.lines.length} ${doc.lines.length == 1 ? 'item' : 'items'}',
               children: [
                 for (final l in doc.lines)
-                  LineItemCard(line: LineDraft.fromLine(l), interState: t.interState),
+                  LineItemCard(line: LineDraft.fromLine(l), interState: t.interState, gst: _hasGst(ref, doc)),
               ],
             ),
-            _PhoneSummary(doc: doc, due: due),
+            _PhoneSummary(doc: doc, due: due, gst: _hasGst(ref, doc)),
           ] else
             _PhoneMoneyInfo(txn: t, type: type, snapshot: snapshot),
           if (t.partyId != null || t.partyName.isNotEmpty)
@@ -909,7 +962,7 @@ class _PhoneDetail extends ConsumerWidget {
                   AmountLine('Party balance', '', trailing: BalanceText(balance, showLabel: true)),
               ],
             ),
-          if (hasDue(type) || type.isDraftLike || t.linkedTxnId != null)
+          if (_hasTimeline(t, type))
             Padding(
               padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
               child: _Timeline(txn: t, type: type, due: due, snapshot: snapshot),
@@ -981,6 +1034,8 @@ class _PhoneHeader extends StatelessWidget {
     final extra = [
       if (type.hasItems && txn.placeOfSupply.isNotEmpty) 'Place of supply ${stateName(txn.placeOfSupply)}',
       if (txn.refNo.isNotEmpty) 'Ref ${txn.refNo}',
+      if (hasTransport(type))
+        for (final (k, v) in Transport.parse(txn.category).rows) '$k $v',
     ].join(' · ');
     final chip = docChip(status);
     return Container(
@@ -1039,7 +1094,7 @@ class _PhoneHeader extends StatelessWidget {
         ],
         if (extra.isNotEmpty) ...[
           const SizedBox(height: Space.sm),
-          Text(extra, maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
+          Text(extra, maxLines: 3, overflow: TextOverflow.ellipsis, style: muted),
         ],
       ]),
     );
@@ -1048,42 +1103,25 @@ class _PhoneHeader extends StatelessWidget {
 
 /// Taxable value, the GST split, total, received and balance on phones.
 class _PhoneSummary extends StatelessWidget {
-  const _PhoneSummary({required this.doc, required this.due});
+  const _PhoneSummary({required this.doc, required this.due, required this.gst});
   final TxnWithLines doc;
+  final bool gst;
   final double due;
 
   @override
   Widget build(BuildContext context) {
     final t = doc.txn;
     final type = doc.type;
-    final byRate = <double, TaxBucket>{};
-    for (final l in doc.lines) {
-      final b = byRate.putIfAbsent(l.taxRate, TaxBucket.new);
-      b.cgst = round2(b.cgst + l.cgst);
-      b.sgst = round2(b.sgst + l.sgst);
-      b.igst = round2(b.igst + l.igst);
-    }
-    final rates = byRate.keys.where((r) => r > 0).toList()..sort();
     return FormSection(
       title: 'Summary',
       dividers: false,
       padding: const EdgeInsets.symmetric(vertical: Space.xs),
       children: [
-        if (t.discount > 0) AmountLine('Discount', '- ${inr(t.discount)}'),
-        AmountLine('Taxable value', inr(t.taxable)),
-        for (final r in rates)
-          if (t.interState)
-            AmountLine('IGST @ ${rateLabel(r)}', inr(byRate[r]!.igst))
-          else ...[
-            AmountLine('CGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.cgst)),
-            AmountLine('SGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.sgst)),
-          ],
-        if (t.additionalCharges != 0) AmountLine('Additional charges', inr(t.additionalCharges)),
-        if (t.roundOff != 0) AmountLine('Round off', inr(t.roundOff)),
+        for (final (k, v) in _summaryRows(doc, gst: gst)) AmountLine(k, v),
         Divider(height: 1, indent: kPhonePad, endIndent: kPhonePad, color: context.line),
         AmountLine('Total', inr(t.total), strong: true),
         if (!type.isDraftLike && t.status == 'active') ...[
-          if (t.paid > 0) AmountLine(type.paidLabel, inr(t.paid), color: AppColors.positive),
+          for (final (k, v) in _receivedRows(t, type, due)) AmountLine(k, v, color: AppColors.positive),
           if (hasDue(type))
             AmountLine('Balance due', inr(due),
                 strong: true, color: due > 0.009 ? AppColors.negative : AppColors.positive),

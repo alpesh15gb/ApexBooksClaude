@@ -28,11 +28,22 @@ import 'sales_logic.dart';
 Future<InvoiceTemplate> invoiceTemplate(WidgetRef ref) async =>
     InvoiceTemplate.parse((await ref.read(settingsMapProvider.future))['invoice.template']);
 
+/// What is still to be paid on [doc] by the books, for its PDF. Null when
+/// the kind of document has no balance.
+Future<double?> currentDue(WidgetRef ref, TxnWithLines doc) async {
+  if (!hasDue(doc.type) || !isActive(doc.txn)) return null;
+  var books = await ref.read(snapshotProvider.future);
+  // Right after a save the books may still be the ones from before it.
+  if (!books.txns.contains(doc.txn)) books = await ref.refresh(snapshotProvider.future);
+  return books.dues[doc.txn.id];
+}
+
 Future<Uint8List> _pdf(WidgetRef ref, TxnWithLines doc) async => buildDocumentPdf(
       await ref.read(businessProvider.future),
       doc,
       await loadPdfFonts(),
       template: await invoiceTemplate(ref),
+      due: await currentDue(ref, doc),
     );
 
 Future<void> shareDocPdf(WidgetRef ref, TxnWithLines doc) async {
@@ -44,9 +55,10 @@ Future<void> printDoc(WidgetRef ref, TxnWithLines doc) async {
   final b = await ref.read(businessProvider.future);
   final fonts = await loadPdfFonts();
   final template = await invoiceTemplate(ref);
+  final due = await currentDue(ref, doc);
   await Printing.layoutPdf(
     name: documentFileName(doc),
-    onLayout: (format) => buildDocumentPdf(b, doc, fonts, format: format, template: template),
+    onLayout: (format) => buildDocumentPdf(b, doc, fonts, format: format, template: template, due: due),
   );
 }
 
@@ -59,13 +71,13 @@ Future<void> printDoc(WidgetRef ref, TxnWithLines doc) async {
 Future<void> whatsAppDoc(BuildContext context, WidgetRef ref, TxnWithLines doc) async {
   final b = await ref.read(businessProvider.future);
   final settings = await ref.read(settingsMapProvider.future);
-  final snap = await ref.read(snapshotProvider.future);
+  final due = await currentDue(ref, doc);
   final bytes = shareAttachPdf(settings) && doc.type.hasItems ? await _pdf(ref, doc) : null;
   if (!context.mounted) return;
   await shareOnWhatsApp(
     context,
     phone: doc.txn.partyPhone,
-    message: invoiceMessage(b, doc.txn, balanceDue: snap.dueOf(doc.txn), footer: shareFooter(settings)),
+    message: invoiceMessage(b, doc.txn, balanceDue: due, footer: shareFooter(settings)),
     pdfBytes: bytes,
     filename: documentFileName(doc),
   );
@@ -181,13 +193,61 @@ Future<void> cancelDoc(BuildContext context, WidgetRef ref, Txn txn) async {
       !context.mounted) {
     return;
   }
-  final ok = await confirmDialog(context,
+  final reason = await showDialog<String>(
+    context: context,
+    builder: (_) => _CancelDialog(
       title: 'Cancel ${docNumber(txn).isEmpty ? 'this $noun' : docNumber(txn)}?',
-      message: 'It stays in your records marked cancelled, and no longer counts in balances, '
-          'stock or reports. You can undo this later.',
-      confirm: 'Cancel $noun',
-      cancel: 'Keep $noun');
-  if (ok) await ref.read(txnRepoProvider).setStatus(txn.id, 'cancelled');
+      noun: noun,
+    ),
+  );
+  if (reason != null) await ref.read(txnRepoProvider).setStatus(txn.id, 'cancelled', reason: reason);
+}
+
+/// Confirms a cancellation and takes an optional reason, returned as text
+/// (empty when none was given). Null means keep the document.
+class _CancelDialog extends StatefulWidget {
+  const _CancelDialog({required this.title, required this.noun});
+  final String title;
+  final String noun;
+
+  @override
+  State<_CancelDialog> createState() => _CancelDialogState();
+}
+
+class _CancelDialogState extends State<_CancelDialog> {
+  final _reason = TextEditingController();
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(widget.title),
+        scrollable: true,
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('It stays in your records marked cancelled, and no longer counts in balances, '
+              'stock or reports. You can undo this later.'),
+          const SizedBox(height: Space.lg),
+          TextField(
+            key: const Key('cancel-reason'),
+            controller: _reason,
+            maxLength: 200,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(labelText: 'Reason (optional)', counterText: ''),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text('Keep ${widget.noun}')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.negative),
+            onPressed: () => Navigator.pop(context, _reason.text.trim()),
+            child: Text('Cancel ${widget.noun}'),
+          ),
+        ],
+      );
 }
 
 /// Makes a cancelled document count again.

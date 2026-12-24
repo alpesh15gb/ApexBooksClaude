@@ -68,6 +68,9 @@ class _PhoneDocListState extends ConsumerState<PhoneDocList> {
   String _q = '';
   Period? _period;
 
+  /// Changes when the filters are cleared, which closes the search box.
+  int _cleared = 0;
+
   TxnType? get _type =>
       widget.tabs.isNotEmpty ? widget.tabs[_tab].$2 : (widget.type ?? _typeFilter);
 
@@ -139,6 +142,7 @@ class _PhoneDocListState extends ConsumerState<PhoneDocList> {
     }
 
     return PhoneListScaffold(
+      key: ValueKey(_cleared),
       title: widget.title,
       searchHint: 'Search party, number or amount',
       onSearch: (v) => setState(() => _q = v),
@@ -299,6 +303,8 @@ class _PhoneDocListState extends ConsumerState<PhoneDocList> {
               onPressed: () => setState(() {
                 _status = StatusFilter.all;
                 _period = null;
+                _q = '';
+                _cleared++;
               }),
               child: const Text('Clear filters'),
             )
@@ -326,7 +332,7 @@ class _TypeSwitch extends StatelessWidget {
         child: TextButton.icon(
           key: const Key('doc-type-switch'),
           onPressed: onTap,
-          style: TextButton.styleFrom(minimumSize: const Size(48, 40), padding: const EdgeInsets.symmetric(horizontal: Space.sm)),
+          style: TextButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: Space.sm)),
           iconAlignment: IconAlignment.end,
           icon: const Icon(Icons.swap_vert_rounded, size: 18),
           label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
