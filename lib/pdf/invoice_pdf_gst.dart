@@ -70,7 +70,7 @@ pw.Page _gstDetailedPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
     if (hsn) ('HSN/SAC', const pw.FlexColumnWidth(1.3), pw.Alignment.center),
     ('Qty', const pw.FlexColumnWidth(1.3), pw.Alignment.centerRight),
     ('Rate', const pw.FlexColumnWidth(1.4), pw.Alignment.centerRight),
-    if (disc) ('Disc.', const pw.FlexColumnWidth(1.1), pw.Alignment.centerRight),
+    if (disc) ('Disc.', const pw.FlexColumnWidth(1.3), pw.Alignment.centerRight),
     if (tax) ('Taxable value', const pw.FlexColumnWidth(1.6), pw.Alignment.centerRight),
     if (tax && inter) ('IGST', const pw.FlexColumnWidth(1.5), pw.Alignment.centerRight),
     if (tax && !inter) ('CGST', const pw.FlexColumnWidth(1.4), pw.Alignment.centerRight),
@@ -230,12 +230,11 @@ pw.Page _gstDetailedPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
     if (t.refNo.isNotEmpty) ('Reference', t.refNo),
     if (d.placeOfSupplyWithCode.isNotEmpty) ('Place of supply', d.placeOfSupplyWithCode),
     if (type == TxnType.saleInvoice && b.isGstRegistered) ('Reverse charge', 'No'),
+    ...d.transport.rows,
   ];
 
   return pw.MultiPage(
-    pageFormat: format,
-    theme: fonts.theme,
-    margin: const pw.EdgeInsets.fromLTRB(24, 22, 24, 20),
+    pageTheme: _pageTheme(d, fonts, format, const pw.EdgeInsets.fromLTRB(24, 22, 24, 20)),
     maxPages: 100,
     header: (ctx) => ctx.pageNumber == 1
         ? pw.SizedBox()
@@ -362,9 +361,9 @@ pw.Page _gstDetailedPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
                     heading('Amount chargeable (in words)'),
                     pw.SizedBox(height: 2),
                     pw.Text(amountInWords(t.total), style: bold),
-                    if (d.showPaid) ...[
+                    if (d.settleRows.isNotEmpty) ...[
                       pw.SizedBox(height: 6),
-                      pw.Text('${type.paidLabel}: ${inr(t.paid)}    Balance: ${inr(d.balance)}', style: body),
+                      pw.Text([for (final r in d.settleRows) '${r.$1}: ${r.$2}'].join('    '), style: body),
                     ],
                   ],
                 ),
@@ -457,7 +456,7 @@ pw.Page _gstDetailedPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
                           if (d.showUpi)
                             pw.Column(
                               children: [
-                                _qr(d.upiData, 62),
+                                _qr(d.upiData!, 62),
                                 pw.SizedBox(height: 2),
                                 pw.Text('Scan to pay via UPI', style: small),
                                 pw.Text(b.upiId, style: small),

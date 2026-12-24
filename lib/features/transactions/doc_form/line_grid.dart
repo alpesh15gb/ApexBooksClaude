@@ -7,6 +7,7 @@ import '../../../data/db.dart';
 import '../../../data/txn_type.dart';
 import '../../../ui/ui.dart';
 import '../doc_draft.dart';
+import '../last_rates.dart';
 import '../line_editor_sheet.dart';
 import '../pickers.dart';
 import 'doc_frame.dart';
@@ -53,6 +54,7 @@ class LinesEditor extends StatefulWidget {
     this.nameSuggestions = const [],
     this.useItems = true,
     this.onNewItem,
+    this.pastRates,
     this.gst = true,
   });
 
@@ -76,6 +78,9 @@ class LinesEditor extends StatefulWidget {
   /// Opens the full item form with the typed name; returns the new item.
   final Future<Item?> Function(String name)? onNewItem;
 
+  /// Earlier prices of an item for the chosen party; null without one.
+  final Future<List<PastRate>> Function(int itemId)? pastRates;
+
   /// Off for a business that isn't registered for GST: no tax or HSN
   /// columns, and prices are simply prices.
   final bool gst;
@@ -89,7 +94,7 @@ class _RowCtl {
       : name = TextEditingController(text: l.name),
         hsn = TextEditingController(text: l.hsn),
         desc = TextEditingController(text: l.description),
-        qty = TextEditingController(text: l.isBlank && l.qty == 0 ? '' : qtyInput(l.qty)),
+        qty = TextEditingController(text: qtyInput(l.qty)),
         price = TextEditingController(text: l.rate == 0 && l.isBlank ? '' : numInput(l.rate)),
         discPct = TextEditingController(text: l.discountPercent == 0 ? '' : numInput(round2(l.discountPercent))),
         discAmt = TextEditingController(),
@@ -176,7 +181,7 @@ class _LinesEditorState extends State<LinesEditor> {
     set(c.name, l.name);
     set(c.hsn, l.hsn);
     set(c.desc, l.description);
-    set(c.qty, l.qty == 0 && l.isBlank ? '' : qtyInput(l.qty));
+    set(c.qty, qtyInput(l.qty));
     set(c.price, l.rate == 0 && l.isBlank ? '' : numInput(l.rate));
     set(c.discPct, l.discountPercent == 0 ? '' : numInput(round2(l.discountPercent)));
     _fillDerived(l, c, except: except);
@@ -194,13 +199,20 @@ class _LinesEditorState extends State<LinesEditor> {
     if (old.interState != widget.interState || old.priceIncludesTax != widget.priceIncludesTax) {
       for (final l in lines) {
         final c = _ctl[l];
-        if (c != null) _fillDerived(l, c);
+        if (c != null) _refreshAll(l, c);
       }
     }
   }
 
+  LineDraft _blankLine({double qty = 0}) => LineDraft(
+        name: '',
+        qty: qty,
+        priceIncludesTax: widget.priceIncludesTax,
+        taxRate: widget.useItems ? typedLineTaxRate(gst: widget.gst) : 0,
+      );
+
   void _addRow({bool focus = true}) {
-    final l = LineDraft(name: '', qty: 0, priceIncludesTax: widget.priceIncludesTax);
+    final l = _blankLine();
     lines.add(l);
     _changed();
     if (focus) {
@@ -212,7 +224,7 @@ class _LinesEditorState extends State<LinesEditor> {
 
   void _removeRow(int i) {
     final removed = lines.removeAt(i);
-    if (lines.isEmpty) lines.add(LineDraft(name: '', qty: 0, priceIncludesTax: widget.priceIncludesTax));
+    if (lines.isEmpty) lines.add(_blankLine());
     _prune();
     _changed();
     if (removed.isBlank) return;
@@ -657,7 +669,7 @@ class _LinesEditorState extends State<LinesEditor> {
           _cell(
             context,
             _wPrice,
-            _numField(
+            _withButton(_numField(
               context,
               label: 'Price, row ${i + 1}',
               key: ValueKey('price-$i'),
@@ -667,10 +679,22 @@ class _LinesEditorState extends State<LinesEditor> {
                   l.qty = 1;
                   c.qty.text = '1';
                 }
-                l.rate = parseAmount(v);
+                l
+                  ..rate = parseAmount(v)
+                  ..rateFromItem = false;
                 edited(c.price);
               },
             ),
+              l.itemId == null || widget.pastRates == null ? null :
+                Builder(builder: (context) => IconButton(
+                  key: ValueKey('past-rates-$i'),
+                  tooltip: 'Earlier prices',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 36),
+                  icon: Icon(Icons.history_rounded, size: 18, color: context.cs.onSurfaceVariant),
+                  onPressed: () => _showPastRates(context, l),
+                ))),
           ),
           if (_disc) ...[
             _cell(
@@ -708,13 +732,18 @@ class _LinesEditorState extends State<LinesEditor> {
             _cell(
               context,
               _wTaxPct,
-              Padding(
+              Container(
+                // A line without GST stands out, as it is easy to miss.
+                color: widget.useItems && l.taxRate <= 0 && !l.isBlank
+                    ? AppColors.warning.withValues(alpha: 0.18)
+                    : null,
+                alignment: Alignment.center,
                 padding: const EdgeInsets.symmetric(horizontal: Space.sm),
                 child: SmallDropdown<double>(
                   key: ValueKey('tax-$i'),
                   value: l.taxRate,
                   items: rates,
-                  labelOf: (r) => r == 0 ? 'None' : 'GST ${rateLabel(r)}',
+                  labelOf: (r) => r == 0 ? (widget.useItems ? 'No GST' : 'None') : _wTaxPct < 104 ? rateLabel(r) : 'GST ${rateLabel(r)}',
                   onChanged: (r) {
                     l.taxRate = r;
                     _fillDerived(l, c);
@@ -753,7 +782,11 @@ class _LinesEditorState extends State<LinesEditor> {
                   l.qty = 1;
                   c.qty.text = '1';
                 }
-                l.rate = rateForAmount(l, parseAmount(v));
+                // Switching with and without GST converts this rate, so the
+                // amount typed here stays.
+                l
+                  ..rate = rateForAmount(l, parseAmount(v))
+                  ..rateFromItem = true;
                 final p = l.rate == 0 ? '' : numInput(l.rate);
                 if (c.price.text != p) c.price.text = p;
                 edited(c.amount);
@@ -774,6 +807,41 @@ class _LinesEditorState extends State<LinesEditor> {
         ],
       )),
     );
+  }
+
+  Widget _withButton(Widget field, Widget? button) =>
+      Row(children: [Expanded(child: field), ?button]);
+
+  /// Menu of the item's earlier prices for this party; picking one uses it.
+  Future<void> _showPastRates(BuildContext cell, LineDraft l) async {
+    final rates = await widget.pastRates!(l.itemId!);
+    if (!mounted || !cell.mounted) return;
+    if (rates.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('No earlier price for ${l.name} here')));
+      return;
+    }
+    final box = cell.findRenderObject()! as RenderBox;
+    final screen = Overlay.of(cell).context.findRenderObject()! as RenderBox;
+    final at = box.localToGlobal(Offset(0, box.size.height), ancestor: screen);
+    final picked = await showMenu<PastRate>(
+      context: cell,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, screen.size.width - at.dx - box.size.width, 0),
+      items: [
+        for (final r in rates)
+          PopupMenuItem(
+            value: r,
+            child: Text('${inr(r.rateFor(l))} on ${dateFmt(r.date)}, ${r.number}'),
+          ),
+      ],
+    );
+    if (picked == null || !mounted) return;
+    l
+      ..rate = picked.rateFor(l)
+      ..rateFromItem = true;
+    if (_ctl[l] case final c?) _refreshAll(l, c);
+    _changed();
   }
 
   void _nextRow(int i) {
@@ -966,6 +1034,7 @@ class _LinesEditorState extends State<LinesEditor> {
   Future<void> _pickItems() async {
     final picked = await showItemPicker(context, type: widget.type, gst: widget.gst);
     if (picked == null || picked.isEmpty || !mounted) return;
+    if (picked.length == 1 && picked.first.itemId == null) return _addCustom(picked.first);
     lines.removeWhere((l) => l.isBlank);
     for (final p in picked) {
       if (p.itemId != null) {
@@ -986,14 +1055,12 @@ class _LinesEditorState extends State<LinesEditor> {
     }
     _prune();
     _changed();
-    if (picked.length == 1 && picked.first.itemId == null) {
-      await _editCard(lines.indexOf(picked.first));
-    }
   }
 
-  Future<void> _addCustom() async {
-    final draft = LineDraft(name: '', priceIncludesTax: widget.priceIncludesTax);
-    final res = await showLineEditor(context, draft, interState: widget.interState, gst: widget.gst);
+  Future<void> _addCustom([LineDraft? started]) async {
+    final draft = (started ?? _blankLine(qty: 1))..priceIncludesTax = widget.priceIncludesTax;
+    final res = await showLineEditor(context, draft,
+        interState: widget.interState, gst: widget.gst, isNew: true);
     if (res?.line == null || res!.deleted || !mounted) return;
     lines.removeWhere((l) => l.isBlank);
     lines.add(res.line!);
@@ -1112,7 +1179,7 @@ class _LinesEditorState extends State<LinesEditor> {
               Expanded(
                 child: OutlinedButton.icon(
                   key: const Key('add-items'),
-                  onPressed: widget.useItems ? _pickItems : _addCustom,
+                  onPressed: widget.useItems ? _pickItems : () => _addCustom(),
                   icon: const Icon(Icons.add_rounded, size: 18),
                   label: Text(widget.useItems ? 'Add items' : 'Add row'),
                   style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
@@ -1120,7 +1187,7 @@ class _LinesEditorState extends State<LinesEditor> {
               ),
               if (widget.useItems) ...[
                 const SizedBox(width: Space.sm),
-                TextButton(onPressed: _addCustom, child: const Text('One-off line')),
+                TextButton(onPressed: () => _addCustom(), child: const Text('One-off line')),
               ],
             ],
           ),
@@ -1167,7 +1234,7 @@ class ReorderHandle extends StatelessWidget {
                 SheetAction(Icons.vertical_align_bottom_rounded, 'Move to the bottom', () => onMove(count - 1)),
             ]),
             child: SizedBox(
-              width: 40,
+              width: kTapTarget,
               height: 56,
               child: Icon(Icons.drag_indicator_rounded, size: 20, color: context.cs.onSurfaceVariant),
             ),

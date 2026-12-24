@@ -12,6 +12,7 @@ import '../../pdf/pdf_actions.dart';
 import '../../pdf/sample_document.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
+import 'sales_logic.dart' show hasDue;
 
 /// Shows a document as it will print, in any of the formats.
 ///
@@ -38,16 +39,17 @@ class _DocPreviewScreenState extends ConsumerState<DocPreviewScreen> {
     final template = _picked ?? saved;
     final sample = widget.doc == null;
     final doc = widget.doc ?? sampleDocument(b.name.isEmpty ? b.copyWith(name: 'Your Business') : b);
+    final due = sample || !hasDue(doc.type) ? null : ref.watch(snapshotProvider).value?.dues[doc.txn.id];
     final profile = sample && b.name.isEmpty ? b.copyWith(name: 'Your Business') : b;
 
     Future<void> print() => Printing.layoutPdf(
       name: documentFileName(doc),
       onLayout: (format) async =>
-          buildDocumentPdf(profile, doc, await loadPdfFonts(), format: format, template: template),
+          buildDocumentPdf(profile, doc, await loadPdfFonts(), format: format, template: template, due: due),
     );
 
     Future<void> share() async {
-      final bytes = await buildDocumentPdf(profile, doc, await loadPdfFonts(), template: template);
+      final bytes = await buildDocumentPdf(profile, doc, await loadPdfFonts(), template: template, due: due);
       await deliverFile(bytes, documentFileName(doc), 'application/pdf');
     }
 
@@ -110,8 +112,8 @@ class _DocPreviewScreenState extends ConsumerState<DocPreviewScreen> {
           ),
           Expanded(
             child: PdfPreview(
-              key: ValueKey('${template.name}-${b.hashCode}'),
-              build: (_) async => buildDocumentPdf(profile, doc, await loadPdfFonts(), template: template),
+              key: ValueKey('${template.name}-${b.hashCode}-$due'),
+              build: (_) async => buildDocumentPdf(profile, doc, await loadPdfFonts(), template: template, due: due),
               initialPageFormat: PdfPageFormat.a4,
               useActions: false,
               canChangePageFormat: false,

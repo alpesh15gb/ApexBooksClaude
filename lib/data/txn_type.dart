@@ -63,7 +63,18 @@ enum TxnType {
   bool get isPayment => this == TxnType.paymentIn || this == TxnType.paymentOut;
 
   /// Name on a document paid in cash without a customer or supplier.
-  String get cashName => side == TxnSide.sale ? 'Cash sale' : 'Cash purchase';
+  String get cashName => switch (this) {
+        TxnType.saleReturn || TxnType.purchaseReturn => 'Cash refund',
+        _ => side == TxnSide.sale ? 'Cash sale' : 'Cash purchase',
+      };
+
+  /// Documents that may go without a customer or supplier when settled in
+  /// cash on the spot.
+  bool get canBeCash =>
+      this == TxnType.saleInvoice ||
+      this == TxnType.purchaseBill ||
+      this == TxnType.saleReturn ||
+      this == TxnType.purchaseReturn;
 
   bool get needsParty =>
       hasItems || isPayment;

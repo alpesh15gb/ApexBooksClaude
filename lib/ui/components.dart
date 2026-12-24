@@ -188,10 +188,14 @@ class SearchPill extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.readOnly = false,
+    this.onSubmitted,
+    this.focusNode,
   });
 
   final String hint;
   final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final FocusNode? focusNode;
   final TextEditingController? controller;
   final bool autofocus;
   final Widget? trailing;
@@ -209,6 +213,8 @@ class SearchPill extends StatelessWidget {
       readOnly: readOnly,
       onTap: onTap,
       onChanged: onChanged,
+      onSubmitted: onSubmitted,
+      focusNode: focusNode,
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
         hintText: hint,

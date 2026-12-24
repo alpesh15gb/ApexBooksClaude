@@ -44,7 +44,7 @@ class _SavedSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = doc.txn;
     final type = doc.type;
-    final due = ref.watch(snapshotProvider).value?.dueOf(t) ?? (t.total - t.paid);
+    final due = ref.watch(snapshotProvider).value?.dues[t.id] ?? round2(t.total - t.paid).clamp(0.0, double.infinity);
     final canPay = hasDue(type) && t.partyId != null && due > 0.009;
     // The sheet's own navigator context, so actions open on the screen below.
     final host = context;
@@ -82,7 +82,7 @@ class _SavedSheet extends ConsumerWidget {
           const SizedBox(height: 4),
           Text(
             [
-              t.partyName.isEmpty ? 'Cash sale' : t.partyName,
+              t.partyName.isEmpty ? type.cashName : t.partyName,
               inr(t.total),
               if (hasDue(type)) due > 0.009 ? '${inr(due)} due' : 'paid in full',
             ].join(' · '),

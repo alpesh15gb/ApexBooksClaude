@@ -105,9 +105,7 @@ pw.Page _minimalPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
   final logo = _logo(b, height: 40, width: 100);
 
   return pw.MultiPage(
-    pageFormat: format,
-    theme: fonts.theme,
-    margin: const pw.EdgeInsets.fromLTRB(40, 36, 40, 28),
+    pageTheme: _pageTheme(d, fonts, format, const pw.EdgeInsets.fromLTRB(40, 36, 40, 28)),
     maxPages: 100,
     header: (ctx) => ctx.pageNumber == 1
         ? pw.SizedBox()
@@ -191,6 +189,7 @@ pw.Page _minimalPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
               if (t.dueDate != null) (d.dueLabel, dateShort(t.dueDate!)),
               if (t.refNo.isNotEmpty) ('Reference', t.refNo),
               if (d.placeOfSupplyWithCode.isNotEmpty) ('Place of supply', d.placeOfSupplyWithCode),
+              ...d.transport.rows,
             ])
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -243,7 +242,7 @@ pw.Page _minimalPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
                 for (final r in d.subtotalRows) amountRow(r.$1, r.$2),
                 pw.Container(height: 1.2, color: _mInk, margin: const pw.EdgeInsets.symmetric(vertical: 4)),
                 amountRow('Total', inr(t.total), strong: true),
-                if (d.showPaid) ...[amountRow(type.paidLabel, inr(t.paid)), amountRow('Balance', inr(d.balance))],
+                for (final r in d.settleRows) amountRow(r.$1, r.$2),
               ],
             ),
           ),
@@ -262,7 +261,7 @@ pw.Page _minimalPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
                   pw.Row(
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
-                      if (d.showUpi) ...[_qr(d.upiData, 58), pw.SizedBox(width: 12)],
+                      if (d.showUpi) ...[_qr(d.upiData!, 58), pw.SizedBox(width: 12)],
                       pw.Expanded(
                         child: pw.Column(
                           crossAxisAlignment: pw.CrossAxisAlignment.start,

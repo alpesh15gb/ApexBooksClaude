@@ -67,19 +67,6 @@ Future<bool> deliverFile(Uint8List bytes, String filename, String mime) async {
   return result.status != ShareResultStatus.dismissed;
 }
 
-Future<void> shareDocumentPdf(BusinessProfile b, TxnWithLines doc) async {
-  final bytes = await buildDocumentPdf(b, doc, await loadPdfFonts());
-  await deliverFile(bytes, documentFileName(doc), 'application/pdf');
-}
-
-Future<void> printDocumentPdf(BusinessProfile b, TxnWithLines doc) async {
-  final fonts = await loadPdfFonts();
-  await Printing.layoutPdf(
-    name: documentFileName(doc),
-    onLayout: (format) => buildDocumentPdf(b, doc, fonts, format: format),
-  );
-}
-
 Future<void> sharePartyStatement(BusinessProfile b, Party p, List<LedgerEntry> entries) async {
   final bytes = await buildStatementPdf(b, p, entries, await loadPdfFonts());
   await deliverFile(bytes, 'Statement_${_safe(p.name)}.pdf', 'application/pdf');

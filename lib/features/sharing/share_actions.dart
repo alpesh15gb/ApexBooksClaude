@@ -1,11 +1,10 @@
-import 'package:flutter/foundation.dart' show Uint8List;
+import 'package:flutter/foundation.dart' show TargetPlatform, Uint8List, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
+import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../data/business.dart';
 import '../../data/db.dart';
-import '../../data/repos.dart';
-import '../../pdf/invoice_pdf.dart';
 import '../../pdf/pdf_actions.dart';
 import '../../widgets/common.dart';
 import 'messages.dart';
@@ -32,9 +31,13 @@ Uri whatsAppUri({String phone = '', required String message}) {
   return Uri.https('wa.me', p.isEmpty ? '/' : '/$p', {'text': message});
 }
 
-/// Opens WhatsApp with a ready message. When [pdfBytes] are given they are
-/// shared (phones) or saved (desktop) first, so the user can attach them.
-/// Nothing is sent: the user presses Send in WhatsApp.
+/// Opens WhatsApp with a ready message. Nothing is sent: the user presses
+/// Send in WhatsApp.
+///
+/// With [pdfBytes], Android opens one share sheet holding the PDF and the
+/// message. An iPhone's sheet takes only the PDF, so the message is offered
+/// after it. Computers save the PDF first, for the user to attach, and stop
+/// there when the save is cancelled.
 Future<void> shareOnWhatsApp(
   BuildContext context, {
   String phone = '',
@@ -43,8 +46,32 @@ Future<void> shareOnWhatsApp(
   String? filename,
 }) async {
   if (pdfBytes != null && filename != null) {
-    await deliverFile(pdfBytes, filename, 'application/pdf');
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      await Printing.sharePdf(bytes: pdfBytes, filename: filename, body: message);
+      return;
+    }
+    if (!await deliverFile(pdfBytes, filename, 'application/pdf')) return;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          behavior: SnackBarBehavior.floating,
+          persist: false,
+          duration: const Duration(seconds: 10),
+          content: const Text('PDF shared. Send the message too?'),
+          action: SnackBarAction(
+            label: 'Send message',
+            onPressed: () => _openWhatsApp(context, phone, message),
+          ),
+        ));
+      return;
+    }
   }
+  if (context.mounted) await _openWhatsApp(context, phone, message);
+}
+
+Future<void> _openWhatsApp(BuildContext context, String phone, String message) async {
   bool ok;
   try {
     ok = await launchUrl(whatsAppUri(phone: phone, message: message), mode: LaunchMode.externalApplication);
@@ -52,26 +79,6 @@ Future<void> shareOnWhatsApp(
     ok = false;
   }
   if (!ok && context.mounted) showSnack(context, 'Could not open WhatsApp');
-}
-
-/// Shares a document on WhatsApp with the standard message, to the party's
-/// phone when the document has one. [settings] (the app settings map)
-/// supplies the closing line and whether the PDF is attached.
-Future<void> shareDocumentOnWhatsApp(
-  BuildContext context,
-  BusinessProfile b,
-  TxnWithLines doc, {
-  Map<String, String> settings = const {},
-  double? balanceDue,
-}) async {
-  final message = invoiceMessage(b, doc.txn, balanceDue: balanceDue, footer: shareFooter(settings));
-  Uint8List? bytes;
-  if (shareAttachPdf(settings) && doc.type.hasItems) {
-    bytes = await buildDocumentPdf(b, doc, await loadPdfFonts());
-  }
-  if (!context.mounted) return;
-  await shareOnWhatsApp(context,
-      phone: doc.txn.partyPhone, message: message, pdfBytes: bytes, filename: documentFileName(doc));
 }
 
 /// Opens WhatsApp with a payment reminder for [party].

@@ -292,12 +292,37 @@ class TxnRepo {
         ? null
         : await (db.select(db.appSettings)..where((s) => s.key.equals(restartKey(type)))).getSingleOrNull();
     var where = db.txns.type.equals(type.name);
-    if (prefix != null && restart?.value == prefix) where = where & db.txns.prefix.equals(prefix);
+    // INV-0012 is kept as "INV-00" and 12, so zeros after the prefix count as it.
+    if (prefix != null && restart?.value == prefix) {
+      where = where &
+          (db.txns.prefix.equals(prefix) |
+              (db.txns.prefix.like('$prefix%') &
+                  FunctionCallExpression<String>('rtrim', [db.txns.prefix, const Constant('0')])
+                      .equals(prefix.replaceFirst(RegExp(r'0+$'), ''))));
+    }
     final row = await (db.selectOnly(db.txns)
           ..addColumns([maxExpr])
           ..where(where))
         .getSingle();
     return (row.read(maxExpr) ?? 0) + 1;
+  }
+
+  /// Prefix and number for the next document of [type]. When the last one was
+  /// written with leading zeros (INV-0012), the next keeps the width: the
+  /// zeros go at the end of the prefix.
+  Future<(String, int)> nextDocNumber(TxnType type, String prefix) async {
+    final n = await nextNumber(type, prefix: prefix);
+    if (n <= 1) return (prefix, n);
+    final last = await (db.select(db.txns)
+          ..where((t) => t.type.equals(type.name) & t.number.equals(n - 1))
+          ..orderBy([(t) => OrderingTerm.desc(t.id)])
+          ..limit(1))
+        .getSingleOrNull();
+    if (last == null || !last.prefix.startsWith(prefix)) return (prefix, n);
+    final zeros = last.prefix.substring(prefix.length);
+    if (zeros.isEmpty || zeros.replaceAll('0', '').isNotEmpty) return (prefix, n);
+    final pad = zeros.length + '${n - 1}'.length - '$n'.length;
+    return ('$prefix${'0' * (pad < 0 ? 0 : pad)}', n);
   }
 
   static String restartKey(TxnType type) => 'numbering.restart.${type.name}';
@@ -465,12 +490,12 @@ class TxnRepo {
 
   /// Cancels a document or makes it active again. An estimate or order
   /// converted into it opens with the cancel and closes with the restore,
-  /// as in [delete] and [restore].
-  Future<void> setStatus(int id, String status) => db.transaction(() async {
+  /// as in [delete] and [restore]. [reason] is kept in the history.
+  Future<void> setStatus(int id, String status, {String reason = ''}) => db.transaction(() async {
         await _setStatus(id, status);
         if (status == 'cancelled') await _setSource(id, from: 'converted', to: 'active');
         if (status == 'active') await _setSource(id, from: 'active', to: 'converted');
-        await _log(id, status == 'active' ? 'restored' : status);
+        await _log(id, status == 'active' ? 'restored' : status, reason);
       });
 
   Future<void> _setStatus(int id, String status) =>

@@ -1299,8 +1299,7 @@ class QtyStepper extends StatelessWidget {
   final VoidCallback onPlus;
 
   @override
-  Widget build(BuildContext context) => Container(
-    height: kTapTarget,
+  Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
       border: Border.all(color: context.line),
       borderRadius: BorderRadius.circular(Radii.pill),
@@ -1310,7 +1309,7 @@ class QtyStepper extends StatelessWidget {
       children: [
         _btn(context, Icons.remove_rounded, onMinus, 'Less'),
         ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 28),
+          constraints: const BoxConstraints(minWidth: 20),
           child: Text(
             label,
             textAlign: TextAlign.center,
@@ -1330,7 +1329,7 @@ class QtyStepper extends StatelessWidget {
       child: SizedBox(
         width: kTapTarget,
         height: kTapTarget,
-        child: Icon(icon, size: 20, color: onTap == null ? context.cs.outline : context.cs.primary),
+        child: Icon(icon, size: 18, color: onTap == null ? context.cs.outline : context.cs.primary),
       ),
     ),
   );
@@ -1344,7 +1343,10 @@ StatusTone toneFor(DocStatus s) => switch (s) {
       DocStatus.unpaid => StatusTone.warning,
       DocStatus.open => StatusTone.info,
       DocStatus.overdue => StatusTone.danger,
-      DocStatus.converted || DocStatus.cancelled || DocStatus.done => StatusTone.neutral,
+      DocStatus.converted ||
+      DocStatus.cancelled ||
+      DocStatus.deleted ||
+      DocStatus.done => StatusTone.neutral,
     };
 
 /// A navigation or settings row for phones: icon badge, title, optional

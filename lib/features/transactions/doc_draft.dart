@@ -18,6 +18,7 @@ class LineDraft {
     this.discountPercent = 0,
     this.taxRate = 0,
     this.priceIncludesTax = false,
+    this.rateFromItem = false,
   });
 
   int? itemId;
@@ -30,6 +31,11 @@ class LineDraft {
   double discountPercent;
   double taxRate;
   bool priceIncludesTax;
+
+  /// True while the rate is the item's own or an earlier document's, false
+  /// once it was typed. Switching prices between with and without GST
+  /// converts the first kind and keeps the number of the second.
+  bool rateFromItem;
 
   LineInput get input => LineInput(
         qty: qty,
@@ -52,6 +58,7 @@ class LineDraft {
         'discountPercent': discountPercent,
         'taxRate': taxRate,
         'priceIncludesTax': priceIncludesTax,
+        'rateFromItem': rateFromItem,
       };
 
   factory LineDraft.fromJson(Map<String, dynamic> m) => LineDraft(
@@ -65,6 +72,7 @@ class LineDraft {
         discountPercent: (m['discountPercent'] as num?)?.toDouble() ?? 0,
         taxRate: (m['taxRate'] as num?)?.toDouble() ?? 0,
         priceIncludesTax: m['priceIncludesTax'] as bool? ?? false,
+        rateFromItem: m['rateFromItem'] as bool? ?? false,
       );
 
   LineDraft copy() => LineDraft(
@@ -78,6 +86,7 @@ class LineDraft {
         discountPercent: discountPercent,
         taxRate: taxRate,
         priceIncludesTax: priceIncludesTax,
+        rateFromItem: rateFromItem,
       );
 
   factory LineDraft.fromItem(Item i, {required bool salePrice, double qty = 1}) => LineDraft(
@@ -90,6 +99,7 @@ class LineDraft {
         rate: salePrice ? i.salePrice : i.purchasePrice,
         priceIncludesTax: salePrice ? i.salePriceInclTax : i.purchasePriceInclTax,
         taxRate: i.taxRate,
+        rateFromItem: true,
       );
 
   /// A line for [i] whose price is expressed with or without tax, as the
@@ -121,6 +131,7 @@ class LineDraft {
     final itemIncl = salePrice ? i.salePriceInclTax : i.purchasePriceInclTax;
     rate = convertPrice(price, taxRate, from: itemIncl, to: includesTax);
     priceIncludesTax = includesTax;
+    rateFromItem = true;
     if (qty <= 0) qty = 1;
   }
 
@@ -138,6 +149,7 @@ class LineDraft {
         discountPercent: l.discountPercent,
         taxRate: l.taxRate,
         priceIncludesTax: l.priceIncludesTax,
+        rateFromItem: true,
       );
 
   TxnLinesCompanion toCompanion(bool interState) {
@@ -171,19 +183,62 @@ void moveLine(List<LineDraft> lines, int from, int to) {
   lines.insert(to.clamp(0, lines.length), l);
 }
 
-/// Converts a unit price between tax-inclusive and tax-exclusive.
+/// GST rate a typed line starts with, the same on phones and desktop.
+double typedLineTaxRate({required bool gst}) => gst ? 18 : 0;
+
+/// Converts a unit price between tax-inclusive and tax-exclusive. The result
+/// is not rounded, so many units still add up to the price it came from;
+/// boxes and prints show it with two decimals.
 double convertPrice(double price, double taxRate, {required bool from, required bool to}) {
   if (from == to || taxRate <= 0) return price;
   final f = 1 + taxRate / 100;
-  return round2(to ? price * f : price / f);
+  return to ? price * f : price / f;
 }
 
-/// Unit price that gives a line [amount] (after discount, with tax).
+/// Unit price that gives a line exactly [amount] (after discount, with tax).
 double rateForAmount(LineDraft l, double amount) {
   if (l.qty <= 0 || l.discountPercent >= 100) return l.rate;
   final afterDisc = l.qty * (1 - l.discountPercent / 100);
   final f = l.priceIncludesTax || l.taxRate <= 0 ? 1.0 : 1 + l.taxRate / 100;
-  return round2(amount / afterDisc / f);
+  return amount / afterDisc / f;
+}
+
+/// What a whole-bill discount comes to: [value] rupees, or percent of what
+/// the lines come to after their own discounts. Never more than that.
+double billDiscountAmount(List<LineDraft> lines, double value, {required bool percent}) {
+  final sum = round2([for (final l in lines) _afterDiscount(l)].fold(0.0, (a, b) => a + b));
+  final amount = percent ? round2(sum * value / 100) : round2(value);
+  return amount.clamp(0, sum < 0 ? 0 : sum).toDouble();
+}
+
+/// Copies of [lines] with a whole-bill discount spread over them by value,
+/// so every GST rate gets its share. The shares add up to the discount to
+/// the paisa. It comes off the prices as entered: with GST where the prices
+/// include it, before GST otherwise.
+List<LineDraft> withBillDiscount(List<LineDraft> lines, double value, {required bool percent}) {
+  final amount = billDiscountAmount(lines, value, percent: percent);
+  final out = [for (final l in lines) l.copy()];
+  if (amount <= 0) return out;
+  final base = [for (final l in lines) _afterDiscount(l)];
+  final sum = base.fold(0.0, (a, b) => a + b);
+  var seen = 0.0, given = 0.0;
+  for (final (i, l) in out.indexed) {
+    if (base[i] <= 0) continue;
+    seen += base[i];
+    final upTo = round2(amount * seen / sum);
+    final left = base[i] - (upTo - given);
+    given = upTo;
+    final raw = l.qty * l.rate;
+    final gross = (l.rate - round2(l.rate)).abs() > 1e-9 ? raw : round2(raw);
+    l.discountPercent = ((1 - left / gross) * 100).clamp(0, 100).toDouble();
+  }
+  return out;
+}
+
+/// A line's value as entered, after its own discount.
+double _afterDiscount(LineDraft l) {
+  final c = l.calc(false);
+  return round2(c.gross - c.discount);
 }
 
 /// Whether a supply is inter-state: different business and supply states.
@@ -217,6 +272,7 @@ TxnsCompanion docCompanion({
   String? billingAddress,
   String? shippingAddress,
   String partyPhone = '',
+  String? category,
 }) =>
     TxnsCompanion(
       id: id == null ? const Value.absent() : Value(id),
@@ -247,6 +303,7 @@ TxnsCompanion docCompanion({
       paid: Value(type.isDraftLike ? 0 : paid),
       accountId: Value(type.isDraftLike ? null : accountId),
       paymentMode: Value(paymentMode),
+      category: category == null ? const Value.absent() : Value(category),
       notes: Value(notes),
       terms: Value(terms),
     );
