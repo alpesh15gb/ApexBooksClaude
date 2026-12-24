@@ -205,7 +205,7 @@ class _PhoneDocListState extends ConsumerState<PhoneDocList> {
               const SizedBox(width: Space.sm),
               Expanded(
                 child: Text(
-                  '${_period!.label} · ${dateFmt(_period!.from)} to ${dateFmt(_period!.to)}',
+                  '${_period!.label}, ${dateFmt(_period!.from)} to ${dateFmt(_period!.to)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.tt.bodySmall,

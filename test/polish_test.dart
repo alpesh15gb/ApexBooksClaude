@@ -191,7 +191,7 @@ void main() {
     for (final name in ['AM', 'Anil K', 'Shree Traders', 'Kaveri', 'CloudHost India', 'Ravi', 'Zed', 'Q']) {
       await tester.pumpWidget(MaterialApp(theme: AppTheme.dark(), home: InitialsAvatar(name)));
       final box = tester.widget<Container>(find.byType(Container).first);
-      final tint = ((box.decoration! as BoxDecoration).gradient! as LinearGradient).colors.first;
+      final tint = (box.decoration! as BoxDecoration).color!;
       final text = tester.widget<Text>(find.byType(Text)).style!.color!;
       expect(contrast(text, Color.alphaBlend(tint, AppColors.canvasDark)), greaterThan(4.5), reason: name);
     }

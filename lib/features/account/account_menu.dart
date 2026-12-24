@@ -121,7 +121,7 @@ class AccountSidebarButton extends ConsumerWidget {
         );
         return extended
             ? tile
-            : Tooltip(message: signedIn ? '${sync.email} · ${syncShortLabel(sync)}' : 'Sign in', child: tile);
+            : Tooltip(message: signedIn ? '${sync.email}, ${syncShortLabel(sync)}' : 'Sign in', child: tile);
       },
     );
   }
@@ -148,7 +148,7 @@ class AccountAvatarButton extends ConsumerWidget {
           );
         }
         return Tooltip(
-          message: '${sync.email} · ${syncShortLabel(sync)}',
+          message: '${sync.email}, ${syncShortLabel(sync)}',
           child: InkResponse(
             key: const Key('header-account'),
             radius: 26,

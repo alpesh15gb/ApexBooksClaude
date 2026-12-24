@@ -1441,7 +1441,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
                 if (info.isNotEmpty)
                   ConstrainedBox(
                     constraints: BoxConstraints(maxWidth: c.maxWidth),
-                    child: Text(info.join(' · '),
+                    child: Text(info.join(', '),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
@@ -1521,7 +1521,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
       if (_gst) MetaRow(
         label: 'State of Supply',
         child: MetaPicker(
-          text: state.isEmpty ? null : '$state · ${_inter ? 'IGST' : 'CGST + SGST'}',
+          text: state.isEmpty ? null : '$state, ${_inter ? 'IGST' : 'CGST + SGST'}',
           onTap: () async {
             final s = await pickState(context, current: _placeOfSupply);
             if (s != null) setState(() => _placeOfSupply = s.code);

@@ -240,7 +240,7 @@ class _RegisterBody extends StatelessWidget {
           for (final t in docs)
             narrow
                 ? [
-                    '${_partyOr(t)}\n${typeOf(t).shortLabel} ${docNumber(t)} · ${dateFmt(t.date)}',
+                    '${_partyOr(t)}\n${typeOf(t).shortLabel} ${docNumber(t)}, ${dateFmt(t.date)}',
                     inrPlain(t.total),
                     st(t) == null ? 'Note' : _status(st(t)!),
                   ]
@@ -339,7 +339,7 @@ class DayBookReport extends StatelessWidget {
                             dateFmt(t.date),
                             // A sale on credit moves no money, so its amount would be nowhere.
                             if ((_cash(t).abs() - t.total).abs() > 0.009) 'Total ${inr(t.total)}',
-                          ].join(' · '),
+                          ].join(', '),
                           _cash(t) > 0 ? inrPlain(_cash(t)) : '',
                           _cash(t) < 0 ? inrPlain(-_cash(t)) : '',
                         ]
@@ -469,7 +469,7 @@ class CategoryReport extends StatelessWidget {
         );
         final legend = Column(children: [
           for (final s in slices)
-            ChartLegend(color: s.color, label: '${s.label}  ·  ${(s.value / total * 100).round()}%', value: inr(s.value)),
+            ChartLegend(color: s.color, label: '${s.label} (${(s.value / total * 100).round()}%)', value: inr(s.value)),
         ]);
         return ReportList(
           top: [
@@ -503,7 +503,7 @@ class CategoryReport extends StatelessWidget {
             rows: [
               for (final t in docs)
                 [
-                  '${t.category.isEmpty ? type.label : t.category}\n${[dateFmt(t.date), if (t.partyName.isNotEmpty) t.partyName, if (t.notes.isNotEmpty) t.notes].join(' · ')}',
+                  '${t.category.isEmpty ? type.label : t.category}\n${[dateFmt(t.date), if (t.partyName.isNotEmpty) t.partyName, if (t.notes.isNotEmpty) t.notes].join(', ')}',
                   t.paymentMode,
                   inrPlain(t.total),
                 ],
@@ -647,7 +647,7 @@ class _PartyBalancesBody extends StatelessWidget {
         rows: [
           for (final x in parties)
             [
-              '${shownName(x.name, x.isActive)}\n${[x.partyType, if (x.phone.isNotEmpty) x.phone].join(' · ')}',
+              '${shownName(x.name, x.isActive)}\n${[x.partyType, if (x.phone.isNotEmpty) x.phone].join(', ')}',
               inrPlain(bal(x).abs()),
               bal(x) > 0.009 ? 'Collect' : bal(x) < -0.009 ? 'Pay' : 'Settled',
             ],
@@ -722,7 +722,7 @@ class AgeingReport extends StatelessWidget {
                       Expanded(child: ProgressBar(value: total <= 0 ? 0 : buckets[i].amount / total, color: colors[i], height: 10)),
                       SizedBox(
                         width: 120,
-                        child: Text('${inrRound(buckets[i].amount)} · ${buckets[i].count}',
+                        child: Text('${inrRound(buckets[i].amount)} (${buckets[i].count})',
                             textAlign: TextAlign.right, style: context.tt.labelMedium?.copyWith(fontFeatures: tabular)),
                       ),
                     ]),
@@ -739,7 +739,7 @@ class AgeingReport extends StatelessWidget {
             rows: [
               for (final r in rows)
                 [
-                  '${shownName(r.party.name, r.party.isActive)}\n${r.label} · ${dateFmt(r.date)}',
+                  '${shownName(r.party.name, r.party.isActive)}\n${r.label}, ${dateFmt(r.date)}',
                   r.amount < 0 ? '' : '${r.age(today)}d',
                   inrPlain(r.amount),
                 ],
@@ -880,7 +880,7 @@ class StockSummaryReport extends StatelessWidget {
               rows: [
                 for (final i in items)
                   [
-                    '${i.name}\n${[if (_isLow(d, i)) qty(i) <= 0 ? 'Out of stock' : 'Low stock', if (i.hsn.isNotEmpty) 'HSN ${i.hsn}', if (i.code.isNotEmpty) i.code].join(' · ')}',
+                    '${i.name}\n${[if (_isLow(d, i)) qty(i) <= 0 ? 'Out of stock' : 'Low stock', if (i.hsn.isNotEmpty) 'HSN ${i.hsn}', if (i.code.isNotEmpty) i.code].join(', ')}',
                     '${qtyFmt(qty(i))} ${i.unit}',
                     inrPlain(value(i)),
                   ],
@@ -1154,49 +1154,21 @@ class ProfitLossReport extends StatelessWidget {
 
           return ReportList(
             top: [
-              HeroCard(
-                gradient: good ? AppGradients.brand : AppGradients.tint(AppColors.negative),
-                child: Row(children: [
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(good ? 'Net profit' : 'Net loss',
-                          style: const TextStyle(color: Color(0xCCFFFFFF), fontWeight: FontWeight.w600)),
-                      const SizedBox(height: Space.sm),
-                      AnimatedNumber(
-                        value: profit.abs(),
-                        format: inr,
-                        builder: (_, v) => MoneyText(v, size: 32, color: Colors.white),
-                      ),
-                      const SizedBox(height: Space.sm),
-                      Text(
-                        margin == null ? 'No sales in this period' : '${margin.toStringAsFixed(1)}% of net sales${d.business.isGstRegistered ? ' · before GST' : ''}',
-                        style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 12),
-                      ),
-                    ]),
-                  ),
-                  if (margin != null)
-                    SizedBox.square(
-                      dimension: 84,
-                      child: Stack(alignment: Alignment.center, children: [
-                        CircularProgressIndicator(
-                          value: (margin.abs() / 100).clamp(0.0, 1.0),
-                          strokeWidth: 8,
-                          color: Colors.white,
-                          backgroundColor: Colors.white.withValues(alpha: 0.18),
-                          constraints: const BoxConstraints.tightFor(width: 84, height: 84),
-                        ),
-                        Text('${margin.round()}%', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                      ]),
-                    ),
-                ]),
-              ),
+              FigureStrip([
+                Figure(
+                  label: good ? 'Net profit' : 'Net loss',
+                  value: inr(profit.abs()),
+                  color: good ? null : AppColors.negative,
+                  note: margin == null
+                      ? 'No sales in this period'
+                      : '${margin.toStringAsFixed(1)}% of net sales${d.business.isGstRegistered ? ', before GST' : ''}',
+                ),
+                Figure(label: 'Net sales', value: inr(pl.netSales)),
+                Figure(label: 'Gross profit', value: inr(pl.grossProfit)),
+                Figure(label: 'Expenses', value: inr(round2(pl.totalExpenses + pl.discountGiven))),
+              ]),
               if (pl.noCostItems.isNotEmpty)
                 NoCostWarning(soldWithoutCost(pl.noCostItems.length), ids: (d) => _profitLoss(d, p.from, p.to).noCostItems),
-              StatStrip([
-                ('Net sales', pl.netSales, AppColors.brand),
-                ('Gross profit', pl.grossProfit, AppColors.accent),
-                ('Expenses', round2(pl.totalExpenses + pl.discountGiven), AppColors.negative),
-              ]),
               ReportSection(
                 title: 'From sales to profit',
                 child: Column(children: [
@@ -1287,8 +1259,8 @@ class _StatementHead extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(top: Space.md, bottom: 2),
-        child: Text(text.toUpperCase(),
-            style: context.tt.labelSmall?.copyWith(letterSpacing: 0.6, color: context.cs.primary, fontWeight: FontWeight.w700)),
+        child: Text(text,
+            style: context.tt.labelSmall?.copyWith(color: context.cs.primary, fontWeight: FontWeight.w700)),
       );
 }
 
@@ -1401,7 +1373,7 @@ class CashFlowReport extends StatelessWidget {
                         for (var i = 0; i < modes.length; i++)
                           ChartLegend(
                             color: AppColors.series[i % AppColors.series.length],
-                            label: '${modes[i].key}  ·  ${(modes[i].value / modeTotal * 100).round()}%',
+                            label: '${modes[i].key} (${(modes[i].value / modeTotal * 100).round()}%)',
                             value: inrShort(modes[i].value),
                           ),
                       ]),

@@ -259,7 +259,7 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
           ],
           bottomBar: DocActionBar(
             total: amount,
-            caption: from == null || to == null ? verb : '$verb · ${from.name} to ${to.name}',
+            caption: from == null || to == null ? verb : '$verb, ${from.name} to ${to.name}',
             saving: _saving,
             onSave: _save,
             saveLabel: verb,

@@ -1006,7 +1006,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
                 SwitchTile(
                   key: ValueKey('settle-row-$i'),
                   switchKey: ValueKey('settle-$i'),
-                  title: '${lines[i].label} · ${inr(lines[i].due)}',
+                  title: '${lines[i].label}, ${inr(lines[i].due)}',
                   subtitle: _settleStatus(lines[i], plan.rows[i]),
                   value: plan.rows[i].clears && plan.rows[i].applied > 0.009,
                   onChanged: (v) => _pick(lines, i, v),
@@ -1038,9 +1038,9 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
 
   String _settleStatus(_DueLine line, Allocation a) {
     final when = dateFmt(line.date);
-    if (a.applied <= 0.009) return '$when · Not covered';
-    if (a.clears) return '$when · Cleared';
-    return '$when · ${inr(a.applied)} of ${inr(a.due)}, ${inr(a.remaining)} left';
+    if (a.applied <= 0.009) return '$when, not covered';
+    if (a.clears) return '$when, cleared';
+    return '$when, ${inr(a.applied)} of ${inr(a.due)}, ${inr(a.remaining)} left';
   }
 }
 
@@ -1073,7 +1073,7 @@ class _AllocationRow extends StatelessWidget {
             ),
             const SizedBox(width: Space.sm),
             Expanded(
-              child: Text('${line.label} · ${dateFmt(line.date)}',
+              child: Text('${line.label}, ${dateFmt(line.date)}',
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodyMedium),
             ),
             Text(inr(line.due), style: context.tt.titleSmall?.copyWith(fontFeatures: tabular)),

@@ -90,7 +90,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
         if (item.category.isNotEmpty) item.category,
         if (item.hsn.isNotEmpty) '${isService ? 'SAC' : 'HSN'} ${item.hsn}',
         if (!item.isActive) 'Hidden',
-      ].join(' · ').ifEmpty(isService ? 'Service' : 'Product'),
+      ].join(', ').ifEmpty(isService ? 'Service' : 'Product'),
       actions: [
         IconButton(
           tooltip: 'Edit item',
@@ -194,7 +194,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
       if (item.category.isNotEmpty) item.category,
       if (item.hsn.isNotEmpty) '${isService ? 'SAC' : 'HSN'} ${item.hsn}',
       if (!item.isActive) 'Hidden',
-    ].join(' · ');
+    ].join(', ');
     final list = entries.where((e) => switch (_filter) {
           _HistFilter.all => true,
           _HistFilter.stockIn => (e.qty ?? 0) > 0,
@@ -270,7 +270,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
             AmountLine('Purchase price', item.purchasePrice <= 0 ? 'Not set' : inr(item.purchasePrice)),
             if (item.purchasePrice > 0)
               AmountLine('Margin',
-                  '${inr(m.amount)}${m.percent == null ? '' : ' · ${m.percent!.toStringAsFixed(1)}%'}',
+                  '${inr(m.amount)}${m.percent == null ? '' : ' (${m.percent!.toStringAsFixed(1)}%)'}',
                   color: m.amount < 0 ? AppColors.negative : null),
             if (_gst || item.taxRate > 0) AmountLine('GST rate', gstLabel(item.taxRate)),
             if (_gst || item.hsn.isNotEmpty)
@@ -325,7 +325,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
       divider: false,
       leading: IconBadge(e.icon, color: e.color, size: 36),
       title: e.title,
-      subtitle: e.txn != null ? '${dateFmt(e.date)} · ${e.subtitle}' : e.subtitle,
+      subtitle: e.txn != null ? '${dateFmt(e.date)}, ${e.subtitle}' : e.subtitle,
       amount: q == null ? '—' : '${q > 0 ? '+' : '−'}${qtyFmt(q.abs())}',
       amountColor: q == null ? context.cs.onSurfaceVariant : (q > 0 ? AppColors.positive : AppColors.negative),
       onTap: e.txn != null ? () => openTxn(context, e.txn!) : null,
@@ -382,7 +382,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
               : [
                   'Worth ${inr(value)} at cost',
                   if (item.lowStockAlert > 0) 'alert at ${qtyFmt(item.lowStockAlert)}',
-                ].join(' · '),
+                ].join(', '),
           style: TextStyle(color: Colors.white.withValues(alpha: 0.85)),
         ),
         if (!isService && item.lowStockAlert > 0) ...[
@@ -514,7 +514,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
           docNumber(t),
           '${qtyFmt(l.qty)} × ${inr(l.rate)}',
           if (t.status != 'active') t.status,
-        ].where((x) => x.isNotEmpty).join(' · '),
+        ].where((x) => x.isNotEmpty).join(', '),
         qty: sign == 0 ? null : sign * l.qty,
         icon: iconFor(type),
         color: colorFor(type),
@@ -525,7 +525,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
         date: a.date,
         adjustment: a,
         title: a.note.isEmpty ? 'Stock adjustment' : a.note,
-        subtitle: 'Adjustment · ${dateFmt(a.date)}',
+        subtitle: 'Adjustment, ${dateFmt(a.date)}',
         qty: a.qty,
         icon: Icons.tune_rounded,
         color: AppColors.violet,
@@ -581,7 +581,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
       onTap: e.txn != null ? () => openTxn(context, e.txn!) : null,
       leading: IconBadge(e.icon, color: e.color, size: 34),
       title: e.title,
-      subtitle: e.txn != null ? '${dateFmt(e.date)} · ${e.subtitle}' : e.subtitle,
+      subtitle: e.txn != null ? '${dateFmt(e.date)}, ${e.subtitle}' : e.subtitle,
       trailing: Text(qtyText,
           style: context.tt.titleSmall?.copyWith(
             fontWeight: FontWeight.w700,
@@ -690,7 +690,7 @@ class _AdjustSheetState extends ConsumerState<_AdjustSheet> {
       padding: EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, MediaQuery.viewInsetsOf(context).bottom + Space.lg),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Adjust stock', style: context.tt.titleLarge),
-        Text('${widget.item.name} · now ${qtyFmt(stock)} $unit', style: context.tt.bodySmall),
+        Text('${widget.item.name}, now ${qtyFmt(stock)} $unit', style: context.tt.bodySmall),
         const SizedBox(height: Space.lg),
         SegmentedButton<_Adjust>(
           showSelectedIcon: false,

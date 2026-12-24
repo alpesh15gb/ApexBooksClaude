@@ -243,7 +243,7 @@ class _Gstr1Checks extends StatelessWidget {
               'GST usually applies to charges like delivery and packing.'),
         for (final i in issues.take(8))
           ListRow(
-            title: '${docNumber(i.txn)} · ${i.txn.partyName.isEmpty ? 'Cash sale' : i.txn.partyName}',
+            title: '${docNumber(i.txn)}, ${i.txn.partyName.isEmpty ? 'Cash sale' : i.txn.partyName}',
             subtitle: i.problem,
             subtitleLines: MediaQuery.textScalerOf(context).scale(1) > 1.15 ? 3 : 2,
             onTap: () => openTxn(context, i.txn),
@@ -332,7 +332,7 @@ class Gstr1Screen extends StatelessWidget {
                 rows: [
                   for (final row in rows)
                     [
-                      '${row.txn.partyName}\n${[docNumber(row.txn), dateFmt(row.txn.date), if (row.txn.partyGstin.isNotEmpty) row.txn.partyGstin].join(' · ')}',
+                      '${row.txn.partyName}\n${[docNumber(row.txn), dateFmt(row.txn.date), if (row.txn.partyGstin.isNotEmpty) row.txn.partyGstin].join(', ')}',
                       inrPlain(row.byRate.values.map((a) => a.taxable).sum),
                       inrPlain(row.byRate.values.map((a) => a.tax).sum),
                     ],
@@ -413,7 +413,7 @@ class Gstr1Screen extends StatelessWidget {
                             rows: [
                               for (final x in r.series)
                                 [
-                                  '${x.label}\n${x.firstNumber} to ${x.lastNumber}${isPhone(context) ? ' · ${x.total} in all' : ''}',
+                                  '${x.label}\n${x.firstNumber} to ${x.lastNumber}${isPhone(context) ? ', ${x.total} in all' : ''}',
                                   if (!isPhone(context)) '${x.total}',
                                   '${x.cancelled}',
                                   '${x.net}',
@@ -439,7 +439,7 @@ class Gstr1Screen extends StatelessWidget {
                                   for (final row in r.b2cl)
                                     ListRow(
                                       title: row.txn.partyName.isEmpty ? 'Cash sale' : row.txn.partyName,
-                                      subtitle: '${docNumber(row.txn)} · ${_pos(row.txn.placeOfSupply)}',
+                                      subtitle: '${docNumber(row.txn)}, ${_pos(row.txn.placeOfSupply)}',
                                       trailing: Text(inr(row.byRate.values.map((a) => a.taxable).sum), style: context.tt.titleSmall?.copyWith(fontFeatures: tabular)),
                                       onTap: () => openTxn(context, row.txn),
                                     ),
@@ -650,7 +650,7 @@ class Gstr3bScreen extends StatelessWidget {
                       flex: 3,
                       child: Text(h,
                           textAlign: TextAlign.right,
-                          style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant, letterSpacing: 0.5)),
+                          style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant)),
                     ),
                 ]),
               );
@@ -719,7 +719,7 @@ class Gstr3bScreen extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(vertical: 4),
                         child: Row(children: [
                           Expanded(child: Text(_pos(e.key), style: context.tt.bodyMedium)),
-                          Text('${inrPlain(e.value.taxable)}  ·  IGST ${inrPlain(e.value.igst)}',
+                          Text('${inrPlain(e.value.taxable)}, IGST ${inrPlain(e.value.igst)}',
                               style: context.tt.bodyMedium?.copyWith(fontFeatures: tabular)),
                         ]),
                       ),
@@ -954,7 +954,7 @@ class _PurchaseGstReportState extends State<PurchaseGstReport> {
                           '${t.partyName}\n${[
                             _billNo(t).isEmpty ? '${docNumber(t)} (no supplier number)' : _billNo(t),
                             dateFmt(t.date),
-                          ].join(' · ')}',
+                          ].join(', ')}',
                           inrPlain(gstSign(t) * t.taxable),
                           inrPlain(gstSign(t) * (t.igst + t.cgst + t.sgst)),
                         ],
@@ -962,7 +962,7 @@ class _PurchaseGstReportState extends State<PurchaseGstReport> {
                   : [
                       for (final s in all)
                         [
-                          '${s.name}\n${s.gstin} · ${s.docs.length} ${s.docs.length == 1 ? 'bill' : 'bills'}',
+                          '${s.name}\n${s.gstin}, ${s.docs.length} ${s.docs.length == 1 ? 'bill' : 'bills'}',
                           inrPlain(s.total.taxable),
                           inrPlain(s.total.tax),
                         ],

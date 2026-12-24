@@ -117,7 +117,7 @@ class _SettingsBody extends ConsumerWidget {
             key: const Key('print-format'),
             icon: Icons.description_rounded,
             title: 'Print format',
-            subtitle: '${template.label} · for every document you print or share',
+            subtitle: '${template.label}, used for every document you print or share',
             onTap: () => _showFormats(context, ref, b.name),
           ),
           Padding(
@@ -352,7 +352,7 @@ class _SettingsBody extends ConsumerWidget {
               icon: Icons.business_rounded,
               iconColor: AppColors.brand,
               title: 'Companies',
-              subtitle: '${companyCount(companies.companies.length)} · switch or add another business',
+              subtitle: '${companyCount(companies.companies.length)}, switch or add another business',
               onTap: () => showCompanySwitcher(context, ref),
             ),
           ),
@@ -716,19 +716,19 @@ class _ProfileHero extends StatelessWidget {
     final initials = b.name.trim().isEmpty
         ? 'A'
         : b.name.trim().split(RegExp(r'\s+')).take(2).map((w) => w[0].toUpperCase()).join();
-    return HeroCard(
+    return Panel(
       onTap: onEdit,
+      padding: const EdgeInsets.all(Space.xl),
       child: Row(children: [
         Container(
           width: 64,
           height: 64,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.18),
+            color: context.cs.primary.withValues(alpha: context.isDark ? 0.2 : 0.1),
             borderRadius: BorderRadius.circular(Radii.lg),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.3)),
           ),
-          child: Text(initials, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Colors.white)),
+          child: Text(initials, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: context.cs.primary)),
         ),
         const SizedBox(width: Space.lg),
         Expanded(
@@ -736,22 +736,22 @@ class _ProfileHero extends StatelessWidget {
             Text(b.name.isEmpty ? 'Your business' : b.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: context.tt.titleLarge?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
+                style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),
             Text(
               [
                 b.isGstRegistered ? 'GSTIN ${b.gstin}' : 'Not GST registered',
                 stateName(b.stateCode),
-              ].where((s) => s.isNotEmpty).join(' · '),
+              ].where((s) => s.isNotEmpty).join(', '),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: Colors.white.withValues(alpha: 0.8)),
+              style: TextStyle(color: context.cs.onSurfaceVariant),
             ),
             const SizedBox(height: Space.md),
             Text(done == total ? 'Profile complete' : 'Profile $done of $total complete',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 12)),
+                style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
             const SizedBox(height: Space.xs),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 160),
@@ -760,8 +760,8 @@ class _ProfileHero extends StatelessWidget {
                 child: ExcludeSemantics(child: LinearProgressIndicator(
                   value: done / total,
                   minHeight: 6,
-                  color: Colors.white,
-                  backgroundColor: Colors.white.withValues(alpha: 0.2),
+                  color: context.cs.primary,
+                  backgroundColor: context.line,
                 )),
               ),
             ),
@@ -771,19 +771,11 @@ class _ProfileHero extends StatelessWidget {
         if (MediaQuery.sizeOf(context).width < 600)
           IconButton.outlined(
             tooltip: 'Edit business profile',
-            style: IconButton.styleFrom(
-              foregroundColor: Colors.white,
-              side: BorderSide(color: Colors.white.withValues(alpha: 0.5)),
-            ),
             onPressed: onEdit,
             icon: const Icon(Icons.edit_rounded, size: 18),
           )
         else
           OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Colors.white,
-              side: BorderSide(color: Colors.white.withValues(alpha: 0.5)),
-            ),
             onPressed: onEdit,
             icon: const Icon(Icons.edit_rounded, size: 16),
             label: const Text('Edit'),

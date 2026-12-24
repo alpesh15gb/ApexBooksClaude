@@ -290,7 +290,7 @@ class _VyaparImportScreenState extends ConsumerState<VyaparImportScreen> {
                     [
                       if (b.gstin.isNotEmpty) 'GSTIN ${b.gstin}' else 'No GSTIN',
                       if (b.stateCode.isNotEmpty) stateName(b.stateCode),
-                    ].join(' · '),
+                    ].join(', '),
                     style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant),
                   ),
                 ]),

@@ -84,7 +84,7 @@ class RecycleBinScreen extends ConsumerWidget {
                       number.isEmpty ? type.shortLabel : '${type.shortLabel} $number',
                       inr(t.total),
                       'deleted ${dateFmt(t.updatedAt)}',
-                    ].join(' · '),
+                    ].join(', '),
                     trailing: TextButton(
                       key: Key('restore-${t.id}'),
                       onPressed: () => guarded(context, () => restoreDoc(context, ref, t)),

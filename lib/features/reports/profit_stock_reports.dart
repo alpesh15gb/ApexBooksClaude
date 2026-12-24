@@ -57,7 +57,7 @@ ReportTable _table(BuildContext context, String first, List<(String, ProfitRow)>
     rows: [
       for (final (name, r) in rows)
         [
-          '$name${r.costMissing ? '${name.contains('\n') ? ' · ' : '\n'}Cost not known' : ''}',
+          '$name${r.costMissing ? '${name.contains('\n') ? ', ' : '\n'}Cost not known' : ''}',
           inrPlain(r.sales),
           if (!narrow) inrPlain(r.cost),
           inrPlain(r.profit),
@@ -111,7 +111,7 @@ class BillProfitReport extends StatelessWidget {
                     if (t.type == TxnType.saleReturn.name) 'Credit note',
                     docNumber(t),
                     dateFmt(t.date),
-                  ].join(' · ')}',
+                  ].join(', ')}',
                   r,
                 ),
             ], (i) => openTxn(context, rows[i].$1)),

@@ -56,7 +56,7 @@ class DashboardHeader extends StatelessWidget {
           Icon(Icons.calendar_today_rounded, size: 13, color: context.cs.onSurfaceVariant),
           const SizedBox(width: 6),
           Flexible(
-            child: Text('${_weekday.format(today)}  ·  ${fyLabel(today)}',
+            child: Text('${_weekday.format(today)}, ${fyLabel(today)}',
                 maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
           ),
         ]),
@@ -82,7 +82,7 @@ class DashboardHeader extends StatelessWidget {
   }
 }
 
-/// Gradient hero: this month's sales, change, trend chart and three
+/// Lead panel: this month's sales, change, trend chart and three
 /// supporting figures.
 class SalesHero extends StatelessWidget {
   const SalesHero({super.key, required this.s, required this.range, required this.onRange});
@@ -95,10 +95,10 @@ class SalesHero extends StatelessWidget {
     final months = s.last(range);
     final points = [for (final m in months) ChartPoint(_monthShort.format(m.month), m.sales)];
     final every = range > 6 ? 2 : 1;
-    const soft = Color(0xCCFFFFFF);
+    final soft = context.cs.onSurfaceVariant;
     Widget mini(String label, double v) => Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(label, style: const TextStyle(color: soft, fontSize: 12, fontWeight: FontWeight.w500)),
+            Text(label, style: TextStyle(color: soft, fontSize: 12, fontWeight: FontWeight.w500)),
             const SizedBox(height: 2),
             FittedBox(
               fit: BoxFit.scaleDown,
@@ -108,15 +108,15 @@ class SalesHero extends StatelessWidget {
             ),
           ]),
         );
-    return HeroCard(
+    return Panel(
       padding: const EdgeInsets.fromLTRB(Space.xl, Space.xl, Space.xl, Space.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            const Icon(Icons.auto_graph_rounded, size: 18, color: soft),
+            Icon(Icons.auto_graph_rounded, size: 18, color: soft),
             const SizedBox(width: 8),
-            const Expanded(
+            Expanded(
               child: Text('Sales this month', style: TextStyle(color: soft, fontWeight: FontWeight.w600)),
             ),
             _RangeToggle(value: range, onChanged: onRange),
@@ -125,14 +125,14 @@ class SalesHero extends StatelessWidget {
           AnimatedNumber(
             value: s.salesMonth,
             format: inr,
-            builder: (_, v) => MoneyText(v, size: 36, color: Colors.white),
+            builder: (_, v) => MoneyText(v, size: 36),
           ),
           const SizedBox(height: Space.sm),
           Row(children: [
             if (s.salesDelta != null) ...[
-              DeltaChip(s.salesDelta, onDark: true),
+              DeltaChip(s.salesDelta),
               const SizedBox(width: 8),
-              const Flexible(
+              Flexible(
                 child: Text('vs same days last month',
                     style: TextStyle(color: soft, fontSize: 12), overflow: TextOverflow.ellipsis),
               ),
@@ -140,25 +140,25 @@ class SalesHero extends StatelessWidget {
               Flexible(
                 child: Text(
                     points.every((p) => p.value == 0) ? 'Your trend appears here as you bill' : 'Last $range months',
-                    style: const TextStyle(color: soft, fontSize: 12), overflow: TextOverflow.ellipsis),
+                    style: TextStyle(color: soft, fontSize: 12), overflow: TextOverflow.ellipsis),
               ),
             const SizedBox(width: 12),
             Text('Today ${inrRound(s.salesToday)}',
                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
           ]),
           const SizedBox(height: Space.lg),
-          AreaChart(points: points, color: Colors.white, height: 110, showAxis: false),
+          AreaChart(points: points, color: AppColors.brand, height: 110, showAxis: false),
           const SizedBox(height: 6),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               for (var i = 0; i < points.length; i++)
                 Text(i % every == (points.length - 1) % every ? points[i].label : '',
-                    style: const TextStyle(color: soft, fontSize: 10.5, fontWeight: FontWeight.w500)),
+                    style: TextStyle(color: soft, fontSize: 12, fontWeight: FontWeight.w500)),
             ],
           ),
           const SizedBox(height: Space.lg),
-          Container(height: 1, color: Colors.white.withValues(alpha: 0.16)),
+          Container(height: 1, color: context.line),
           const SizedBox(height: Space.md),
           Row(children: [
             mini('Received', s.receivedMonth),
@@ -180,7 +180,7 @@ class _RangeToggle extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.14),
+          color: context.cs.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(Radii.pill),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -191,14 +191,14 @@ class _RangeToggle extends StatelessWidget {
                 duration: Motion.fast,
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: r == value ? Colors.white : Colors.transparent,
+                  color: r == value ? context.panel : Colors.transparent,
                   borderRadius: BorderRadius.circular(Radii.pill),
                 ),
                 child: Text('${r}M',
                     style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w700,
-                        color: r == value ? AppColors.brand : Colors.white)),
+                        color: r == value ? AppColors.brand : context.cs.onSurfaceVariant)),
               ),
             ),
         ]),
@@ -398,7 +398,7 @@ class AttentionPanel extends StatelessWidget {
           child: ListRow(
             dense: true,
             title: o.txn.partyName.isEmpty ? 'Cash sale' : o.txn.partyName,
-            subtitle: '${docNumber(o.txn)} · ${o.daysLate}d late',
+            subtitle: '${docNumber(o.txn)}, ${o.daysLate}d late',
             trailing: inr(o.due),
             onTap: () => openTxn(context, o.txn),
           ),
@@ -433,7 +433,7 @@ class AttentionPanel extends StatelessWidget {
         color: AppColors.warning,
         title: '${s.lowStock.length} item${s.lowStock.length == 1 ? '' : 's'} low on stock',
         subtitle: out > 0
-            ? '$out out of stock · ${s.lowStock.take(2).map((l) => l.item.name).join(', ')}'
+            ? '$out out of stock, ${s.lowStock.take(2).map((l) => l.item.name).join(', ')}'
             : s.lowStock.take(3).map((l) => l.item.name).join(', '),
         onTap: () => push(context, const StockSummaryReport(lowOnly: true)),
       ));
@@ -566,8 +566,8 @@ class _DueTile extends StatelessWidget {
           child: Column(children: [
             Text(d.either ? '22/24' : '${d.date.day}',
                 style: (d.either ? context.tt.labelMedium : context.tt.titleMedium)?.copyWith(fontWeight: FontWeight.w800, height: 1.0, color: color)),
-            Text(_monthShort.format(d.date).toUpperCase(),
-                style: context.tt.labelSmall?.copyWith(fontSize: 9.5, letterSpacing: 0.5)),
+            Text(_monthShort.format(d.date),
+                style: context.tt.labelSmall),
           ]),
         ),
         const SizedBox(width: Space.md),

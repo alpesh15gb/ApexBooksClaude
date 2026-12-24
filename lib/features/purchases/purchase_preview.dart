@@ -60,7 +60,7 @@ class PurchasePreview extends ConsumerWidget {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      [type.label, if (docNumber(txn).isNotEmpty) docNumber(txn)].join(' · '),
+                      [type.label, if (docNumber(txn).isNotEmpty) docNumber(txn)].join(', '),
                       style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white),
                     ),
                   ),
@@ -82,7 +82,7 @@ class PurchasePreview extends ConsumerWidget {
                     dateFmt(txn.date),
                     if (canBeOwed(txn) && active && due > 0.009) 'To pay ${inr(due)}',
                     if (txn.dueDate != null && type == TxnType.purchaseBill) 'Due ${dateFmt(txn.dueDate!)}',
-                  ].join(' · '),
+                  ].join(', '),
                   style: TextStyle(color: Colors.white.withValues(alpha: 0.85)),
                 ),
               ]),
@@ -130,7 +130,7 @@ class PurchasePreview extends ConsumerWidget {
                     [
                       if ((party?.phone ?? txn.partyPhone).isNotEmpty) party?.phone ?? txn.partyPhone,
                       if (txn.partyGstin.isNotEmpty) 'GSTIN ${txn.partyGstin}',
-                    ].join(' · ').ifEmpty(type.partyRole),
+                    ].join(', ').ifEmpty(type.partyRole),
                     style: context.tt.bodySmall,
                   ),
                 ]),
@@ -157,7 +157,7 @@ class PurchasePreview extends ConsumerWidget {
                 ListRow(
                   dense: true,
                   title: l.name,
-                  subtitle: '${qtyFmt(l.qty)} ${l.unit} × ${inr(l.rate)}${l.taxRate > 0 ? ' · GST ${gstPct(l.taxRate)}' : ''}',
+                  subtitle: '${qtyFmt(l.qty)} ${l.unit} × ${inr(l.rate)}${l.taxRate > 0 ? ', GST ${gstPct(l.taxRate)}' : ''}',
                   trailing: inr(l.total),
                 ),
               if (detail.lines.length > 8)
@@ -181,7 +181,7 @@ class PurchasePreview extends ConsumerWidget {
             if (txn.category.isNotEmpty) InfoRow('Category', txn.category),
             if (type == TxnType.expense && txn.refNo.isNotEmpty) InfoRow('Supplier bill number', txn.refNo),
             if (account != null && (type.hasItems ? txn.paid > 0 : true))
-              InfoRow(type.cashSign > 0 ? 'Received in' : 'Paid from', '${account.name} · ${txn.paymentMode}'),
+              InfoRow(type.cashSign > 0 ? 'Received in' : 'Paid from', '${account.name}, ${txn.paymentMode}'),
             if (type.hasItems && txn.paid > 0) InfoRow('Paid at purchase', inr(txn.paid)),
             InfoRow('Total', inr(txn.total), emphasis: true),
           ]),

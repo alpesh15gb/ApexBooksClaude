@@ -323,9 +323,9 @@ class _DocBrowserState extends ConsumerState<DocBrowser> {
               return Padding(
                 padding: EdgeInsets.fromLTRB(Space.xs, i == 0 ? Space.xs : Space.lg, Space.xs, Space.xs),
                 child: Row(children: [
-                  Text(e.label.toUpperCase(),
+                  Text(e.label,
                       style: context.tt.labelSmall
-                          ?.copyWith(color: context.cs.onSurfaceVariant, letterSpacing: 0.8)),
+                          ?.copyWith(color: context.cs.onSurfaceVariant)),
                   const Spacer(),
                   Text(inr(e.total),
                       style: context.tt.labelSmall
@@ -431,9 +431,9 @@ String _heroLabel(TxnType t) => switch (t) {
       _ => '${t.shortLabel}s this month',
     };
 
-/// Gradient summary at the top of a list: this month's total with the
-/// change against last month, and for invoices and bills what is still
-/// unpaid and overdue (tap to filter).
+/// This month's total with the change against last month, and for
+/// invoices and bills what is still unpaid and overdue (tap to filter).
+/// A neutral strip, so the list under it leads.
 class _SummaryHero extends StatelessWidget {
   const _SummaryHero({required this.type, required this.summary, this.onStatus});
   final TxnType type;
@@ -444,99 +444,29 @@ class _SummaryHero extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = summary;
     final noun = type.shortLabel.toLowerCase();
-    return HeroCard(
-      padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Expanded(
-            child: Text(
-                s.thisMonthCount == 0
-                    ? _heroLabel(type)
-                    : '${_heroLabel(type)} · ${s.thisMonthCount} ${s.thisMonthCount == 1 ? noun : '${noun}s'}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Colors.white70)),
-          ),
-          DeltaChip(s.delta, onDark: true, goodWhenUp: type.side != TxnSide.purchase),
-        ]),
-        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Expanded(
-            child: AnimatedNumber(
-              value: s.thisMonth,
-              format: inr,
-              builder: (_, v) => MoneyText(v, size: 26, color: Colors.white),
-            ),
-          ),
-          if (s.trend.any((v) => v > 0))
-            Sparkline(values: s.trend, color: Colors.white, width: 84, height: 28),
-        ]),
-        if (onStatus != null) ...[
-          const SizedBox(height: Space.sm),
-          Row(children: [
-            Expanded(
-              child: _HeroTile(
-                label: type.side == TxnSide.purchase ? 'To pay' : 'Unpaid',
-                amount: s.unpaid,
-                count: s.unpaidCount,
-                onTap: () => onStatus!(StatusFilter.unpaid),
-              ),
-            ),
-            const SizedBox(width: Space.md),
-            Expanded(
-              child: _HeroTile(
-                label: 'Overdue',
-                amount: s.overdue,
-                count: s.overdueCount,
-                alert: s.overdueCount > 0,
-                onTap: () => onStatus!(StatusFilter.overdue),
-              ),
-            ),
-          ]),
-        ],
-      ]),
-    );
-  }
-}
-
-class _HeroTile extends StatelessWidget {
-  const _HeroTile({required this.label, required this.amount, required this.count, required this.onTap, this.alert = false});
-  final String label;
-  final double amount;
-  final int count;
-  final bool alert;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Pressable(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 6),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(Radii.md),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
-          ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              if (alert) ...[
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: const BoxDecoration(color: AppColors.warning, shape: BoxShape.circle),
-                ),
-                const SizedBox(width: 6),
-              ],
-              Expanded(
-                child: Text('$label · $count',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600)),
-              ),
-              const Icon(Icons.chevron_right_rounded, size: 16, color: Colors.white70),
-            ]),
-            const SizedBox(height: 2),
-            MoneyText(inr(amount), size: 17, color: Colors.white),
-          ]),
+    String count(int n) => '$n ${n == 1 ? noun : '${noun}s'}';
+    return FigureStrip([
+      Figure(
+        label: _heroLabel(type),
+        value: inr(s.thisMonth),
+        note: s.thisMonthCount == 0 ? 'None yet' : count(s.thisMonthCount),
+        trailing: DeltaChip(s.delta, goodWhenUp: type.side != TxnSide.purchase),
+      ),
+      if (onStatus != null) ...[
+        Figure(
+          label: type.side == TxnSide.purchase ? 'To pay' : 'Unpaid',
+          value: inr(s.unpaid),
+          note: count(s.unpaidCount),
+          onTap: () => onStatus!(StatusFilter.unpaid),
         ),
-      );
+        Figure(
+          label: 'Overdue',
+          value: inr(s.overdue),
+          note: count(s.overdueCount),
+          color: s.overdueCount > 0 ? AppColors.negative : null,
+          onTap: () => onStatus!(StatusFilter.overdue),
+        ),
+      ],
+    ]);
+  }
 }

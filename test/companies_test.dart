@@ -224,7 +224,7 @@ void main() {
     await tester.tap(find.descendant(of: bar, matching: find.text('More')));
     await tester.pumpAndSettle();
     expect(find.text('Switch company'), findsOneWidget);
-    expect(find.text('1 company · add or open another'), findsOneWidget);
+    expect(find.text('1 company, add or open another'), findsOneWidget);
 
     await tester.tap(find.text('Switch company'));
     await tester.pumpAndSettle();

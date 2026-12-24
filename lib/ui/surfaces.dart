@@ -53,8 +53,9 @@ class Panel extends StatelessWidget {
   }
 }
 
-/// Big gradient card for the most important figure on a screen.
-/// Draws subtle decorative circles for depth.
+/// Solid colour card for a money-state figure (a party's balance, a
+/// payment's amount). Kept flat: one solid fill, a neutral lift, no
+/// decoration. Children get white text and icons.
 class HeroCard extends StatelessWidget {
   const HeroCard({
     super.key,
@@ -71,12 +72,12 @@ class HeroCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final r = BorderRadius.circular(Radii.xl);
+    final r = BorderRadius.circular(Radii.lg);
     return Container(
       decoration: BoxDecoration(
         gradient: gradient,
         borderRadius: r,
-        boxShadow: Elevations.glow(AppColors.brand),
+        boxShadow: Elevations.e1(Theme.of(context).brightness),
       ),
       child: ClipRRect(
         borderRadius: r,
@@ -84,20 +85,15 @@ class HeroCard extends StatelessWidget {
           type: MaterialType.transparency,
           child: InkWell(
             onTap: onTap,
-            child: Stack(
-              children: [
-                Positioned.fill(child: CustomPaint(painter: _OrbsPainter())),
-                Padding(
-                  padding: padding,
-                  child: DefaultTextStyle.merge(
-                    style: const TextStyle(color: Colors.white),
-                    child: IconTheme.merge(
-                      data: const IconThemeData(color: Colors.white),
-                      child: child,
-                    ),
-                  ),
+            child: Padding(
+              padding: padding,
+              child: DefaultTextStyle.merge(
+                style: const TextStyle(color: Colors.white),
+                child: IconTheme.merge(
+                  data: const IconThemeData(color: Colors.white),
+                  child: child,
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -106,22 +102,110 @@ class HeroCard extends StatelessWidget {
   }
 }
 
-class _OrbsPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()..color = Colors.white.withValues(alpha: 0.07);
-    canvas.drawCircle(Offset(size.width * 0.92, size.height * 0.05), size.height * 0.75, p);
-    p.color = Colors.white.withValues(alpha: 0.05);
-    canvas.drawCircle(Offset(size.width * 0.72, size.height * 1.15), size.height * 0.6, p);
-    final ring = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
-      ..color = Colors.white.withValues(alpha: 0.09);
-    canvas.drawCircle(Offset(size.width * 0.12, -size.height * 0.2), size.height * 0.7, ring);
-  }
+/// One figure in a [FigureStrip].
+class Figure {
+  const Figure({
+    required this.label,
+    required this.value,
+    this.note,
+    this.color,
+    this.onTap,
+    this.trailing,
+    this.valueKey,
+  });
+
+  final String label;
+
+  /// Already formatted, e.g. "₹1,24,500.00".
+  final String value;
+
+  /// A short line under the value, e.g. "3 invoices".
+  final String? note;
+
+  /// Colour for the value, for a money state (overdue, a loss).
+  final Color? color;
+
+  /// Makes the cell a link; a chevron shows beside the label.
+  final VoidCallback? onTap;
+
+  /// Something small beside the label, e.g. a change against last month.
+  final Widget? trailing;
+  final Key? valueKey;
+}
+
+/// A screen's key figures in one neutral panel, side by side and split by
+/// hairlines. The first figure is the lead and reads larger. On a narrow
+/// screen the lead takes the full width and the rest share a row under it.
+/// Use instead of a coloured banner, so the list or table under it leads.
+class FigureStrip extends StatelessWidget {
+  const FigureStrip(this.figures, {super.key, this.narrowBelow = 560});
+  final List<Figure> figures;
+  final double narrowBelow;
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  Widget build(BuildContext context) {
+    final line = Container(color: context.line);
+    return Panel(
+      padding: EdgeInsets.zero,
+      child: LayoutBuilder(builder: (context, c) {
+        final cells = [for (final (i, f) in figures.indexed) _FigureCell(f, lead: i == 0)];
+        Widget row(List<Widget> xs) => IntrinsicHeight(
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                for (final (i, x) in xs.indexed) ...[
+                  if (i > 0) SizedBox(width: 1, child: line),
+                  Expanded(child: x),
+                ],
+              ]),
+            );
+        if (c.maxWidth >= narrowBelow || cells.length == 1) return row(cells);
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          cells.first,
+          SizedBox(height: 1, child: line),
+          row(cells.sublist(1)),
+        ]);
+      }),
+    );
+  }
+}
+
+class _FigureCell extends StatelessWidget {
+  const _FigureCell(this.f, {required this.lead});
+  final Figure f;
+  final bool lead;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = context.cs.onSurfaceVariant;
+    final body = Padding(
+      padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.md, Space.md),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Row(children: [
+          Flexible(
+            child: Text(f.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.tt.bodySmall?.copyWith(color: muted, fontWeight: FontWeight.w500)),
+          ),
+          if (f.onTap != null) Icon(Icons.chevron_right_rounded, size: 16, color: muted),
+          if (f.trailing != null) ...[const Spacer(), f.trailing!],
+        ]),
+        const SizedBox(height: 2),
+        // Scales down rather than cutting off digits in a narrow cell.
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: MoneyText(f.value, key: f.valueKey, size: lead ? 24 : 18, color: f.color, weight: FontWeight.w700),
+        ),
+        if (f.note != null)
+          Text(f.note!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.tt.bodySmall?.copyWith(color: muted)),
+      ]),
+    );
+    if (f.onTap == null) return body;
+    return Material(type: MaterialType.transparency, child: InkWell(onTap: f.onTap, child: body));
+  }
 }
 
 /// Section heading with an optional action ("See all").
@@ -204,7 +288,7 @@ class Badge2 extends StatelessWidget {
           if (icon != null) ...[Icon(icon, size: 12, color: fg), const SizedBox(width: 4)],
           Text(label,
               style: TextStyle(
-                  color: fg, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.2, height: 1.3)),
+                  color: fg, fontSize: 12, fontWeight: FontWeight.w600, height: 1.3)),
         ],
       ),
     );
@@ -316,7 +400,7 @@ class DeltaChip extends StatelessWidget {
         Icon(up ? Icons.trending_up_rounded : Icons.trending_down_rounded, size: 13, color: color),
         const SizedBox(width: 3),
         Text('${up ? '+' : ''}${p.toStringAsFixed(p.abs() >= 100 ? 0 : 1)}%',
-            style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700)),
+            style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700)),
       ]),
     );
   }

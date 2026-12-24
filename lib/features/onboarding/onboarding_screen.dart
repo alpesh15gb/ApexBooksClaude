@@ -430,7 +430,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     final gstHelp = gstin.isEmpty
         ? 'Optional. Your state fills in from a valid GSTIN'
         : _gstinValid
-        ? 'Valid GSTIN${state == null ? '' : ' · ${state.name}'}'
+        ? 'Valid GSTIN${state == null ? '' : ' for ${state.name}'}'
         : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

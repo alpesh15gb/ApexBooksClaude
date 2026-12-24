@@ -136,7 +136,7 @@ class _PaletteState extends ConsumerState<_Palette> {
       return _Cmd(
         group: 'Parties',
         title: p.name,
-        subtitle: [if (p.phone.isNotEmpty) p.phone, if (p.gstin.isNotEmpty) p.gstin].join('  ·  '),
+        subtitle: [if (p.phone.isNotEmpty) p.phone, if (p.gstin.isNotEmpty) p.gstin].join(', '),
         icon: Icons.person_rounded,
         color: AppColors.sky,
         trailing: bal.abs() < 0.01 ? null : '${bal > 0 ? 'Collect' : 'Pay'} ${inr(bal.abs())}',
@@ -146,7 +146,7 @@ class _PaletteState extends ConsumerState<_Palette> {
     out.addAll(snap.items.where((i) => hit(i.name) || hit(i.code) || hit(i.hsn)).take(6).map((i) => _Cmd(
           group: 'Items',
           title: i.name,
-          subtitle: [if (i.code.isNotEmpty) i.code, if (i.hsn.isNotEmpty) 'HSN ${i.hsn}'].join('  ·  '),
+          subtitle: [if (i.code.isNotEmpty) i.code, if (i.hsn.isNotEmpty) 'HSN ${i.hsn}'].join(', '),
           icon: Icons.inventory_2_rounded,
           color: AppColors.violet,
           trailing: inr(i.salePrice),
@@ -164,7 +164,7 @@ class _PaletteState extends ConsumerState<_Palette> {
     return _Cmd(
       group: group,
       title: '${type.shortLabel} ${docNumber(t)}',
-      subtitle: [if (t.partyName.isNotEmpty) t.partyName, dateFmt(t.date)].join('  ·  '),
+      subtitle: [if (t.partyName.isNotEmpty) t.partyName, dateFmt(t.date)].join(', '),
       icon: iconFor(type),
       color: colorFor(type),
       trailing: inr(t.total),
@@ -208,8 +208,8 @@ class _PaletteState extends ConsumerState<_Palette> {
         lastGroup = c.group;
         rows.add(Padding(
           padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.xs),
-          child: Text(c.group.toUpperCase(),
-              style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant, letterSpacing: 0.8)),
+          child: Text(c.group,
+              style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant)),
         ));
       }
       final sel = i == _sel;

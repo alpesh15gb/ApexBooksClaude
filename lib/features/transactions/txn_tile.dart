@@ -77,11 +77,10 @@ class TxnTile extends StatelessWidget {
       if (showType) type.shortLabel,
       if (number.isNotEmpty) number,
       dateFmt(txn.date),
-    ].join(' · ');
+    ].join(', ');
     final showDue = hasDue(type) && due > 0.009 && txn.status == 'active' && due < txn.total - 0.009;
     final row = ListRow(
       onTap: onTap ?? () => openTxn(context, txn),
-      leading: IconBadge(iconFor(type), color: cancelled ? AppColors.muted : colorFor(type), size: 42),
       title: txnTitle(txn, snapshot),
       subtitle: subtitle,
       trailing: Text(
@@ -149,13 +148,10 @@ class PhoneTxnRow extends StatelessWidget {
         if (showType) type.shortLabel,
         if (number.isNotEmpty) number,
         dateFmt(txn.date),
-      ].join(' · '),
+      ].join(', '),
       amount: inr(txn.total),
       amountColor: cancelled ? context.cs.onSurfaceVariant : null,
       status: docChip(status),
-      leading: showType
-          ? IconBadge(iconFor(type), color: cancelled ? AppColors.muted : colorFor(type), size: 38)
-          : null,
       onTap: onTap ?? () => openTxn(context, txn),
       onLongPress: onLongPress,
     );

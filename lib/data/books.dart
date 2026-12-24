@@ -373,7 +373,7 @@ List<LedgerEntry> accountStatement(Account account, List<Txn> txns,
     final d = accountDelta(t, account.id);
     if (d == 0) continue;
     final type = typeOf(t);
-    final who = t.partyName.isNotEmpty ? ' · ${t.partyName}' : (t.category.isNotEmpty ? ' · ${t.category}' : '');
+    final who = t.partyName.isNotEmpty ? ', ${t.partyName}' : (t.category.isNotEmpty ? ', ${t.category}' : '');
     final e = LedgerEntry(
         date: t.date,
         label: '${type.shortLabel} ${docNumber(t)}$who'.trim(),

@@ -20,44 +20,20 @@ Color balanceColor(BuildContext context, double balance) {
   return context.cs.onSurfaceVariant;
 }
 
-/// Gradient for a balance hero: emerald, rose or the brand gradient.
+/// Fill for a balance card: deep green when they owe you, deep red when
+/// you owe them, brand when settled. Solid, no gradient.
 Gradient balanceGradient(double balance) {
-  if (balance > 0.009) {
-    return const LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [Color(0xFF047857), Color(0xFF059669), Color(0xFF0D9488)],
-    );
-  }
-  if (balance < -0.009) {
-    return const LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [Color(0xFFBE123C), Color(0xFFE11D48), Color(0xFFDB2777)],
-    );
-  }
+  if (balance > 0.009) return AppGradients.tint(const Color(0xFF047857));
+  if (balance < -0.009) return AppGradients.tint(const Color(0xFFBE123C));
   return AppGradients.brand;
 }
 
-/// Gradient for an account card. Cash is green; banks rotate through the
-/// brand colours by position.
+/// Fill for an account card. Cash is green; banks rotate through a few
+/// deep solid colours by position.
 Gradient accountGradient(Account a, int index) {
-  if (a.kind == 'cash') {
-    return const LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [Color(0xFF065F46), Color(0xFF059669), Color(0xFF34D399)],
-      stops: [0, 0.65, 1],
-    );
-  }
-  const sets = [
-    [Color(0xFF312E81), Color(0xFF4F46E5), Color(0xFF7C3AED)],
-    [Color(0xFF0C4A6E), Color(0xFF0284C7), Color(0xFF06B6D4)],
-    [Color(0xFF4C1D95), Color(0xFF7C3AED), Color(0xFFDB2777)],
-    [Color(0xFF134E4A), Color(0xFF0D9488), Color(0xFF0284C7)],
-  ];
-  final c = sets[index % sets.length];
-  return LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: c, stops: const [0, 0.6, 1]);
+  if (a.kind == 'cash') return AppGradients.tint(const Color(0xFF065F46));
+  const sets = [Color(0xFF3730A3), Color(0xFF075985), Color(0xFF115E59), Color(0xFF334155)];
+  return AppGradients.tint(sets[index % sets.length]);
 }
 
 IconData accountIcon(Account a) =>
@@ -69,7 +45,7 @@ String accountCaption(Account a) {
     if (a.bankName.isNotEmpty) a.bankName,
     if (a.accountNumber.isNotEmpty) 'A/c ${maskAccount(a.accountNumber)}',
   ];
-  return parts.isEmpty ? 'Bank account' : parts.join(' · ');
+  return parts.isEmpty ? 'Bank account' : parts.join(', ');
 }
 
 /// Gradient card for a cash or bank account with its balance.

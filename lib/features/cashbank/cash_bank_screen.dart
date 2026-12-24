@@ -90,7 +90,7 @@ class CashBankScreen extends ConsumerWidget {
                         builder: (_, v) => MoneyText(v, size: 32, color: Colors.white),
                       ),
                       const SizedBox(height: Space.sm),
-                      Text('Cash ${inr(cash)}  ·  Bank ${inr(total - cash)}',
+                      Text('Cash ${inr(cash)}, Bank ${inr(total - cash)}',
                           style: context.tt.bodySmall?.copyWith(color: Colors.white.withValues(alpha: 0.85))),
                       const SizedBox(height: Space.xs),
                       Text(
@@ -410,11 +410,11 @@ class _CashBankPhone extends ConsumerWidget {
     final title = isTransfer
         ? '${from?.name ?? 'Account'} to ${to?.name ?? 'Account'}'
         : party?.name ?? [t.partyName, t.category, t.notes, type.label].firstWhere((v) => v.isNotEmpty);
-    final where = isTransfer ? 'Transfer' : '${type.label} · ${from?.name ?? ''}';
+    final where = isTransfer ? 'Transfer' : '${type.label}, ${from?.name ?? ''}';
     final color = isTransfer ? null : (delta >= 0 ? AppColors.positive : AppColors.negative);
     return PhoneListRow(
       title: title,
-      subtitle: '$where · ${dateFmt(t.date)}',
+      subtitle: '$where, ${dateFmt(t.date)}',
       leading: IconBadge(
         isTransfer
             ? Icons.swap_horiz_rounded
@@ -447,7 +447,7 @@ class _MovementRow extends StatelessWidget {
     final title = isTransfer
         ? '${from?.name ?? 'Account'} → ${to?.name ?? 'Account'}'
         : party?.name ?? [t.partyName, t.category, t.notes, type.label].firstWhere((v) => v.isNotEmpty);
-    final where = isTransfer ? 'Transfer' : '${type.label} · ${from?.name ?? ''}';
+    final where = isTransfer ? 'Transfer' : '${type.label}, ${from?.name ?? ''}';
     final color = isTransfer
         ? context.cs.onSurface
         : delta >= 0
@@ -456,7 +456,7 @@ class _MovementRow extends StatelessWidget {
     return ListRow(
       dense: true,
       title: title,
-      subtitle: '$where · ${dateFmt(t.date)}',
+      subtitle: '$where, ${dateFmt(t.date)}',
       leading: IconBadge(
         isTransfer
             ? Icons.swap_horiz_rounded

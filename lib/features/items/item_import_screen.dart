@@ -201,7 +201,7 @@ class _ItemImportScreenState extends ConsumerState<ItemImportScreen> {
                       if (i.taxRate.present) 'GST ${qtyFmt(i.taxRate.value)}%',
                       if (i.openingStock.present) 'Stock ${qtyFmt(i.openingStock.value)}',
                       if (!r.isNew) _update ? 'Will be updated' : 'Skipped',
-                    ].join(' · '),
+                    ].join(', '),
               style: context.tt.bodySmall?.copyWith(color: wrong ? AppColors.negative : null),
             ),
           ]),

@@ -42,7 +42,7 @@ class UnsavedDocs extends ConsumerWidget {
       if (d.party.isNotEmpty) d.party,
       if (n > 0) '$n ${n == 1 ? 'item' : 'items'}',
       TimeOfDay.fromDateTime(d.at).format(context),
-    ].join(' · ');
+    ].join(', ');
     return Row(children: [
       const Icon(Icons.edit_note_rounded, color: AppColors.warning),
       const SizedBox(width: Space.sm),

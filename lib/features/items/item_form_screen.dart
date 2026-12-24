@@ -361,7 +361,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                       ListRow(
                         dense: true,
                         leading: IconBadge(Icons.auto_awesome_rounded, color: AppColors.violet, size: 30),
-                        title: '${h.$1} · ${h.$2}',
+                        title: '${h.$1}, ${h.$2}',
                         subtitle: _hsnHint(h.$3),
                         trailing: Text('Use ${rateLabel(h.$3)}',
                             style: context.tt.labelLarge?.copyWith(color: context.cs.primary)),
@@ -612,7 +612,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
               minTileHeight: kTapTarget + 8,
               contentPadding: const EdgeInsets.symmetric(horizontal: kPhonePad),
               leading: Icon(Icons.auto_awesome_rounded, color: AppColors.violet, size: 20),
-              title: Text('${h.$1} · ${h.$2}', maxLines: 2, overflow: TextOverflow.ellipsis),
+              title: Text('${h.$1}, ${h.$2}', maxLines: 2, overflow: TextOverflow.ellipsis),
               subtitle: Text(_hsnHint(h.$3)),
               trailing: Text('Use ${rateLabel(h.$3)}',
                   style: context.tt.labelLarge?.copyWith(color: context.cs.primary)),

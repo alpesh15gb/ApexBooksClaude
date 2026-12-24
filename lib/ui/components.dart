@@ -372,7 +372,7 @@ class StatCard extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Row(children: [
-              if (icon != null) ...[IconBadge(icon!, color: c, size: 32), const SizedBox(width: 10)],
+              if (icon != null) ...[Icon(icon!, color: c, size: 18), const SizedBox(width: 8)],
               Expanded(
                 child: Text(label,
                     maxLines: 1,

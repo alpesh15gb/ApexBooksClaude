@@ -115,7 +115,7 @@ class _LineEditorState extends State<_LineEditor> {
                   ActionChip(
                     key: ValueKey('past-rate-$i'),
                     materialTapTargetSize: MaterialTapTargetSize.padded,
-                    label: Text('${inr(r.rateFor(l))} · ${dateFmt(r.date)}'),
+                    label: Text('${inr(r.rateFor(l))}, ${dateFmt(r.date)}'),
                     onPressed: () => _edit(() => _setRate(r.rateFor(l))),
                   ),
               ]),

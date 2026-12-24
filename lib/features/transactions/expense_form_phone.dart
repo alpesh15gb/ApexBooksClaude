@@ -354,7 +354,7 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
       FieldTile(
         key: const Key('payment-account'),
         label: title,
-        value: _unpaid ? 'Not paid yet' : '${account.name}${account.kind == 'cash' ? '' : ' · $_mode'}',
+        value: _unpaid ? 'Not paid yet' : '${account.name}${account.kind == 'cash' ? '' : ', $_mode'}',
         caption: _unpaid ? 'Shows as owed to the supplier until you record a payment' : null,
         onTap: () async {
           final id = await showChoiceSheet<int>(context,

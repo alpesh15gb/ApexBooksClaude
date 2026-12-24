@@ -530,7 +530,7 @@ class ReportTable extends StatelessWidget {
   Widget _line(BuildContext context, List<String> cells, {bool head = false, bool foot = false}) {
     final base = head
         ? context.tt.labelSmall?.copyWith(
-            letterSpacing: 0.4, fontWeight: FontWeight.w700, color: context.cs.onSurfaceVariant)
+            fontWeight: FontWeight.w600, color: context.cs.onSurfaceVariant)
         : context.tt.bodyMedium?.copyWith(
             fontSize: 13,
             fontWeight: foot ? FontWeight.w800 : FontWeight.w500,
@@ -552,7 +552,7 @@ class ReportTable extends StatelessWidget {
   }
 
   Widget _cell(String s, TextStyle? base, bool numeric, bool head, bool first) {
-    final text = head ? s.toUpperCase() : s;
+    final text = s;
     if (!head && first && text.contains('\n')) {
       final parts = text.split('\n');
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

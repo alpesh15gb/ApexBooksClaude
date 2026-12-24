@@ -152,7 +152,7 @@ class _Side extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('${typeOf(t).shortLabel} ${docNumber(t)}${isDeleted(t) ? ' (deleted)' : ''}',
                       style: context.tt.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
-                  Text([if (t.partyName.isNotEmpty) t.partyName, dateFmt(t.date)].join(' · '), style: muted),
+                  Text([if (t.partyName.isNotEmpty) t.partyName, dateFmt(t.date)].join(', '), style: muted),
                 ]),
               ),
               const SizedBox(width: Space.sm),

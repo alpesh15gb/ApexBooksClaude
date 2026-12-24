@@ -85,7 +85,7 @@ class _SavedSheet extends ConsumerWidget {
               t.partyName.isEmpty ? type.cashName : t.partyName,
               inr(t.total),
               if (hasDue(type)) due > 0.009 ? '${inr(due)} due' : 'paid in full',
-            ].join(' · '),
+            ].join(', '),
             textAlign: TextAlign.center,
             style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant),
           ),

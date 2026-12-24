@@ -414,8 +414,7 @@ class _LinesEditorState extends State<LinesEditor> {
   Widget _hCell(BuildContext context, double? width, String label,
       {Widget? sub, TextAlign align = TextAlign.left, bool last = false}) {
     final style = context.tt.labelSmall?.copyWith(
-      fontWeight: FontWeight.w800,
-      letterSpacing: 0.7,
+      fontWeight: FontWeight.w700,
       color: context.cs.onSurfaceVariant,
     );
     final child = Container(
@@ -423,11 +422,11 @@ class _LinesEditorState extends State<LinesEditor> {
       padding: const EdgeInsets.symmetric(horizontal: Space.sm),
       alignment: align == TextAlign.right ? Alignment.centerRight : Alignment.centerLeft,
       child: sub == null
-          ? Text(label.toUpperCase(), style: style, textAlign: align)
+          ? Text(label, style: style, textAlign: align)
           : Column(
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [Text(label.toUpperCase(), style: style, textAlign: TextAlign.center), sub],
+              children: [Text(label, style: style, textAlign: TextAlign.center), sub],
             ),
     );
     return width == null ? Expanded(child: child) : SizedBox(width: width, child: child);
@@ -435,8 +434,7 @@ class _LinesEditorState extends State<LinesEditor> {
 
   Widget _splitHeader(BuildContext context, String label, double w1, double w2, String a, String b) {
     final style = context.tt.labelSmall?.copyWith(
-      fontWeight: FontWeight.w800,
-      letterSpacing: 0.7,
+      fontWeight: FontWeight.w700,
       color: context.cs.onSurfaceVariant,
     );
     final subStyle = context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant, fontSize: 10.5);
@@ -445,7 +443,7 @@ class _LinesEditorState extends State<LinesEditor> {
       decoration: _cellBorder(context),
       child: Column(
         children: [
-          Expanded(child: Center(child: Text(label.toUpperCase(), style: style))),
+          Expanded(child: Center(child: Text(label, style: style))),
           Container(height: 1, color: context.line),
           Expanded(
             child: Row(children: [
@@ -495,8 +493,8 @@ class _LinesEditorState extends State<LinesEditor> {
             ),
           ),
           if (_disc && !_showDiscAmt) _hCell(context, _wDiscPct, 'Disc %'),
-          if (_disc && _showDiscAmt) _splitHeader(context, 'Discount', _wDiscPct, _wDiscAmt, '%', 'AMOUNT'),
-          if (_tax && _showTaxAmt) _splitHeader(context, 'Tax', _wTaxPct, _wTaxAmt, '%', 'AMOUNT'),
+          if (_disc && _showDiscAmt) _splitHeader(context, 'Discount', _wDiscPct, _wDiscAmt, '%', 'Amount'),
+          if (_tax && _showTaxAmt) _splitHeader(context, 'Tax', _wTaxPct, _wTaxAmt, '%', 'Amount'),
           if (_tax && !_showTaxAmt) _hCell(context, _wTaxPct, 'Tax'),
           _hCell(context, _wAmount, 'Amount', align: TextAlign.right),
           SizedBox(width: _wDel, child: Center(child: _columnButton(context))),
@@ -1140,9 +1138,9 @@ class _LinesEditorState extends State<LinesEditor> {
         children: [
           Row(
             children: [
-              Text(widget.useItems ? 'ITEMS' : 'PARTICULARS',
+              Text(widget.useItems ? 'Items' : 'Particulars',
                   style: context.tt.labelSmall?.copyWith(
-                      letterSpacing: 0.8, color: context.cs.onSurfaceVariant, fontWeight: FontWeight.w800)),
+                      color: context.cs.onSurfaceVariant, fontWeight: FontWeight.w700)),
               const Spacer(),
               if (widget.gst) SizedBox(
                 width: 130,
@@ -1195,7 +1193,7 @@ class _LinesEditorState extends State<LinesEditor> {
             const Divider(height: Space.xl),
             Row(
               children: [
-                Text('${shown.length} ${shown.length == 1 ? 'row' : 'rows'} · Qty ${qtyFmt(qty)}',
+                Text('${shown.length} ${shown.length == 1 ? 'row' : 'rows'}, Qty ${qtyFmt(qty)}',
                     style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
                 const Spacer(),
                 Text(inr(round2(amount)),
@@ -1297,7 +1295,7 @@ class _OptionsView extends StatelessWidget {
                                     if (gst && item.hsn.isNotEmpty) 'HSN ${item.hsn}',
                                     if (item.itemType == 'product')
                                       'Stock ${qtyFmt(stock[item.id] ?? 0)} ${item.unit}',
-                                  ].join(' · '),
+                                  ].join(', '),
                                   style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant),
                                 ),
                               ],
@@ -1389,7 +1387,7 @@ class _LineCard extends StatelessWidget {
                         '${qtyFmt(line.qty)}${line.unit.isEmpty ? '' : ' ${line.unit}'} × ${inr(line.rate)}',
                         if (line.discountPercent > 0) '−${numInput(round2(line.discountPercent))}%',
                         if (line.taxRate > 0) 'GST ${rateLabel(line.taxRate)}',
-                      ].join(' · '),
+                      ].join(', '),
                       style: muted,
                     ),
                   ],

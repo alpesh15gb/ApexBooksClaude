@@ -221,16 +221,15 @@ class PhoneGroupHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final style = context.tt.labelSmall?.copyWith(
       color: context.cs.onSurfaceVariant,
-      letterSpacing: 0.6,
-      fontWeight: FontWeight.w700,
-      fontSize: 11.5,
+      fontWeight: FontWeight.w600,
+      fontSize: 12.5,
     );
     return Container(
       color: context.cs.surfaceContainerLow,
       padding: const EdgeInsets.fromLTRB(kPhonePad, 8, kPhonePad, 8),
       child: Row(
         children: [
-          Expanded(child: Text(label.toUpperCase(), style: style)),
+          Expanded(child: Text(label, style: style)),
           if (trailing != null) Text(trailing!, style: style?.copyWith(fontFeatures: tabular)),
         ],
       ),
@@ -811,11 +810,10 @@ class FormSection extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        (title ?? '').toUpperCase(),
+                        title ?? '',
                         style: context.tt.labelSmall?.copyWith(
                           color: context.cs.onSurfaceVariant,
-                          letterSpacing: 0.7,
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
@@ -1387,7 +1385,10 @@ class MenuRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final lead = leading ?? (icon == null ? null : IconBadge(icon!, color: color ?? AppColors.brand, size: 36));
+    final lead = leading ??
+        (icon == null
+            ? null
+            : SizedBox(width: 28, child: Icon(icon!, size: 22, color: color ?? context.cs.onSurfaceVariant)));
     return Material(
       type: MaterialType.transparency,
       child: InkWell(

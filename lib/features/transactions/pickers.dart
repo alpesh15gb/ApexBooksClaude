@@ -117,7 +117,7 @@ class _PartyPickerSheetState extends ConsumerState<_PartyPickerSheet> {
         Widget row(Party p) => ListRow(
               leading: InitialsAvatar(p.name),
               title: p.name,
-              subtitle: [if (p.phone.isNotEmpty) p.phone, if (p.gstin.isNotEmpty) p.gstin].join(' · '),
+              subtitle: [if (p.phone.isNotEmpty) p.phone, if (p.gstin.isNotEmpty) p.gstin].join(', '),
               trailing: BalanceText(s.partyBalance[p.id] ?? 0),
               onTap: () => Navigator.pop(context, PartyPick.party(p.id)),
             );
@@ -305,7 +305,7 @@ class _ItemPickerSheetState extends ConsumerState<_ItemPickerSheet> {
               inr(price),
               if (widget.gst) 'GST ${rateLabel(i.taxRate)}',
               if (i.itemType == 'product') 'Stock ${qtyFmt(stock)} ${i.unit}',
-            ].join(' · '),
+            ].join(', '),
             // The quantity buttons need the room; the stock is in the line above.
             badge: out && sale && qty == 0 ? const Badge2('Out of stock', color: AppColors.warning) : null,
             onTap: () => _set(i.id, qty + 1),

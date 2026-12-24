@@ -106,7 +106,7 @@ class _OlderCopiesScreenState extends ConsumerState<OlderCopiesScreen> {
                 (
                   at: c.at,
                   title: c.replaced ? 'Set aside when two devices had changes' : 'Saved to your account',
-                  subtitle: c.device.isEmpty ? _when(c.at) : '${_when(c.at)} · from ${c.device}',
+                  subtitle: c.device.isEmpty ? _when(c.at) : '${_when(c.at)}, from ${c.device}',
                   icon: c.replaced ? Icons.call_split_rounded : Icons.cloud_done_rounded,
                   read: () => sync.readOlderCopy(c),
                 ),
@@ -124,7 +124,7 @@ class _OlderCopiesScreenState extends ConsumerState<OlderCopiesScreen> {
   _Copy _local(SafetyCopies copies, SafetyCopy c) => (
         at: c.at,
         title: c.reason,
-        subtitle: '${_when(c.at)} · ${summaryLabel(c.summary)}',
+        subtitle: '${_when(c.at)}, ${summaryLabel(c.summary)}',
         icon: Icons.history_rounded,
         read: () => copies.read(c),
       );

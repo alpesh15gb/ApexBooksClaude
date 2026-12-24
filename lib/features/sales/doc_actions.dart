@@ -275,7 +275,7 @@ Future<void> showDocQuickActions(BuildContext context, WidgetRef ref, Txn txn, d
     title: [
       txn.partyName.isEmpty ? type.shortLabel : txn.partyName,
       if (number.isNotEmpty) number,
-    ].join(' · '),
+    ].join(', '),
     actions: [
       if (canShare)
         SheetAction(Icons.chat_rounded, 'Share on WhatsApp', () => withDoc((d) => whatsAppDoc(context, ref, d)),

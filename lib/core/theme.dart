@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 /// ApexBooks design system.
 ///
-/// Brand: indigo to violet gradient, teal accent, emerald / rose / amber for
+/// Brand: one solid indigo, teal accent, emerald / rose / amber for
 /// money states, slate neutrals. Type is Inter (bundled, OFL licence) with
 /// tabular figures for amounts. Light and dark modes share one set of tokens.
 /// See docs/REDESIGN.md for usage rules.
@@ -47,25 +47,16 @@ class AppColors {
   ];
 }
 
+/// Fills for the few surfaces that carry colour (primary buttons, the
+/// selected state, a money-state panel). They are solid on purpose: no
+/// two-hue gradients anywhere in the app. They stay `Gradient`s only so the
+/// `BoxDecoration(gradient: ...)` call sites keep working.
 class AppGradients {
-  static const brand = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [Color(0xFF4338CA), Color(0xFF6D28D9), Color(0xFF9333EA)],
-    stops: [0, 0.6, 1],
-  );
+  static const brand = LinearGradient(colors: [AppColors.brand, AppColors.brand]);
 
-  static const brandSoft = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
-  );
+  static const brandSoft = LinearGradient(colors: [AppColors.brand, AppColors.brand]);
 
-  static LinearGradient tint(Color c) => LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [c, Color.lerp(c, Colors.black, 0.18)!],
-      );
+  static LinearGradient tint(Color c) => LinearGradient(colors: [c, c]);
 }
 
 /// Spacing scale (4-pt grid).
@@ -108,8 +99,12 @@ class Elevations {
           BoxShadow(color: Color(0x1A0F172A), blurRadius: 28, offset: Offset(0, 14)),
         ];
 
-  static List<BoxShadow> glow(Color c) => [
-        BoxShadow(color: c.withValues(alpha: 0.35), blurRadius: 24, offset: const Offset(0, 10)),
+  /// Lift for a coloured surface (a primary button, a selected tile).
+  /// Neutral on purpose: a coloured glow under a button reads as decoration.
+  /// The colour argument is kept so call sites don't change.
+  static List<BoxShadow> glow(Color c) => const [
+        BoxShadow(color: Color(0x140F172A), blurRadius: 2, offset: Offset(0, 1)),
+        BoxShadow(color: Color(0x0F0F172A), blurRadius: 8, offset: Offset(0, 3)),
       ];
 }
 
@@ -220,7 +215,7 @@ class AppTheme {
       bodySmall: s(12.5, FontWeight.w400, h: 1.4, c: cs.onSurfaceVariant),
       labelLarge: s(14, FontWeight.w600, ls: 0.1),
       labelMedium: s(12.5, FontWeight.w600, ls: 0.1),
-      labelSmall: s(11, FontWeight.w600, ls: 0.4),
+      labelSmall: s(12, FontWeight.w600),
     );
   }
 

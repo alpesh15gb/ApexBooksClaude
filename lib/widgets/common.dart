@@ -302,15 +302,11 @@ class InitialsAvatar extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [color.withValues(alpha: 0.22), color.withValues(alpha: 0.10)],
-        ),
+        color: color.withValues(alpha: 0.16),
       ),
       child: Text(initials,
           style: TextStyle(
-              color: color, fontWeight: FontWeight.w700, fontSize: radius * 0.72, letterSpacing: 0.3)),
+              color: color, fontWeight: FontWeight.w700, fontSize: radius * 0.72)),
     );
   }
 }

@@ -51,7 +51,7 @@ class TaxedDocsScreen extends ConsumerWidget {
                     return ListRow(
                       leading: IconBadge(iconFor(typeOf(t)), color: colorFor(typeOf(t)), size: 38),
                       title: t.partyName.isEmpty ? typeOf(t).cashName : t.partyName,
-                      subtitle: 'GST ${inr(t.cgst + t.sgst + t.igst)} · ${docNumber(t)} · ${dateFmt(t.date)}',
+                      subtitle: 'GST ${inr(t.cgst + t.sgst + t.igst)}, ${docNumber(t)}, ${dateFmt(t.date)}',
                       trailing: inr(t.total),
                       onTap: () => openTxn(context, t),
                     );

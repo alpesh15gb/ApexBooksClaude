@@ -54,7 +54,7 @@ void main() {
     await tester.enterText(field('Business name *'), 'Shree Traders');
     await tester.enterText(field('GSTIN'), '27AAPFU0939F1ZV');
     await tester.pumpAndSettle();
-    expect(find.text('Valid GSTIN · Maharashtra'), findsOneWidget);
+    expect(find.text('Valid GSTIN for Maharashtra'), findsOneWidget);
     await tapText(tester, 'Retail');
     await tapText(tester, 'Continue');
 

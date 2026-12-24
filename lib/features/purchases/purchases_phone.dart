@@ -40,7 +40,7 @@ String purchaseSubtitle(Txn t) {
     if (t.refNo.isNotEmpty && t.number != 0 && takesBill(t)) 'Bill ${t.refNo}',
     if (type == TxnType.expense || type == TxnType.paymentOut)
       if (!isUnpaidExpense(t) && t.paymentMode.isNotEmpty) t.paymentMode,
-  ].join(' · ');
+  ].join(', ');
 }
 
 /// One purchase, payment out or expense in a phone list. Long-press opens
@@ -61,7 +61,7 @@ class PurchasePhoneRow extends ConsumerWidget {
     return PhoneListRow(
       key: ValueKey('purchase-row-${txn.id}'),
       title: purchaseTitle(txn),
-      subtitle: [if (sub.isNotEmpty) sub, if (files > 0) '$files ${files == 1 ? 'file' : 'files'}'].join(' · '),
+      subtitle: [if (sub.isNotEmpty) sub, if (files > 0) '$files ${files == 1 ? 'file' : 'files'}'].join(', '),
       amount: inr(txn.total),
       amountColor: active ? null : context.cs.onSurfaceVariant,
       status: purchaseStatusChip(txn, due),
@@ -78,7 +78,7 @@ Future<void> showPurchaseActions(BuildContext context, WidgetRef ref, Txn txn, d
   final active = txn.status == 'active';
   return showActionSheet(
     context,
-    title: '${purchaseTitle(txn)}${docNumber(txn).isEmpty ? '' : ' · ${docNumber(txn)}'}',
+    title: '${purchaseTitle(txn)}${docNumber(txn).isEmpty ? '' : ', ${docNumber(txn)}'}',
     actions: [
       SheetAction(Icons.open_in_new_rounded, 'Open', () => openTxn(context, txn)),
       if (canBeOwed(txn) && active && due > 0.009 && txn.partyId != null)

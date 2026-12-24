@@ -339,7 +339,7 @@ class _ActionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        height: 82,
+        height: 88,
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
           itemCount: actions.length,
@@ -434,11 +434,9 @@ class _Hero extends StatelessWidget {
     final number = docNumber(txn);
     final paidShare = txn.total <= 0 ? 1.0 : ((txn.total - due) / txn.total).clamp(0.0, 1.0);
     final gradient = switch (status) {
-      DocStatus.cancelled || DocStatus.deleted => const LinearGradient(colors: [AppColors.inkSoft, AppColors.muted]),
-      DocStatus.overdue => const LinearGradient(
-          begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [AppColors.negative, AppColors.pink]),
-      DocStatus.paid => const LinearGradient(
-          begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [AppColors.positive, AppColors.accent]),
+      DocStatus.cancelled || DocStatus.deleted => AppGradients.tint(AppColors.inkSoft),
+      DocStatus.overdue => AppGradients.tint(const Color(0xFFBE123C)),
+      DocStatus.paid => AppGradients.tint(const Color(0xFF047857)),
       _ => AppGradients.brand,
     };
     return HeroCard(
@@ -450,11 +448,11 @@ class _Hero extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              '${type.label.toUpperCase()}${number.isEmpty ? '' : '  ·  $number'}',
+              number.isEmpty ? type.label : '${type.label} $number',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                  color: Colors.white, fontSize: 11.5, letterSpacing: 0.9, fontWeight: FontWeight.w700),
+                  color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
             ),
           ),
           if (status != DocStatus.done) Badge2(status.label, color: Colors.white),
@@ -470,7 +468,7 @@ class _Hero extends StatelessWidget {
           [
             dueSentence(txn, due),
             if (hasDue(type) && due > 0.009 && due < txn.total - 0.009) '${inr(due)} left',
-          ].join(' · '),
+          ].join(', '),
           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
         ),
         if (hasDue(type) && txn.status == 'active') ...[
@@ -535,8 +533,8 @@ class _PartyCard extends StatelessWidget {
     return Panel(
       onTap: partyId == null ? null : () => openParty(context, partyId),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(purchase ? 'SUPPLIER' : (typeOf(txn).isPayment ? 'CUSTOMER' : 'BILL TO'),
-            style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant, letterSpacing: 0.8)),
+        Text(purchase ? 'Supplier' : (typeOf(txn).isPayment ? 'Customer' : 'Bill to'),
+            style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant)),
         const SizedBox(height: Space.md),
         Row(children: [
           InitialsAvatar(name, radius: 22),
@@ -548,7 +546,7 @@ class _PartyCard extends StatelessWidget {
                 [
                   if (txn.partyGstin.isNotEmpty) 'GSTIN ${txn.partyGstin}' else if (partyId != null) 'Unregistered',
                   if (txn.partyPhone.isNotEmpty) txn.partyPhone,
-                ].join(' · '),
+                ].join(', '),
                 style: context.tt.bodySmall,
               ),
             ]),
@@ -608,9 +606,9 @@ class _Lines extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       '${qtyFmt(doc.lines[i].qty)} ${doc.lines[i].unit} × ${inr(doc.lines[i].rate)}'
-                      '${doc.lines[i].discount > 0 ? ' · ${inr(doc.lines[i].discount)} off' : ''}'
-                      '${gst ? ' · GST ${rateLabel(doc.lines[i].taxRate)}' : ''}'
-                      '${doc.lines[i].hsn.isEmpty ? '' : ' · HSN ${doc.lines[i].hsn}'}',
+                      '${doc.lines[i].discount > 0 ? ', ${inr(doc.lines[i].discount)} off' : ''}'
+                      '${gst ? ', GST ${rateLabel(doc.lines[i].taxRate)}' : ''}'
+                      '${doc.lines[i].hsn.isEmpty ? '' : ', HSN ${doc.lines[i].hsn}'}',
                       style: context.tt.bodySmall,
                     ),
                   ]),
@@ -724,7 +722,7 @@ class _Timeline extends ConsumerWidget {
       if (txn.paid > 0) {
         final acc = snapshot.accountById[txn.accountId]?.name;
         events.add(_Event(Icons.payments_rounded, AppColors.positive, '${inr(txn.paid)} ${type.paidLabel.toLowerCase()}',
-            [txn.paymentMode, ?acc, 'with the ${type.shortLabel.toLowerCase()}'].join(' · ')));
+            [txn.paymentMode, ?acc, 'with the ${type.shortLabel.toLowerCase()}'].join(', ')));
       }
       final later = round2(txn.total - txn.paid - due);
       if (txn.status == 'active' && later > 0.009) {
@@ -767,7 +765,7 @@ class _Timeline extends ConsumerWidget {
       events.add(_Event(icon, color, title, [
         '${dateFmt(e.at)}, ${TimeOfDay.fromDateTime(e.at).format(context)}',
         if (e.byUser.isNotEmpty) e.byUser,
-      ].join(' · ')));
+      ].join(', ')));
     }
     if (txn.status == 'cancelled' && !log.any((e) => e.action == 'cancelled')) {
       events.add(_Event(Icons.block_rounded, AppColors.negative, 'Cancelled', dateFmt(txn.updatedAt)));
@@ -960,7 +958,7 @@ class _PhoneDetail extends ConsumerWidget {
                   caption: [
                     if (t.partyPhone.isNotEmpty) t.partyPhone,
                     if (t.billingAddress.isNotEmpty) t.billingAddress.replaceAll('\n', ', '),
-                  ].join(' · ').nullIfEmpty,
+                  ].join(', ').nullIfEmpty,
                   leading: InitialsAvatar(party.isEmpty ? '?' : party, radius: 18),
                   onTap: t.partyId == null ? null : () => openParty(context, t.partyId!),
                   icon: t.partyId == null ? null : Icons.chevron_right_rounded,
@@ -1038,13 +1036,13 @@ class _PhoneHeader extends StatelessWidget {
       if (number.isNotEmpty) number,
       dateFmt(txn.date),
       if (txn.dueDate != null) '${type == TxnType.estimate ? 'Valid till' : 'Due'} ${dateFmt(txn.dueDate!)}',
-    ].join(' · ');
+    ].join(', ');
     final extra = [
       if (type.hasItems && txn.placeOfSupply.isNotEmpty) 'Place of supply ${stateName(txn.placeOfSupply)}',
       if (txn.refNo.isNotEmpty) 'Ref ${txn.refNo}',
       if (hasTransport(type))
         for (final (k, v) in Transport.parse(txn.category).rows) '$k $v',
-    ].join(' · ');
+    ].join(', ');
     final chip = docChip(status);
     return Container(
       key: const Key('detail-header'),
@@ -1076,7 +1074,7 @@ class _PhoneHeader extends StatelessWidget {
         if (open) ...[
           const SizedBox(height: 4),
           Text(
-            due > 0.009 ? 'Balance ${inr(due)} · ${dueSentence(txn, due)}' : dueSentence(txn, due),
+            due > 0.009 ? 'Balance ${inr(due)}, ${dueSentence(txn, due)}' : dueSentence(txn, due),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: context.tt.bodyMedium?.copyWith(

@@ -368,22 +368,20 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
     final out = <Widget>[];
     String? letter;
     final groups = _sort == _Sort.name;
-    var batch = <Widget>[];
-    void flush() {
-      if (batch.isEmpty) return;
-      out.add(Panel(padding: const EdgeInsets.all(Space.xs), child: Column(children: batch)));
-      batch = <Widget>[];
-    }
+    // One panel for the whole list, with the letters as quiet headings
+    // inside it, so the list reads as one table rather than a stack of cards.
+    final batch = <Widget>[];
 
     for (var i = 0; i < list.length; i++) {
       final p = list[i];
       if (groups) {
         final l = p.name.isEmpty ? '#' : p.name[0].toUpperCase();
         if (l != letter) {
-          flush();
           letter = l;
-          out.add(Padding(
-            padding: const EdgeInsets.fromLTRB(Space.sm, Space.md, Space.sm, Space.sm),
+          batch.add(Container(
+            width: double.infinity,
+            color: context.cs.surfaceContainerLow,
+            padding: const EdgeInsets.fromLTRB(Space.md, Space.xs, Space.md, Space.xs),
             child: Text(l, style: context.tt.labelLarge?.copyWith(color: context.cs.onSurfaceVariant)),
           ));
         }
@@ -402,7 +400,12 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
         ),
       ));
     }
-    flush();
+    if (batch.isNotEmpty) {
+      out.add(Panel(
+        padding: EdgeInsets.zero,
+        child: ClipRRect(borderRadius: Radii.card, child: Column(children: batch)),
+      ));
+    }
     return out;
   }
 }
@@ -427,69 +430,28 @@ class _TotalsHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final net = collect - pay;
-    final total = collect + pay;
-    final share = total <= 0 ? 0.5 : collect / total;
-    Widget side(String label, double v, int n, VoidCallback onTap) => Expanded(
-          child: InkWell(
-            borderRadius: BorderRadius.circular(Radii.md),
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: Space.xs),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(label, style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 13)),
-                const SizedBox(height: 4),
-                AnimatedNumber(
-                  value: v,
-                  format: inr,
-                  builder: (_, s) => MoneyText(s, size: 24, color: Colors.white),
-                ),
-                const SizedBox(height: 2),
-                Text('$n ${n == 1 ? 'party' : 'parties'}',
-                    style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 12)),
-              ]),
-            ),
-          ),
-        );
-    return HeroCard(
-      padding: const EdgeInsets.all(Space.lg),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          const Icon(Icons.account_balance_wallet_rounded, size: 18),
-          const SizedBox(width: Space.sm),
-          Expanded(
-            child: Text(
-              net >= 0 ? 'Net ${inr(net)} coming to you' : 'Net ${inr(-net)} you owe',
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ),
-        ]),
-        const SizedBox(height: Space.md),
-        Row(children: [
-          side('To collect', collect, collectCount, onCollect),
-          Container(width: 1, height: 54, color: Colors.white.withValues(alpha: 0.2)),
-          const SizedBox(width: Space.lg),
-          side('To pay', pay, payCount, onPay),
-        ]),
-        const SizedBox(height: Space.md),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(Radii.pill),
-          child: SizedBox(
-            height: 6,
-            child: Row(children: [
-              Expanded(
-                flex: (share * 1000).round().clamp(1, 999),
-                child: Container(color: const Color(0xFF6EE7B7)),
-              ),
-              const SizedBox(width: 2),
-              Expanded(
-                flex: ((1 - share) * 1000).round().clamp(1, 999),
-                child: Container(color: const Color(0xFFFDA4AF)),
-              ),
-            ]),
-          ),
-        ),
-      ]),
-    );
+    String parties(int n) => '$n ${n == 1 ? 'party' : 'parties'}';
+    return FigureStrip([
+      Figure(
+        label: net >= 0 ? 'Net coming to you' : 'Net you owe',
+        value: inr(net.abs()),
+        note: 'To collect less to pay',
+      ),
+      Figure(
+        label: 'To collect',
+        value: inr(collect),
+        note: parties(collectCount),
+        color: collect > 0.009 ? AppColors.positive : null,
+        onTap: onCollect,
+      ),
+      Figure(
+        label: 'To pay',
+        value: inr(pay),
+        note: parties(payCount),
+        color: pay > 0.009 ? AppColors.negative : null,
+        onTap: onPay,
+      ),
+    ]);
   }
 }
 
@@ -528,7 +490,7 @@ class _PartyRow extends ConsumerWidget {
           'both' => 'Customer and supplier',
           _ => 'Customer',
         },
-    ].join(' · ');
+    ].join(', ');
     final Widget row = Container(
       decoration: BoxDecoration(
         color: selected ? context.cs.primary.withValues(alpha: context.isDark ? 0.18 : 0.07) : null,

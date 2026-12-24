@@ -149,12 +149,12 @@ void main() {
     expect(find.byKey(const Key('party-remind')), findsOneWidget);
     expect(find.byType(ActionStrip), findsOneWidget);
     expect(find.text('Payment in'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('UNPAID INVOICES'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(find.text('Unpaid invoices'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.text('INV1'), findsWidgets);
-    await tester.scrollUntilVisible(find.text('STATEMENT'), 200, scrollable: find.byType(Scrollable).first);
-    expect(find.text('STATEMENT'), findsOneWidget);
-    expect(find.text('DEC 2026'), findsOneWidget);
-    expect(find.text('NOV 2026'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Statement'), 200, scrollable: find.byType(Scrollable).first);
+    expect(find.text('Statement'), findsOneWidget);
+    expect(find.text('Dec 2026'), findsOneWidget);
+    expect(find.text('Nov 2026'), findsOneWidget);
     await done(tester, db);
   });
 
@@ -196,7 +196,7 @@ void main() {
     expect(find.byType(PhoneFormScaffold), findsOneWidget);
     await tester.scrollUntilVisible(find.byKey(const ValueKey('settle-row-2')), 200,
         scrollable: find.byType(Scrollable).first);
-    expect(find.text('SETTLE INVOICES'), findsOneWidget);
+    expect(find.text('Settle invoices'), findsOneWidget);
     Switch sw(int i) => tester.widget<Switch>(find.descendant(
         of: find.byKey(ValueKey('settle-row-$i')), matching: find.byType(Switch)));
     for (var i = 0; i < 3; i++) {

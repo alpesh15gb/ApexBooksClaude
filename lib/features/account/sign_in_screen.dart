@@ -295,7 +295,7 @@ String syncSummary(SyncService sync, {DateTime? now}) {
       final at = sync.lastSynced;
       if (at == null) return 'Up to date';
       final mins = (now ?? DateTime.now()).difference(at).inMinutes;
-      return mins < 1 ? 'Up to date' : 'Up to date · checked $mins min ago';
+      return mins < 1 ? 'Up to date' : 'Up to date, checked $mins min ago';
     case SyncState.offline:
       return "Offline. Changes are saved here and will sync when you're back online";
     case SyncState.conflict:

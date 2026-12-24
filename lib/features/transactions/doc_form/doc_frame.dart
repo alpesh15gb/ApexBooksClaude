@@ -514,7 +514,7 @@ class AddOnSection extends StatelessWidget {
                 child: OutlinedButton.icon(
                   onPressed: onOpen,
                   icon: Icon(icon, size: 18),
-                  label: Text(label.toUpperCase(), style: const TextStyle(letterSpacing: 0.6)),
+                  label: Text(label),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: context.cs.onSurfaceVariant,
                     minimumSize: const Size(0, 44),

@@ -387,9 +387,9 @@ class _Sidebar extends ConsumerWidget {
                   if (title != null && extended)
                     Padding(
                       padding: EdgeInsets.fromLTRB(Space.md, short ? Space.sm : Space.lg, 0, short ? 0 : Space.xs),
-                      child: Text(title.toUpperCase(),
+                      child: Text(title,
                           style: context.tt.labelSmall
-                              ?.copyWith(color: context.cs.onSurfaceVariant, letterSpacing: 1)),
+                              ?.copyWith(color: context.cs.onSurfaceVariant)),
                     )
                   else if (title != null)
                     const Padding(padding: EdgeInsets.symmetric(vertical: 3), child: Divider()),

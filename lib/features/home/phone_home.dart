@@ -41,7 +41,7 @@ class PhoneHomeHeader extends StatelessWidget {
         child: Row(children: [
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('$greeting · ${_weekdayShort.format(today)}',
+              Text('$greeting, it\'s ${_weekdayShort.format(today)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant, fontWeight: FontWeight.w500)),
@@ -173,7 +173,7 @@ class PhoneAttention extends StatelessWidget {
       final rows = s.overdue.sortedBy<num>((o) => -o.daysLate).take(3).toList();
       cards.add(PhoneCard(
         key: const Key('home-overdue'),
-        title: 'Overdue invoices · ${inrShort(s.overdueTotal)}',
+        title: '${inrShort(s.overdueTotal)} overdue',
         action: 'See all',
         onAction: () => push(context, const TxnListScreen(type: TxnType.saleInvoice, onlyOverdue: true)),
         dividers: false,
@@ -181,7 +181,7 @@ class PhoneAttention extends StatelessWidget {
           for (final (i, o) in rows.indexed)
             PhoneListRow(
               title: o.txn.partyName.isEmpty ? 'Cash sale' : o.txn.partyName,
-              subtitle: '${docNumber(o.txn)} · ${_dayMonth.format(o.txn.date)}',
+              subtitle: '${docNumber(o.txn)}, ${_dayMonth.format(o.txn.date)}',
               amount: inr(o.due),
               status: StatusChip('${o.daysLate}d late', tone: StatusTone.danger),
               divider: i < rows.length - 1,
@@ -198,7 +198,7 @@ class PhoneAttention extends StatelessWidget {
         icon: Icons.event_available_rounded,
         color: AppColors.warning,
         title: '${s.dueThisWeek.length} due in the next 7 days',
-        subtitle: '${inrShort(total)} · remind before they fall overdue',
+        subtitle: '${inrShort(total)} in all, worth a reminder before they fall overdue',
         onTap: () => push(context, const TxnListScreen(type: TxnType.saleInvoice, dueSoon: true)),
       ));
     }
@@ -218,7 +218,7 @@ class PhoneAttention extends StatelessWidget {
         color: AppColors.warning,
         title: '${s.lowStock.length} item${s.lowStock.length == 1 ? '' : 's'} low on stock',
         subtitle: out > 0
-            ? '$out out of stock · ${s.lowStock.take(2).map((l) => l.item.name).join(', ')}'
+            ? '$out out of stock, ${s.lowStock.take(2).map((l) => l.item.name).join(', ')}'
             : s.lowStock.take(3).map((l) => l.item.name).join(', '),
         onTap: () => push(context, const StockSummaryReport(lowOnly: true)),
       ));
@@ -287,7 +287,7 @@ class PhoneRecentActivity extends StatelessWidget {
     return PhoneListRow(
       leading: IconBadge(iconFor(type), color: colorFor(type), size: 36),
       title: txnTitle(t, books),
-      subtitle: '${type.label}${no.isEmpty ? '' : ' $no'} · ${_dayMonth.format(t.date)}',
+      subtitle: '${type.label}${no.isEmpty ? '' : ' $no'}, ${_dayMonth.format(t.date)}',
       amount: inr(t.total),
       status: status == DocStatus.done ? null : StatusChip(status.label, tone: toneFor(status)),
       divider: !last,

@@ -76,7 +76,7 @@ void main() {
     // The invoice lists the payment.
     await tester.pumpWidget(const SizedBox());
     await pumpPhone(tester, db, TxnDetailScreen(txnId: invoices[1].id));
-    await tester.scrollUntilVisible(find.text('PAYMENTS'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(find.text('Payments'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.textContaining('Payment In'), findsWidgets);
     expect(tester.takeException(), isNull);
     await done(tester, db);
@@ -368,7 +368,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('₹70.00'), 100, scrollable: find.byType(Scrollable).first);
     expect(find.textContaining('₹1,870.00'), findsWidgets);
-    await tester.scrollUntilVisible(find.textContaining('Opening balance'), 100, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(find.textContaining('Opening balance').last, 100, scrollable: find.byType(Scrollable).first);
     expect(find.textContaining('₹1,800.00'), findsWidgets);
     await done(tester, db);
   });

@@ -565,7 +565,7 @@ class ItemRow extends StatelessWidget {
         if (item.hsn.isNotEmpty) '${service ? 'SAC' : 'HSN'} ${item.hsn}',
         if (item.taxRate > 0) 'GST ${gstLabel(item.taxRate)}',
         if (item.code.isNotEmpty) item.code,
-      ].join(' · '),
+      ].join(', '),
       trailing: service
           ? null
           : Text(

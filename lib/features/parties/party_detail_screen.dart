@@ -264,7 +264,7 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
           _ => 'Customer',
         },
         if (p.stateCode.isNotEmpty) stateName(p.stateCode),
-      ].join(' · '),
+      ].join(', '),
       actions: [
         IconButton(
           tooltip: 'Edit party',
@@ -369,7 +369,7 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
     final openText = openCount == 0
         ? (bal.abs() > 0.009 ? 'From opening balance or an advance' : 'No open invoices or bills')
         : '$openCount open ${bal >= 0 ? (openCount == 1 ? 'invoice' : 'invoices') : (openCount == 1 ? 'bill' : 'bills')}'
-            '${oldest == null ? '' : ' · oldest ${dueText(oldest, today).toLowerCase()}'}';
+            '${oldest == null ? '' : ', oldest ${dueText(oldest, today).toLowerCase()}'}';
     final use = creditUse(bal, p.creditLimit);
 
     final header = Container(
@@ -485,7 +485,7 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
                   subtitle: [
                     dateFmt(t.date),
                     if (s.dueOf(t) < t.total - 0.009) 'of ${inr(t.total)}',
-                  ].join(' · '),
+                  ].join(', '),
                   amount: inr(s.dueOf(t)),
                   status: dueChip(t.dueDate, today),
                   onTap: () => openTxn(context, t),
@@ -520,7 +520,7 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
               overflow: TextOverflow.ellipsis,
               style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w800, fontSize: 18)),
           Text(
-            [partyTypeLabel(p.partyType), if (p.stateCode.isNotEmpty) stateName(p.stateCode)].join(' · '),
+            [partyTypeLabel(p.partyType), if (p.stateCode.isNotEmpty) stateName(p.stateCode)].join(', '),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant),
@@ -706,7 +706,7 @@ class _BalanceHero extends StatelessWidget {
         ]),
         const SizedBox(height: Space.md),
         Text(
-          oldest == null ? open : '$open · oldest ${dueText(oldest, today).toLowerCase()}',
+          oldest == null ? open : '$open, oldest ${dueText(oldest, today).toLowerCase()}',
           style: TextStyle(color: Colors.white.withValues(alpha: 0.85)),
         ),
         if (use != null) ...[

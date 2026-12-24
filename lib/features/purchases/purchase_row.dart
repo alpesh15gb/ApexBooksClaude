@@ -59,7 +59,7 @@ class PurchaseRow extends ConsumerWidget {
       if (number.isNotEmpty) number,
       if (txn.refNo.isNotEmpty && txn.number != 0) 'Bill ${txn.refNo}',
       if ((type == TxnType.expense || type == TxnType.paymentOut) && !isUnpaidExpense(txn) && txn.paymentMode.isNotEmpty) txn.paymentMode,
-    ].join(' · ');
+    ].join(', ');
     final badge = purchaseBadge(txn, due);
 
     Widget row = AnimatedContainer(

@@ -104,7 +104,7 @@ extension _PhoneDocForm on _TxnFormState {
       final info = [
         if (_gst || p.gstin.isNotEmpty) p.gstin.isNotEmpty ? 'GSTIN ${p.gstin}' : 'Unregistered',
         if (p.phone.isNotEmpty) p.phone,
-      ].join(' · ');
+      ].join(', ');
       final totals = _totals;
       final limit = _limitNote(context, _overLimit(snap, round2(totals.total - _paidFor(totals))));
       return FormSection(title: role, children: [
@@ -462,7 +462,7 @@ extension _PhoneDocForm on _TxnFormState {
         ),
         if (lines.isNotEmpty)
           AmountLine(
-            '${lines.length} ${lines.length == 1 ? 'item' : 'items'} · Qty ${qtyFmt(qty)}',
+            '${lines.length} ${lines.length == 1 ? 'item' : 'items'}, Qty ${qtyFmt(qty)}',
             inr(round2(lines.fold(0.0, (s, l) => s + l.calc(_inter).total))),
           ),
       ],
@@ -609,7 +609,7 @@ extension _PhoneDocForm on _TxnFormState {
           FieldTile(
             key: const Key('payment-account'),
             label: type.accountLabel,
-            value: account == null ? null : '${account.name}${account.kind == 'cash' ? '' : ' · $_mode'}',
+            value: account == null ? null : '${account.name}${account.kind == 'cash' ? '' : ', $_mode'}',
             onTap: () async {
               final id = await showChoiceSheet<int>(context,
                   title: type.accountLabel,
