@@ -8,6 +8,7 @@ import '../../core/indian_states.dart';
 import '../../data/business.dart';
 import '../../data/providers.dart';
 import '../../data/txn_type.dart';
+import '../../pdf/invoice_pdf.dart';
 import '../../ui/ui.dart';
 import '../../widgets/pickers.dart';
 import '../nav.dart';
@@ -82,6 +83,7 @@ class OnboardingDraft {
   String businessType = '';
   bool showUpi = true;
   bool bankOpen = false;
+  int creditDays = 0;
 }
 
 final onboardingDraftProvider = Provider<OnboardingDraft>((ref) => OnboardingDraft());
@@ -92,7 +94,11 @@ final onboardingDraftProvider = Provider<OnboardingDraft>((ref) => OnboardingDra
 /// Nothing is saved until the last step, so the app stays on this flow
 /// until the user finishes it.
 class OnboardingScreen extends ConsumerStatefulWidget {
-  const OnboardingScreen({super.key});
+  const OnboardingScreen({super.key, this.account});
+
+  /// Sign in, for people who already have their books in an account. Shown
+  /// in its own row above the first step.
+  final Widget? account;
 
   @override
   ConsumerState<OnboardingScreen> createState() => _OnboardingScreenState();
@@ -209,6 +215,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       ..._profile.toMap(),
       if (prefix.isNotEmpty && prefix != TxnType.saleInvoice.defaultPrefix)
         'prefix.${TxnType.saleInvoice.name}': prefix,
+      invoiceTemplateKey: InvoiceTemplate.ruled.name,
+      if (_d.creditDays > 0) 'app.creditDays': '${_d.creditDays}',
     });
     if (firstInvoice && navContext.mounted) openNewTxn(navContext, TxnType.saleInvoice);
   }
@@ -226,8 +234,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: LayoutBuilder(
+    return PopScope(
+      canPop: _step == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _step > 0) _go(_step - 1);
+      },
+      child: Scaffold(body: LayoutBuilder(
         builder: (context, c) {
           final wide = c.maxWidth >= 840;
           final content = Form(
@@ -304,7 +316,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             ),
           );
         },
-      ),
+      )),
     );
   }
 
@@ -423,6 +435,10 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (widget.account != null) ...[
+          Align(alignment: Alignment.centerRight, child: widget.account),
+          const SizedBox(height: Space.md),
+        ],
         _heading(
           'Set up your business',
           'Takes under a minute. These details print on your invoices.',
@@ -614,6 +630,29 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         ),
         const SizedBox(height: Space.lg),
         Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _panelTitle(Icons.event_available_rounded, 'Time customers get to pay', AppColors.warning),
+              const SizedBox(height: Space.md),
+              Wrap(
+                spacing: Space.sm,
+                runSpacing: Space.xs,
+                children: [
+                  for (final d in const [0, 7, 15, 30])
+                    ChoiceChip(
+                      key: Key('credit-$d'),
+                      label: Text(d == 0 ? 'No due date' : '$d days'),
+                      selected: _d.creditDays == d,
+                      onSelected: (_) => setState(() => _d.creditDays = d),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: Space.lg),
+        Panel(
           padding: EdgeInsets.zero,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -697,7 +736,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     children: [
       IconBadge(icon, color: color, size: 34),
       const SizedBox(width: Space.md),
-      Text(title, style: context.tt.titleMedium),
+      Flexible(child: Text(title, style: context.tt.titleMedium)),
     ],
   );
 

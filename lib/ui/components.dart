@@ -188,10 +188,14 @@ class SearchPill extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.readOnly = false,
+    this.onSubmitted,
+    this.focusNode,
   });
 
   final String hint;
   final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final FocusNode? focusNode;
   final TextEditingController? controller;
   final bool autofocus;
   final Widget? trailing;
@@ -209,6 +213,8 @@ class SearchPill extends StatelessWidget {
       readOnly: readOnly,
       onTap: onTap,
       onChanged: onChanged,
+      onSubmitted: onSubmitted,
+      focusNode: focusNode,
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
         hintText: hint,
@@ -408,6 +414,7 @@ class ListRow extends StatelessWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.subtitleLines = 1,
     this.leading,
     this.trailing,
     this.trailingSub,
@@ -419,6 +426,7 @@ class ListRow extends StatelessWidget {
 
   final String title;
   final String? subtitle;
+  final int subtitleLines;
   final Widget? leading;
 
   /// Usually an amount; rendered bold and tabular when a String.
@@ -457,7 +465,7 @@ class ListRow extends StatelessWidget {
               if (subtitle != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
+                  child: Text(subtitle!, maxLines: subtitleLines, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
                 ),
             ]),
           ),
@@ -566,11 +574,14 @@ class ActionTile extends StatelessWidget {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             IconBadge(icon, color: color, size: 42),
             const SizedBox(height: 8),
-            Text(label,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: context.tt.labelMedium?.copyWith(height: 1.2)),
+            // Shrinks rather than breaking a word when the tile is narrow or
+            // the text is large.
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(label,
+                  maxLines: 1,
+                  style: context.tt.labelMedium?.copyWith(height: 1.2)),
+            ),
           ]),
         ),
       );

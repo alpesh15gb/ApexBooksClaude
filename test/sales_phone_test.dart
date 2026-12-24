@@ -124,11 +124,13 @@ void main() {
       expect(find.text('Duplicate'), findsOneWidget);
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
-      expect(find.text('Delete sale?'), findsOneWidget);
-      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      expect(find.text('Move to recycle bin?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Move to bin'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('INV1'), findsNothing);
       expect(find.byType(PhoneListRow), findsOneWidget);
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhoneListRow), findsNWidgets(2));
       await done(tester, db);
     });
 

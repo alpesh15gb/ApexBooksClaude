@@ -4,6 +4,7 @@ import '../data/txn_type.dart';
 import '../features/nav.dart';
 import '../ui/ui.dart';
 import '../widgets/responsive.dart';
+import 'command_palette.dart' show newSaleShortcut, shortcutLabel;
 
 /// The one place to start anything: every document type, plus a new party
 /// or item. A bottom sheet on phones, a centred dialog on desktop.
@@ -178,7 +179,7 @@ class _CreateMenu extends StatelessWidget {
       TxnType.purchaseOrder,
       TxnType.purchaseReturn,
     ]),
-    ('Money', [TxnType.expense, TxnType.otherIncome, TxnType.transfer]),
+    ('Money and records', [TxnType.expense, TxnType.otherIncome, TxnType.transfer]),
   ];
 
   @override
@@ -195,7 +196,7 @@ class _CreateMenu extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(child: Text('Create', style: context.tt.headlineSmall)),
-            Text('Ctrl N for a sale', style: context.tt.bodySmall),
+            if (newSaleShortcut) Text('${shortcutLabel('N')} for a sale', style: context.tt.bodySmall),
           ]),
           const SizedBox(height: Space.md),
           // Hero action: the most common job, one tap.
@@ -219,7 +220,7 @@ class _CreateMenu extends StatelessWidget {
                     Text('New sale invoice',
                         style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
                     SizedBox(height: 2),
-                    Text('GST invoice in a few taps', style: TextStyle(fontSize: 12.5, color: Colors.white70)),
+                    Text('Ready in a few taps', style: TextStyle(fontSize: 12.5, color: Colors.white70)),
                   ]),
                 ),
                 const Icon(Icons.arrow_forward_rounded),
@@ -239,24 +240,23 @@ class _CreateMenu extends StatelessWidget {
                     label: t.shortLabel,
                     onTap: () => go((c) => openNewTxn(c, t)),
                   ),
+                if (types.contains(TxnType.transfer)) ...[
+                  ActionTile(
+                    icon: Icons.person_add_alt_1_rounded,
+                    color: AppColors.sky,
+                    label: 'Party',
+                    onTap: () => go((c) => openNewParty(c)),
+                  ),
+                  ActionTile(
+                    icon: Icons.add_box_rounded,
+                    color: AppColors.violet,
+                    label: 'Item',
+                    onTap: () => go((c) => openNewItem(c)),
+                  ),
+                ],
               ],
             ),
           ],
-          SectionHeader('Records', padding: const EdgeInsets.fromLTRB(2, Space.xl, 2, Space.sm)),
-          AutoGrid(minItemWidth: 96, spacing: Space.sm, children: [
-            ActionTile(
-              icon: Icons.person_add_alt_1_rounded,
-              color: AppColors.sky,
-              label: 'Party',
-              onTap: () => go((c) => openNewParty(c)),
-            ),
-            ActionTile(
-              icon: Icons.add_box_rounded,
-              color: AppColors.violet,
-              label: 'Item',
-              onTap: () => go((c) => openNewItem(c)),
-            ),
-          ]),
         ]),
       ),
     );

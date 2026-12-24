@@ -4,6 +4,7 @@ import '../../../core/format.dart';
 import '../../../core/gst.dart';
 import '../../../ui/ui.dart';
 import '../doc_draft.dart';
+import 'line_grid.dart' show ReorderHandle;
 
 /// One line of a document on phones: name, quantity × price, discount and
 /// GST, the line amount and a quantity stepper. Tap opens the line editor
@@ -17,7 +18,16 @@ class LineItemCard extends StatelessWidget {
     this.onTap,
     this.onQty,
     this.onRemove,
+    this.gst = true,
+    this.handle,
   });
+
+  /// Off for a business that isn't registered: says nothing about tax.
+  final bool gst;
+
+  /// Drag handle shown before the name.
+  final Widget? handle;
+
 
   final LineDraft line;
   final bool interState;
@@ -28,6 +38,9 @@ class LineItemCard extends StatelessWidget {
   final ValueChanged<double>? onQty;
   final VoidCallback? onRemove;
 
+  Widget _withHandle(Widget body) =>
+      handle == null ? body : Row(children: [handle!, Expanded(child: body)]);
+
   @override
   Widget build(BuildContext context) {
     final c = line.calc(interState);
@@ -37,8 +50,8 @@ class LineItemCard extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(kPhonePad, 12, kPhonePad, 12),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          padding: EdgeInsets.fromLTRB(handle == null ? kPhonePad : 0, 12, kPhonePad, 12),
+          child: _withHandle(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Expanded(
                 child: Text(line.name.isEmpty ? 'Unnamed line' : line.name,
@@ -59,12 +72,19 @@ class LineItemCard extends StatelessWidget {
             const SizedBox(height: 6),
             Row(children: [
               Expanded(
-                child: Text(
-                  [
+                child: Text.rich(
+                  TextSpan(text: [
                     '${qtyFmt(line.qty)}${line.unit.isEmpty ? '' : ' ${line.unit}'} × ${inr(line.rate)}',
                     if (line.discountPercent > 0) '${numInput(round2(line.discountPercent))}% off',
-                    line.taxRate > 0 ? 'GST ${rateLabel(line.taxRate)}' : 'No GST',
-                  ].join(' · '),
+                    if (line.taxRate > 0) 'GST ${rateLabel(line.taxRate)}',
+                  ].join(' · '), children: [
+                    if (gst && line.taxRate <= 0) ...[
+                      const TextSpan(text: ' · '),
+                      const TextSpan(
+                          text: 'No GST',
+                          style: TextStyle(color: AppColors.warning, fontWeight: FontWeight.w700)),
+                    ],
+                  ]),
                   maxLines: 2,
                   style: muted,
                 ),
@@ -78,7 +98,7 @@ class LineItemCard extends StatelessWidget {
                 ),
               ],
             ]),
-          ]),
+          ])),
         ),
       ),
     );
@@ -100,4 +120,58 @@ class LineItemCard extends StatelessWidget {
       child: card,
     );
   }
+}
+
+/// The lines of a document on phones, which can be dragged into another
+/// order by their handles.
+class PhoneLines extends StatelessWidget {
+  const PhoneLines({
+    super.key,
+    required this.lines,
+    required this.interState,
+    required this.onTap,
+    required this.onQty,
+    required this.onRemove,
+    required this.onMove,
+    this.gst = true,
+  });
+
+  final List<LineDraft> lines;
+  final bool interState;
+  final bool gst;
+  final ValueChanged<LineDraft> onTap;
+  final void Function(LineDraft line, double qty) onQty;
+  final ValueChanged<LineDraft> onRemove;
+  final void Function(int from, int to) onMove;
+
+  @override
+  Widget build(BuildContext context) => ReorderableListView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        buildDefaultDragHandles: false,
+        itemCount: lines.length,
+        onReorderItem: onMove,
+        itemBuilder: (context, i) {
+          final l = lines[i];
+          return Column(
+            key: ObjectKey(l),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (i > 0) Divider(height: 1, thickness: 0.8, indent: kPhonePad, color: context.line),
+              LineItemCard(
+                line: l,
+                interState: interState,
+                gst: gst,
+                handle: lines.length < 2
+                    ? null
+                    : ReorderHandle(index: i, count: lines.length, onMove: (to) => onMove(i, to)),
+                onTap: () => onTap(l),
+                onQty: (q) => onQty(l, q),
+                onRemove: () => onRemove(l),
+              ),
+            ],
+          );
+        },
+      );
 }

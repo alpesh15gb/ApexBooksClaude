@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/command_palette.dart' show shortcutLabel;
 import '../../core/gstin.dart';
 import '../../core/indian_states.dart';
 import '../../data/business.dart';
@@ -19,10 +20,13 @@ export 'onboarding_screen.dart' show businessTypes, OnboardingScreen;
 /// Business profile: the first-run flow when [onboarding] is true, the
 /// profile editor (from Settings) otherwise.
 class BusinessFormScreen extends ConsumerStatefulWidget {
-  const BusinessFormScreen({super.key, this.initial, this.onboarding = false});
+  const BusinessFormScreen({super.key, this.account, this.initial, this.onboarding = false});
 
   final BusinessProfile? initial;
   final bool onboarding;
+
+  /// Sign in button for the first setup step.
+  final Widget? account;
 
   @override
   ConsumerState<BusinessFormScreen> createState() => _BusinessFormScreenState();
@@ -37,6 +41,12 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
   late bool _showBank;
   bool _saving = false;
   bool _stateMissing = false;
+  String _baseline = '';
+
+  String _signature() => [
+        for (final c in _c.values) c.text,
+        _stateCode, _businessType, _showUpi, _showBank,
+      ].join('|');
 
   @override
   void initState() {
@@ -61,6 +71,7 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
     _businessType = p.businessType;
     _showUpi = p.showUpiQr;
     _showBank = p.showBankDetails;
+    _baseline = _signature();
   }
 
   @override
@@ -105,6 +116,7 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     setState(() => _stateMissing = _stateCode.isEmpty);
     if (!_form.currentState!.validate() || _stateCode.isEmpty) {
       showSnack(context, 'Check the highlighted fields');
@@ -131,16 +143,24 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
       showUpiQr: _showUpi,
       showBankDetails: _showBank,
     );
-    await ref.read(settingsRepoProvider).saveBusiness(profile);
+    try {
+      await ref.read(settingsRepoProvider).saveBusiness(profile);
+    } catch (e) {
+      debugPrint('Saving the profile failed: $e');
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showSnack(context, "Couldn't save your profile. Please try again.");
+      return;
+    }
+    // _saving stays on: the screen is closing.
     if (!mounted) return;
-    setState(() => _saving = false);
     Navigator.pop(context);
     showSnack(context, 'Business profile saved');
   }
 
   @override
   Widget build(BuildContext context) {
-    if (widget.onboarding) return const OnboardingScreen();
+    if (widget.onboarding) return OnboardingScreen(account: widget.account);
     final wide = isWide(context);
     // Accounts in Cash & Bank that have details to print.
     final bankAccounts = [
@@ -338,14 +358,16 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
       },
       child: Form(
         key: _form,
-        child: AppPage(
+        child: UnsavedGuard(
+          isDirty: () => !_saving && _signature() != _baseline,
+          child: AppPage(
           title: 'Business profile',
           subtitle: 'How your business appears to customers',
           maxWidth: 1040,
           bottomBar: StickyActionBar(
             child: Row(
               children: [
-                if (wide) Expanded(child: Text('Ctrl S to save', style: context.tt.bodySmall)) else const Spacer(),
+                if (wide) Expanded(child: Text('${shortcutLabel('S')} to save', style: context.tt.bodySmall)) else const Spacer(),
                 GradientButton(
                   label: _saving ? 'Saving' : 'Save changes',
                   icon: Icons.check_rounded,
@@ -381,6 +403,7 @@ class _BusinessFormScreenState extends ConsumerState<BusinessFormScreen> {
               invoice,
             ],
           ],
+        ),
         ),
       ),
     );

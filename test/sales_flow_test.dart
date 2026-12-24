@@ -159,7 +159,8 @@ void main() {
       final db = memoryDb();
       await seed(db);
       await pumpScreen(tester, db, const SalesHome(), size: const Size(1400, 900));
-      expect(find.text('Pick a document'), findsOneWidget);
+      // The newest document is open from the start.
+      expect(find.text('Pick a document'), findsNothing);
       await tester.tap(find.textContaining('INV1').first);
       await tester.pumpAndSettle();
       expect(find.text('Pick a document'), findsNothing);

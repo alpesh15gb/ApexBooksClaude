@@ -8,8 +8,10 @@ import '../../data/books.dart';
 import '../../data/business.dart';
 import '../../data/db.dart';
 import '../../data/providers.dart';
+import '../../data/repos.dart' show HasBalance;
 import '../../data/txn_type.dart';
-import '../../pdf/pdf_actions.dart' show shareTextFile, shareVerb, toCsv;
+import '../../pdf/pdf_actions.dart';
+import '../../pdf/statement_pdf.dart' show statementPeriod;
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/period.dart';
@@ -17,13 +19,14 @@ import '../nav.dart';
 import '../parties/money_kit.dart';
 import '../parties/party_detail_screen.dart' show LedgerTable;
 import '../parties/party_insights.dart';
+import '../sales/doc_actions.dart' show guarded;
 import '../transactions/transfer_form_screen.dart';
 
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /// Dated balance changes of one account (or all of them when [accountId] is null).
 List<(DateTime, double)> _changes(BooksSnapshot s, {int? accountId}) {
-  final ids = accountId == null ? [for (final a in s.accounts) a.id] : [accountId];
+  final ids = accountId == null ? [for (final a in s.moneyAccounts) a.id] : [accountId];
   final out = <(DateTime, double)>[];
   for (final t in s.txns) {
     var d = 0.0;
@@ -50,12 +53,12 @@ class CashBankScreen extends ConsumerWidget {
       loading: const Scaffold(body: SkeletonList()),
       builder: (s) {
         final today = DateTime.now();
-        final accounts = s.accounts;
+        final accounts = s.moneyAccounts;
         double bal(Account a) => s.accountBalance[a.id] ?? 0;
         final total = accounts.fold<double>(0, (x, a) => x + bal(a));
         final cash = accounts.where((a) => a.kind == 'cash').fold<double>(0, (x, a) => x + bal(a));
-        final banks = accounts.where((a) => a.kind != 'cash').toList();
-        final cashAcc = accounts.where((a) => a.kind == 'cash').firstOrNull;
+        final banks = s.accounts.where((a) => a.kind != 'cash').toList();
+        final cashAcc = s.accounts.where((a) => a.kind == 'cash').firstOrNull;
         final opening = accounts.fold<double>(0, (x, a) => x + a.openingBalance);
         final all = _changes(s);
         final trend = monthEndBalances(opening: opening, changes: all, today: today);
@@ -101,6 +104,7 @@ class CashBankScreen extends ConsumerWidget {
                 ]),
               ),
             ),
+            _BelowZeroNote(s: s),
             const SizedBox(height: Space.lg),
             FadeSlideIn(
               index: 1,
@@ -157,6 +161,7 @@ class CashBankScreen extends ConsumerWidget {
                 ),
               _AddAccountCard(onTap: () => push(context, const AccountFormScreen())),
             ]),
+            _RemovedAccounts(s),
             const SectionHeader('Money in and out', subtitle: 'Last 6 months, all accounts'),
             Panel(
               child: flows.every((f) => f.$2 == 0 && f.$3 == 0)
@@ -204,6 +209,95 @@ class CashBankScreen extends ConsumerWidget {
   }
 }
 
+/// Explains an account that shows less than nothing, which mostly means the
+/// money it started with was never entered.
+class _BelowZeroNote extends StatelessWidget {
+  const _BelowZeroNote({required this.s});
+  final BooksSnapshot s;
+
+  @override
+  Widget build(BuildContext context) {
+    final low = s.accounts.where((a) => (s.accountBalance[a.id] ?? 0) < -0.009).toList();
+    if (low.isEmpty) return const SizedBox.shrink();
+    final a = low.first;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.md),
+      child: Panel(
+        key: const Key('below-zero'),
+        elevated: false,
+        color: AppColors.warning.withValues(alpha: 0.08),
+        onTap: () => push(context, AccountFormScreen(account: a)),
+        child: Row(children: [
+          const Icon(Icons.info_outline_rounded, color: AppColors.warning),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${a.name} is below zero', style: context.tt.titleSmall),
+              Text(
+                a.openingBalance == 0
+                    ? 'Enter the money it had when you started using ApexBooks.'
+                    : 'Check its opening balance, or look for a payment recorded from the wrong account.',
+                style: context.tt.bodySmall,
+              ),
+            ]),
+          ),
+          const Icon(Icons.chevron_right_rounded),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Accounts that were removed, folded away until asked for.
+class _RemovedAccounts extends ConsumerWidget {
+  const _RemovedAccounts(this.s);
+  final BooksSnapshot s;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final removed = s.allAccounts.where((a) => !a.isActive).toList();
+    if (removed.isEmpty) return const SizedBox.shrink();
+    final balances = accountBalances(removed, s.txns);
+    return Material(
+      type: MaterialType.transparency,
+      child: ExpansionTile(
+        key: const Key('removed-accounts'),
+        shape: const Border(),
+        collapsedShape: const Border(),
+        tilePadding: const EdgeInsets.symmetric(horizontal: kPhonePad),
+        title: Text('Removed accounts (${removed.length})', style: context.tt.titleSmall),
+        children: [
+          for (final a in removed)
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: kPhonePad),
+              title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text('Balance ${inr(balances[a.id]!)}'),
+              trailing: TextButton(
+                onPressed: () => ref.read(accountRepoProvider).unhide(a.id),
+                child: const Text('Show again'),
+              ),
+              onTap: () => push(context, AccountStatementScreen(accountId: a.id)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RemovedNote extends ConsumerWidget {
+  const _RemovedNote(this.account);
+  final Account account;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Row(children: [
+        Expanded(child: Text('This account was removed.', style: context.tt.bodyMedium)),
+        TextButton(
+          onPressed: () => ref.read(accountRepoProvider).unhide(account.id),
+          child: const Text('Show again'),
+        ),
+      ]);
+}
+
 /// Phone layout of [CashBankScreen].
 class _CashBankPhone extends ConsumerWidget {
   const _CashBankPhone({
@@ -223,7 +317,7 @@ class _CashBankPhone extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final accounts = s.accounts;
+    final accounts = s.moneyAccounts;
     final cashAcc = this.cashAcc;
     return PhoneListScaffold(
       title: 'Cash & bank',
@@ -248,6 +342,10 @@ class _CashBankPhone extends ConsumerWidget {
           SummaryItem('Cash', inr(cash), color: cash < 0 ? AppColors.negative : AppColors.positive),
           SummaryItem('Bank', inr(total - cash), color: total - cash < 0 ? AppColors.negative : AppColors.brand),
         ]),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: kPhonePad),
+          child: _BelowZeroNote(s: s),
+        ),
         ActionStrip(actions: [
           if (cashAcc != null && banks.isNotEmpty) ...[
             SheetAction(Icons.south_west_rounded, 'Deposit',
@@ -269,7 +367,7 @@ class _CashBankPhone extends ConsumerWidget {
           for (final a in accounts)
             PhoneListRow(
               key: ValueKey('account-row-${a.id}'),
-              title: a.name,
+              title: shownName(a.name, a.isActive),
               subtitle: accountCaption(a),
               leading:
                   IconBadge(accountIcon(a), color: a.kind == 'cash' ? AppColors.positive : AppColors.brand, size: 40),
@@ -283,6 +381,7 @@ class _CashBankPhone extends ConsumerWidget {
             leading: IconBadge(Icons.add_rounded, color: AppColors.brand, size: 40),
             onTap: () => push(context, const AccountFormScreen()),
           ),
+          _RemovedAccounts(s),
           const PhoneGroupHeader('Recent movements'),
           if (recent.isEmpty)
             const Padding(
@@ -307,15 +406,15 @@ class _CashBankPhone extends ConsumerWidget {
     final from = s.accountById[t.accountId];
     final to = s.accountById[t.toAccountId];
     final isTransfer = type == TxnType.transfer;
-    final delta = isTransfer ? 0.0 : s.accounts.fold<double>(0, (x, a) => x + accountDelta(t, a.id));
+    final delta = isTransfer ? 0.0 : s.moneyAccounts.fold<double>(0, (x, a) => x + accountDelta(t, a.id));
     final title = isTransfer
         ? '${from?.name ?? 'Account'} to ${to?.name ?? 'Account'}'
-        : party?.name ?? (t.notes.isNotEmpty ? t.notes : type.label);
+        : party?.name ?? [t.partyName, t.category, t.notes, type.label].firstWhere((v) => v.isNotEmpty);
     final where = isTransfer ? 'Transfer' : '${type.label} · ${from?.name ?? ''}';
     final color = isTransfer ? null : (delta >= 0 ? AppColors.positive : AppColors.negative);
     return PhoneListRow(
       title: title,
-      subtitle: '$where · ${dateShort(t.date)}',
+      subtitle: '$where · ${dateFmt(t.date)}',
       leading: IconBadge(
         isTransfer
             ? Icons.swap_horiz_rounded
@@ -344,10 +443,10 @@ class _MovementRow extends StatelessWidget {
     final from = s.accountById[t.accountId];
     final to = s.accountById[t.toAccountId];
     final isTransfer = type == TxnType.transfer;
-    final delta = isTransfer ? 0.0 : s.accounts.fold<double>(0, (x, a) => x + accountDelta(t, a.id));
+    final delta = isTransfer ? 0.0 : s.moneyAccounts.fold<double>(0, (x, a) => x + accountDelta(t, a.id));
     final title = isTransfer
         ? '${from?.name ?? 'Account'} → ${to?.name ?? 'Account'}'
-        : party?.name ?? (t.notes.isNotEmpty ? t.notes : type.label);
+        : party?.name ?? [t.partyName, t.category, t.notes, type.label].firstWhere((v) => v.isNotEmpty);
     final where = isTransfer ? 'Transfer' : '${type.label} · ${from?.name ?? ''}';
     final color = isTransfer
         ? context.cs.onSurface
@@ -441,6 +540,11 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
     await shareTextFile('$name-statement-${dateShort(_period.from).replaceAll('/', '')}.csv', toCsv(rows));
   }
 
+  Future<void> _pdf(Account a, List<LedgerEntry> entries) => guarded(context, () async {
+        final business = await ref.read(businessProvider.future);
+        await shareAccountStatement(business, a, entries, period: statementPeriod(_period.from, _period.to));
+      });
+
   @override
   Widget build(BuildContext context) {
     final snap = ref.watch(snapshotProvider);
@@ -448,8 +552,8 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
       value: snap,
       loading: const Scaffold(body: SkeletonList()),
       builder: (s) {
-        final a = s.accountById[widget.accountId];
-        if (a == null || !s.accounts.contains(a)) {
+        final a = s.allAccounts.where((a) => a.id == widget.accountId).firstOrNull;
+        if (a == null) {
           return Scaffold(
             appBar: AppBar(),
             body: const EmptyIllustration(
@@ -459,19 +563,25 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
             ),
           );
         }
-        final index = s.accounts.indexOf(a);
+        final index = s.moneyAccounts.indexOf(a).clamp(0, s.moneyAccounts.length);
+        final balance = s.accountBalance[a.id] ?? 0;
         final entries = accountStatement(a, s.txns, from: _period.from, to: _period.to);
         final body = entries.skip(1).toList();
         final inflow = body.fold<double>(0, (x, e) => x + e.debit);
         final outflow = body.fold<double>(0, (x, e) => x + e.credit);
         final closing = entries.isEmpty ? 0.0 : entries.last.balance;
         final openingBal = entries.isEmpty ? 0.0 : entries.first.balance;
-        if (isPhone(context)) return _phone(context, s, a, entries, body, inflow, outflow, closing, openingBal);
+        if (isPhone(context)) return _phone(context, s, a, entries, body, inflow, outflow, closing, openingBal, balance);
 
         return AppPage(
-          title: a.name,
+          title: shownName(a.name, a.isActive),
           subtitle: accountCaption(a),
           actions: [
+            IconButton(
+              tooltip: '$shareVerb statement (PDF)',
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              onPressed: () => _pdf(a, entries),
+            ),
             IconButton(
               tooltip: '$shareVerb statement (CSV)',
               icon: const Icon(Icons.file_download_outlined),
@@ -485,8 +595,9 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
           ],
           children: [
             FadeSlideIn(
-              child: AccountCard(account: a, index: index, balance: s.accountBalance[a.id] ?? 0),
+              child: AccountCard(account: a, index: index, balance: balance),
             ),
+            if (!a.isActive) _RemovedNote(a),
             const SizedBox(height: Space.md),
             Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
               ActionPill(
@@ -551,9 +662,9 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
                     message: 'Try another period above.',
                   )
                 else if (_view == _StatementView.timeline)
-                  LedgerTimeline(entries: entries, balanceSuffix: false)
+                  LedgerTimeline(entries: entries, party: false)
                 else
-                  LedgerTable(entries: entries, debitLabel: 'In', creditLabel: 'Out', drCr: false),
+                  LedgerTable(entries: entries, debitLabel: 'In', creditLabel: 'Out', party: false),
               ]),
             ),
           ],
@@ -563,7 +674,7 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
   }
 
   Widget _phone(BuildContext context, BooksSnapshot s, Account a, List<LedgerEntry> entries, List<LedgerEntry> body,
-      double inflow, double outflow, double closing, double openingBal) {
+      double inflow, double outflow, double closing, double openingBal, double balance) {
     final rows = <Widget>[];
     DateTime? day;
     for (final e in body.reversed) {
@@ -586,8 +697,14 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
       ));
     }
     return PhoneListScaffold(
-      title: a.name,
+      title: shownName(a.name, a.isActive),
       actions: [
+        IconButton(
+          key: const Key('statement-pdf'),
+          tooltip: '$shareVerb statement (PDF)',
+          icon: const Icon(Icons.picture_as_pdf_outlined),
+          onPressed: () => _pdf(a, entries),
+        ),
         IconButton(
           key: const Key('statement-export'),
           tooltip: '$shareVerb statement (CSV)',
@@ -613,7 +730,7 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
                 FittedBox(
                   alignment: Alignment.centerLeft,
                   fit: BoxFit.scaleDown,
-                  child: Text(inr(s.accountBalance[a.id] ?? 0),
+                  child: Text(inr(balance),
                       key: const Key('account-balance'),
                       style: context.tt.headlineSmall?.copyWith(fontWeight: FontWeight.w800, fontFeatures: tabular)),
                 ),
@@ -621,6 +738,7 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
             ),
           ]),
         ),
+        if (!a.isActive) Padding(padding: const EdgeInsets.symmetric(horizontal: kPhonePad), child: _RemovedNote(a)),
         ActionStrip(actions: [
           SheetAction(Icons.swap_horiz_rounded, 'Move money', () => push(context, TransferFormScreen(fromId: a.id))),
           SheetAction(Icons.call_received_rounded, 'Payment in', () => openNewTxn(context, TxnType.paymentIn),
@@ -683,14 +801,30 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
   late final _ifsc = TextEditingController(text: widget.account?.ifsc ?? '');
   late final _upi = TextEditingController(text: widget.account?.upiId ?? '');
   late final _opening = TextEditingController(
-      text: (widget.account?.openingBalance ?? 0) == 0 ? '' : numInput(widget.account!.openingBalance));
+      text: (widget.account?.openingBalance ?? 0) == 0 ? '' : numInput(widget.account!.openingBalance.abs()));
+  late bool _overdrawn = (widget.account?.openingBalance ?? 0) < 0;
   bool _saving = false;
+  late final String _baseline;
 
   /// Whether this account's details are the ones printed on invoices; null
   /// until the user decides.
   bool? _onInvoices;
 
   bool get _isCash => widget.account?.kind == 'cash';
+
+  String _signature() => [
+        for (final c in [_name, _bank, _number, _ifsc, _upi, _opening]) c.text,
+        _overdrawn,
+        _onInvoices,
+      ].join('|');
+
+  double get _openingValue => _overdrawn ? -parseAmount(_opening.text) : parseAmount(_opening.text);
+
+  @override
+  void initState() {
+    super.initState();
+    _baseline = _signature();
+  }
 
   @override
   void dispose() {
@@ -730,9 +864,10 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
   Future<void> _save() async {
     if (_saving || !_form.currentState!.validate()) return;
     setState(() => _saving = true);
+    final int id;
     try {
       final business = await ref.read(settingsRepoProvider).business();
-      await ref.read(accountRepoProvider).save(AccountsCompanion(
+      id = await ref.read(accountRepoProvider).save(AccountsCompanion(
             id: widget.account == null ? const Value.absent() : Value(widget.account!.id),
             name: Value(_name.text.trim()),
             kind: Value(_isCash ? 'cash' : 'bank'),
@@ -740,30 +875,43 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
             accountNumber: Value(_number.text.replaceAll(' ', '').trim()),
             ifsc: Value(_ifsc.text.trim().toUpperCase()),
             upiId: Value(_upi.text.trim()),
-            openingBalance: Value(parseAmount(_opening.text)),
+            openingBalance: Value(_openingValue),
           ));
       await _saveToInvoices(business);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
     if (!mounted) return;
-    Navigator.pop(context);
+    Navigator.pop(context, id);
     showSnack(context, widget.account == null ? 'Bank account added' : 'Account saved');
   }
 
   Future<void> _delete() async {
     final a = widget.account!;
-    final snap = ref.read(snapshotProvider).value;
-    final used = snap?.txns.any((t) => t.accountId == a.id || t.toAccountId == a.id) ?? false;
+    final snap = await ref.read(snapshotProvider.future);
+    if (!mounted) return;
+    void refuse(double balance) => showSnack(
+        context,
+        balance > 0
+            ? '${a.name} still has ${inr(balance)}. Move it to another account first.'
+            : '${a.name} is ${inr(-balance)} below zero. Bring it to zero first.');
+    final balance = snap.accountBalance[a.id] ?? 0;
+    if (balance.abs() > 0.009) return refuse(balance);
+    final used = snap.txns.any((t) => t.accountId == a.id || t.toAccountId == a.id);
     final ok = await confirmDialog(context,
         title: 'Remove ${a.name}?',
         message: used
-            ? 'This account has transactions, so it will be hidden from lists. Its history stays in reports.'
+            ? 'This account has transactions, so it will be hidden from lists. Its history stays, and you can show it again from Cash & bank.'
             : 'This account will be removed.',
         confirm: 'Remove',
         destructive: true);
     if (!ok) return;
-    await ref.read(accountRepoProvider).deactivate(a.id);
+    try {
+      await ref.read(accountRepoProvider).deactivate(a.id);
+    } on HasBalance catch (e) {
+      if (mounted) refuse(e.balance);
+      return;
+    }
     if (!mounted) return;
     final nav = Navigator.of(context);
     nav.pop();
@@ -774,7 +922,7 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
     final name = _name.text.trim().isEmpty ? (_isCash ? 'Cash in hand' : 'Bank account') : _name.text.trim();
     final bank = _bank.text.trim();
     final number = _number.text.replaceAll(' ', '');
-    final opening = parseAmount(_opening.text);
+    final opening = _openingValue;
     return AnimatedContainer(
       duration: Motion.medium,
       height: 150,
@@ -928,7 +1076,19 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
                 Text('What was in this account when you started using ApexBooks.',
                     style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
                 const SizedBox(height: Space.md),
-                AmountField(controller: _opening, label: 'Opening balance'),
+                AmountField(controller: _opening, label: _overdrawn ? 'Overdrawn by' : 'Opening balance'),
+                if (!_isCash || _overdrawn)
+                  Material(
+                    type: MaterialType.transparency,
+                    child: SwitchListTile(
+                      key: const Key('account-overdrawn'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('The account was overdrawn'),
+                      subtitle: const Text('For an overdraft or cash credit account that started below zero'),
+                      value: _overdrawn,
+                      onChanged: (v) => setState(() => _overdrawn = v),
+                    ),
+                  ),
               ]),
             ),
           ),
@@ -952,7 +1112,7 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _save,
       },
-      child: Scaffold(
+      child: UnsavedGuard(isDirty: () => !_saving && _signature() != _baseline, child: Scaffold(
         appBar: AppBar(title: Text(isNew ? 'Add bank account' : 'Edit account')),
         body: wide
             ? Align(
@@ -974,7 +1134,7 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 }

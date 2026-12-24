@@ -6,6 +6,7 @@ import '../app/create_sheet.dart';
 import '../app/sections.dart';
 import '../data/db.dart';
 import '../data/txn_type.dart';
+import '../ui/unsaved.dart';
 import '../widgets/responsive.dart';
 import 'items/item_detail_screen.dart';
 import 'items/item_form_screen.dart';
@@ -44,7 +45,7 @@ bool isDocForm(Widget screen) =>
 void goSection(BuildContext context, AppSection section) {
   if (isWide(context) || AppSection.mobileTabs.contains(section) || section == AppSection.home) {
     ProviderScope.containerOf(context, listen: false).read(sectionProvider.notifier).go(section);
-    Navigator.of(context).popUntil((r) => r.isFirst);
+    popToFirst(Navigator.of(context));
   } else {
     push(context, section.build());
   }
@@ -54,15 +55,16 @@ void goSection(BuildContext context, AppSection section) {
 Future<void> showCreateMenu(BuildContext context, {BuildContext? host}) =>
     showCreateSheet(context, host: host);
 
-/// Opens the right "new" form for a document type.
 /// Opens the command palette (search and jump).
 Future<void> openSearch(BuildContext context) => palette.showCommandPalette(context);
 
-Future<void> openNewTxn(BuildContext context, TxnType type, {int? partyId}) async {
+/// Opens the right "new" form for a document type, started with a party or
+/// an item when given.
+Future<void> openNewTxn(BuildContext context, TxnType type, {int? partyId, int? itemId}) async {
   context = await _leaveSettings(context, type);
   if (!context.mounted) return;
   if (type.hasItems) {
-    return push(context, TxnFormScreen(type: type, partyId: partyId));
+    return push(context, TxnFormScreen(type: type, partyId: partyId, itemId: itemId));
   }
   if (type.isPayment) {
     return push(context, PaymentFormScreen(type: type, partyId: partyId));

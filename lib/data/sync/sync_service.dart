@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../backup.dart';
+import '../books_diff.dart';
 import '../business.dart';
 import '../companies.dart';
 import '../db.dart';
@@ -43,7 +44,18 @@ class SyncAccount {
 /// Ties a company on this device to its copy on the server.
 @immutable
 class SyncLink {
-  const SyncLink({required this.userId, this.remoteId, this.version = 0, this.hash});
+  const SyncLink({
+    required this.userId,
+    this.remoteId,
+    this.version = 0,
+    this.hash,
+    this.hashKind = currentHashKind,
+    this.waiting = false,
+  });
+
+  /// How [hash] is worked out now. Kind 1 counted the settings of the device
+  /// and depended on how it writes numbers.
+  static const currentHashKind = 2;
 
   /// The account the company belongs to.
   final String userId;
@@ -57,21 +69,75 @@ class SyncLink {
   /// Fingerprint of the books at that version, to tell whether they have
   /// changed here since.
   final String? hash;
+  final int hashKind;
 
-  SyncLink copyWith({String? remoteId, int? version, String? hash}) => SyncLink(
+  /// These books have changes that must still go to the server. Kept for the
+  /// companies that aren't open; for the open one it is worked out.
+  final bool waiting;
+
+  SyncLink copyWith({String? remoteId, int? version, String? hash, bool? waiting}) => SyncLink(
     userId: userId,
     remoteId: remoteId ?? this.remoteId,
     version: version ?? this.version,
     hash: hash ?? this.hash,
+    hashKind: hash == null ? hashKind : currentHashKind,
+    waiting: waiting ?? this.waiting,
   );
 
-  Map<String, dynamic> toJson() => {'userId': userId, 'remoteId': remoteId, 'version': version, 'hash': hash};
+  Map<String, dynamic> toJson() => {
+    'userId': userId,
+    'remoteId': remoteId,
+    'version': version,
+    'hash': hash,
+    'hashKind': hashKind,
+    if (waiting) 'waiting': true,
+  };
   factory SyncLink.fromJson(Map<String, dynamic> j) => SyncLink(
     userId: j['userId'] as String,
     remoteId: j['remoteId'] as String?,
     version: (j['version'] as num?)?.toInt() ?? 0,
     hash: j['hash'] as String?,
+    hashKind: (j['hashKind'] as num?)?.toInt() ?? 1,
+    waiting: j['waiting'] == true,
   );
+}
+
+/// Where one company's books are, for the list of companies.
+enum CompanySync {
+  /// Only on this device.
+  notKept,
+  otherAccount,
+
+  /// Has changes the server doesn't have yet.
+  waiting,
+
+  /// In the account, but never opened on this device.
+  inAccount,
+  synced,
+}
+
+/// The books changed on this device and on another one. [diff] says how.
+class BooksConflict {
+  const BooksConflict({
+    required this.companyId,
+    required this.version,
+    required this.localHash,
+    required this.updatedBy,
+    required this.diff,
+    required this.serverData,
+    required this.serverFormat,
+  });
+  final String companyId;
+
+  /// The server's version when the two were compared.
+  final int version;
+  final String localHash;
+
+  /// The other device, e.g. "Android"; empty when not known.
+  final String updatedBy;
+  final BooksDiff diff;
+  final Uint8List serverData;
+  final int serverFormat;
 }
 
 /// The books as uploaded: the backup's data, compressed, and its
@@ -82,9 +148,42 @@ class BooksPayload {
   final String hash;
 }
 
+/// Packs the books on another core where there is one, so the screen doesn't
+/// stop while typing on a phone with years of invoices.
 Future<BooksPayload> booksPayload(AppDatabase db) async {
-  final raw = utf8.encode(jsonEncode(await backupData(db)));
+  final books = await backupData(db);
+  // Starting another core costs more than packing a small set of books.
+  final rows = books.values.whereType<List<dynamic>>().fold(0, (n, l) => n + l.length);
+  return rows < 1000 ? _pack(books) : compute(_pack, books);
+}
+
+BooksPayload _pack(Map<String, dynamic> books) {
+  final raw = utf8.encode(jsonEncode(canonicalBooks(books)));
   return BooksPayload(Uint8List.fromList(GZipEncoder().encodeBytes(raw)), sha256.convert(raw).toString());
+}
+
+/// The fingerprint as earlier versions of the app worked it out.
+Future<String> _oldHash(AppDatabase db) async =>
+    sha256.convert(utf8.encode(jsonEncode(await backupData(db, deviceSettings: true)))).toString();
+
+/// The fingerprint of the server's copy, and how it differs from [here].
+(String, BooksDiff) _compareWithServer((Map<String, dynamic>, Uint8List) copies) {
+  final there = canonicalBooks(jsonDecode(booksFromPayload(copies.$2)) as Map<String, dynamic>);
+  final hash = sha256.convert(utf8.encode(jsonEncode(there))).toString();
+  return (hash, compareBooks(copies.$1, there));
+}
+
+/// Whether there is anything in [db] worth keeping.
+Future<bool> hasBooks(AppDatabase db) async {
+  final data = await backupData(db);
+  return const ['parties', 'items', 'txns'].any((k) => (data[k] as List).isNotEmpty) || await _isSetUp(db);
+}
+
+Future<bool> _isSetUp(AppDatabase db) async => (await SettingsRepo(db).business()).name.trim().isNotEmpty;
+
+/// The books changed on this device while newer ones were on their way.
+class _BooksChanged implements Exception {
+  const _BooksChanged();
 }
 
 String booksFromPayload(Uint8List data) => utf8.decode(GZipDecoder().decodeBytes(data));
@@ -121,6 +220,7 @@ class SyncService extends ChangeNotifier {
   static const lastEmailKey = 'sync.lastEmail';
   static const dismissedKey = 'sync.dismissedUpload';
   static const pendingDeletesKey = 'sync.pendingDeletes';
+  static const noticesKey = 'sync.notices';
 
   SyncAccount? _account;
   Map<String, SyncLink> _links = {};
@@ -137,11 +237,22 @@ class SyncService extends ChangeNotifier {
 
   // The open company's database and its change feed.
   String? _attachedId;
+  AppDatabase? _attachedDb;
   StreamSubscription<void>? _changes;
   bool _applying = false;
   bool _hashStale = true;
   String? _cachedHash;
   Set<String> _knownIds = {};
+
+  /// The open company has changes the server doesn't have.
+  bool _dirty = false;
+
+  BooksConflict? _conflict;
+  List<String> _notices = [];
+
+  /// Closed companies whose upload was refused. They are not tried again
+  /// until they have been opened or the app restarts.
+  final _held = <String>{};
 
   Timer? _pushTimer;
   Timer? _poll;
@@ -152,15 +263,49 @@ class SyncService extends ChangeNotifier {
   String? get email => _account?.user.email ?? _lastEmail;
   SyncState get state => _state;
 
+  /// The server turned the open company's books down, for a reason that is
+  /// in [message] and won't pass by itself.
+  bool get refused => _state == SyncState.error && _refused;
+  bool _refused = false;
+
   /// Something to tell the user about [state], if anything.
   String? get message => _message;
   DateTime? get lastSynced => _lastSynced;
   SyncLink? linkFor(String companyId) => _links[companyId];
 
-  /// Whether [c] is kept on the server under the signed-in account.
-  bool isSynced(Company c) {
+  /// What the two copies hold while [state] is [SyncState.conflict].
+  BooksConflict? get conflict => _state == SyncState.conflict ? _conflict : null;
+
+  /// Something that happened to a company, to tell the user once.
+  String? get notice => _notices.firstOrNull;
+
+  Future<void> dismissNotice() async {
+    if (_notices.isEmpty) return;
+    _notices = _notices.sublist(1);
+    notifyListeners();
+    await store.setMeta(noticesKey, _notices.isEmpty ? null : jsonEncode(_notices));
+  }
+
+  Future<void> _notify(String text) async {
+    _notices = [..._notices, text];
+    if (!_disposed) notifyListeners();
+    await store.setMeta(noticesKey, jsonEncode(_notices));
+  }
+
+  /// Whether replacing or deleting [c]'s books reaches the account's other
+  /// devices.
+  bool isOnServer(Company c) {
     final l = _links[c.id];
-    return l != null && l.userId == _account?.user.id;
+    return l != null && l.userId == _account?.user.id && l.remoteId != null;
+  }
+
+  CompanySync statusOf(Company c) {
+    final l = _links[c.id];
+    if (l == null) return CompanySync.notKept;
+    if (l.userId != _account?.user.id) return CompanySync.otherAccount;
+    if (l.waiting || (c.id == manager.current.id && _dirty)) return CompanySync.waiting;
+    if (l.version > 0) return CompanySync.synced;
+    return l.remoteId == null ? CompanySync.waiting : CompanySync.inAccount;
   }
 
   /// Companies on this device that aren't on the server yet and could be
@@ -182,26 +327,43 @@ class SyncService extends ChangeNotifier {
     _account = _decode(await store.getMeta(accountKey), SyncAccount.fromJson);
     _lastEmail = await store.getMeta(lastEmailKey);
     final links = await store.getMeta(linksKey);
-    if (links != null) {
-      try {
-        _links = {
-          for (final e in (jsonDecode(links) as Map<String, dynamic>).entries)
-            e.key: SyncLink.fromJson(e.value as Map<String, dynamic>),
-        };
-      } catch (_) {}
+    _links = _decodeLinks(links);
+    for (final e in _links.entries.toList()) {
+      // Earlier versions didn't note changes made just before switching
+      // company: look at those books once.
+      if (e.value.hashKind < SyncLink.currentHashKind && e.value.hash != null && e.key != manager.current.id) {
+        _links[e.key] = e.value.copyWith(waiting: true);
+      }
     }
+    _notices = [...?((jsonDecode(await store.getMeta(noticesKey) ?? '[]') as List?)?.cast<String>())];
     _dismissed = {...?((jsonDecode(await store.getMeta(dismissedKey) ?? '[]') as List?)?.cast<String>())};
     try {
       _pendingDeletes = (jsonDecode(await store.getMeta(pendingDeletesKey) ?? '{}') as Map<String, dynamic>)
           .cast<String, String>();
     } catch (_) {}
     _knownIds = {for (final c in manager.companies) c.id};
-    manager.addListener(_onCompanies);
+    manager
+      ..addListener(_onCompanies)
+      ..leaving = _leaving
+      ..left = () {
+        if (signedIn && !_disposed) unawaited(syncNow());
+      };
     _attach();
     if (signedIn) {
       _state = SyncState.syncing;
       _startPolling();
       unawaited(syncNow(refreshList: true));
+    }
+  }
+
+  Map<String, SyncLink> _decodeLinks(String? s) {
+    try {
+      return {
+        for (final e in (jsonDecode(s ?? '{}') as Map<String, dynamic>).entries)
+          e.key: SyncLink.fromJson(e.value as Map<String, dynamic>),
+      };
+    } catch (_) {
+      return {};
     }
   }
 
@@ -282,32 +444,111 @@ class SyncService extends ChangeNotifier {
 
   // --------------------------------------------------------------- companies
 
-  /// Uploads companies from this device to the account. The open company
-  /// uploads through the normal sync; others are opened one at a time.
+  /// Adds companies on this device to the account. The next sync uploads
+  /// them, or a later one when the server can't be reached now.
   Future<void> upload(List<Company> companies) async {
     final a = _account;
     if (a == null) return;
     for (final c in companies) {
-      if (_links[c.id] != null) continue;
-      _links[c.id] = SyncLink(userId: a.user.id);
-      await _saveLinks();
-      if (c.id == manager.current.id) continue;
+      _links.putIfAbsent(c.id, () => SyncLink(userId: a.user.id, waiting: true));
+      _held.remove(c.id);
+    }
+    await _saveLinks();
+    notifyListeners();
+    await syncNow();
+  }
+
+  /// Uploads the companies that aren't open and have changes waiting.
+  Future<void> _uploadWaiting(SyncAccount a) async {
+    for (final c in manager.companies) {
+      final link = _links[c.id];
+      if (c.id == manager.current.id || link == null || !link.waiting) continue;
+      if (link.userId != a.user.id || _held.contains(c.id)) continue;
       final db = openDb(c);
       try {
-        final remote = await api.createCompany(a.token, name: c.name, gstin: c.gstin);
-        final p = await booksPayload(db);
-        final r = await api.upload(a.token, remote.id, base: 0, data: p.data, name: c.name, gstin: c.gstin);
-        _links[c.id] = _links[c.id]!.copyWith(remoteId: remote.id, version: r.company?.version ?? 0, hash: p.hash);
+        await _uploadClosed(a, c, db);
+      } on ApiException catch (e) {
+        if (e.signedOut) rethrow;
+        // Its server copy may have been deleted; the list of companies says.
+        if (e.code == 'no_company') continue;
+        _held.add(c.id);
+        if (_links[c.id]?.remoteId == null) _links.remove(c.id);
         await _saveLinks();
+        await _notify("Couldn't upload ${c.displayName}. ${e.message}");
       } on OfflineException {
-        // Linked, so it uploads when it is next opened.
-        _set(SyncState.offline);
+        rethrow;
+      } catch (e) {
+        debugPrint('Could not upload ${c.id}: $e');
+        _held.add(c.id);
       } finally {
         await db.close();
       }
     }
-    notifyListeners();
-    await syncNow();
+  }
+
+  Future<void> _uploadClosed(SyncAccount a, Company c, AppDatabase db) async {
+    if (!await _isSetUp(db)) {
+      _held.add(c.id);
+      return;
+    }
+    if (_links[c.id]!.remoteId == null) {
+      final remote = await api.createCompany(a.token, name: c.name, gstin: c.gstin);
+      _update(c.id, (l) => l.copyWith(remoteId: remote.id));
+      await _saveLinks();
+    }
+    final p = await booksPayload(db);
+    final link = await _currentLink(c.id, db, p.hash);
+    if (link == null) return;
+    if (link.hash == p.hash) {
+      _update(c.id, (l) => l.copyWith(waiting: false));
+    } else {
+      final r = await api.upload(a.token, link.remoteId!,
+          base: link.version, data: p.data, name: c.name, gstin: c.gstin, format: booksFormat);
+      // Changed on another device too: the user decides when it is opened.
+      if (r.company == null) {
+        _held.add(c.id);
+        return;
+      }
+      _update(c.id, (l) => l.copyWith(version: r.company!.version, hash: p.hash, waiting: false));
+    }
+    await _saveLinks();
+    if (!_disposed) notifyListeners();
+  }
+
+  void _update(String id, SyncLink Function(SyncLink link) change) {
+    final l = _links[id];
+    if (l != null) _links[id] = change(l);
+  }
+
+  /// The link of a company whose books now have the fingerprint [hash]. A
+  /// link from an earlier version of the app gets the new kind of
+  /// fingerprint, so the update alone doesn't look like a change.
+  Future<SyncLink?> _currentLink(String id, AppDatabase db, String hash) async {
+    final l = _links[id];
+    if (l == null || l.hash == null || l.hashKind == SyncLink.currentHashKind) return l;
+    if (await _oldHash(db) == l.hash) {
+      _update(id, (l) => l.copyWith(hash: hash));
+      await _saveLinks();
+    }
+    return _links[id];
+  }
+
+  /// Whether a company has changes the server never got.
+  Future<bool> _hasUnsent(String id, AppDatabase db) async {
+    final l = _links[id];
+    if (l == null) return true;
+    if (l.version == 0) return hasBooks(db);
+    final hash = (await booksPayload(db)).hash;
+    return hash != (await _currentLink(id, db, hash))?.hash;
+  }
+
+  /// Notes changes made just before switching company, so they still go up.
+  Future<void> _leaving(Company c, AppDatabase db) async {
+    _held.remove(c.id);
+    if (_links[c.id] == null || !await _hasUnsent(c.id, db)) return;
+    _update(c.id, (l) => l.copyWith(waiting: true));
+    await _saveLinks();
+    if (!_disposed) notifyListeners();
   }
 
   /// Stops offering to upload [only], or every company not uploaded yet.
@@ -332,31 +573,38 @@ class SyncService extends ChangeNotifier {
       try {
         var l = _links[id]!;
         final remote = await api.company(a.token, l.remoteId!);
-        final changedHere = (await booksPayload(db)).hash != l.hash;
+        final hash = (await booksPayload(db)).hash;
+        l = (await _currentLink(id, db, hash))!;
+        final fresh = l.version == 0 && !await hasBooks(db);
         // Bring the books up to date first, so renaming doesn't send old books.
-        if (remote.version > l.version && (!changedHere || l.version == 0)) {
+        if (remote.version > l.version && remote.format <= booksFormat && (hash == l.hash || fresh)) {
           final got = await api.download(a.token, l.remoteId!);
           if (got != null) {
-            await restoreBackup(db, booksFromPayload(got.$2));
-            l = l.copyWith(version: got.$1, hash: (await booksPayload(db)).hash);
+            final restored = await _replaceBooks(db, booksFromPayload(got.$2), expected: hash);
+            l = l.copyWith(version: got.$1, hash: restored);
             _links[id] = l;
             await _saveLinks();
           }
         }
         await manager.rename(id, name, db: db);
         renamed = true;
+        // Until the new name has gone up.
+        _links[id] = l.copyWith(waiting: true);
+        await _saveLinks();
         if (l.version >= remote.version && l.hash != null) {
           final p = await booksPayload(db);
           final listed = manager.companies.firstWhere((c) => c.id == id);
-          final r = await api.upload(a.token, l.remoteId!, base: l.version, data: p.data, name: listed.name, gstin: listed.gstin);
+          final r = await api.upload(a.token, l.remoteId!, base: l.version, data: p.data, name: listed.name, gstin: listed.gstin, format: booksFormat);
           if (r.company != null) {
-            _links[id] = l.copyWith(version: r.company!.version, hash: p.hash);
+            _links[id] = l.copyWith(version: r.company!.version, hash: p.hash, waiting: false);
             await _saveLinks();
           }
         }
       } on OfflineException {
-        // Renamed here; the new name goes up when the company is next opened.
+        // Renamed here; the new name goes up when the server is back.
         if (!renamed) await manager.rename(id, name, db: db);
+        _update(id, (l) => l.copyWith(waiting: true));
+        await _saveLinks();
       } finally {
         await db.close();
       }
@@ -444,7 +692,7 @@ class SyncService extends ChangeNotifier {
     final a = _account;
     if (a != null) {
       for (final id in ids.difference(_knownIds)) {
-        _links.putIfAbsent(id, () => SyncLink(userId: a.user.id));
+        _links.putIfAbsent(id, () => SyncLink(userId: a.user.id, waiting: true));
       }
     }
     _knownIds = ids;
@@ -453,7 +701,7 @@ class SyncService extends ChangeNotifier {
       _links.remove(id);
     }
     unawaited(_saveLinks());
-    if (manager.current.id != _attachedId) {
+    if (manager.current.id != _attachedId || !identical(manager.db, _attachedDb)) {
       _attach();
       unawaited(syncNow());
     } else {
@@ -464,11 +712,21 @@ class SyncService extends ChangeNotifier {
   void _attach() {
     _changes?.cancel();
     _attachedId = manager.current.id;
+    _attachedDb = manager.db;
+    _conflict = null;
+    _dirty = false;
     _hashStale = true;
     _cachedHash = null;
+    _packed = null;
     _changes = manager.db.tableUpdates().listen((_) {
       _hashStale = true;
-      if (!_applying) _schedulePush();
+      if (_applying) return;
+      final link = _links[_attachedId];
+      if (!_dirty && link != null && signedIn) {
+        _dirty = true;
+        notifyListeners();
+      }
+      _schedulePush();
     });
   }
 
@@ -485,6 +743,23 @@ class SyncService extends ChangeNotifier {
 
   Future<void> _saveLinks() =>
       store.setMeta(linksKey, jsonEncode({for (final e in _links.entries) e.key: e.value.toJson()}));
+
+  /// Checks for books from other devices when the app comes back to the
+  /// front, unless it just did.
+  void resumed() {
+    final last = _lastSynced;
+    if (!signedIn || (last != null && DateTime.now().difference(last) < const Duration(seconds: 10))) return;
+    unawaited(syncNow(refreshList: true));
+  }
+
+  /// Sends changes still waiting for the pause after typing, before the
+  /// phone stops the app.
+  void pausing() {
+    if (_pushTimer?.isActive ?? false) {
+      _pushTimer!.cancel();
+      unawaited(syncNow());
+    }
+  }
 
   // -------------------------------------------------------------------- sync
 
@@ -523,6 +798,7 @@ class SyncService extends ChangeNotifier {
     try {
       if (refreshList) await _refreshCompanies(a);
       await _syncOpenCompany(a);
+      await _uploadWaiting(a);
     } on OfflineException {
       _message = null;
       _set(SyncState.offline);
@@ -535,11 +811,13 @@ class SyncService extends ChangeNotifier {
         _refreshAgain = true;
       } else {
         _message = e.message;
+        _refused = e.status < 500;
         _set(SyncState.error);
       }
     } catch (e) {
       debugPrint('Sync failed: $e');
       _message = 'Sync stopped because of an error. It will try again shortly.';
+      _refused = false;
       _set(SyncState.error);
     }
   }
@@ -560,12 +838,24 @@ class SyncService extends ChangeNotifier {
     for (final e in _links.entries.toList()) {
       final rid = e.value.remoteId;
       if (e.value.userId != a.user.id || rid == null || !list.deleted.contains(rid)) continue;
+      final company = manager.companies.where((c) => c.id == e.key).firstOrNull;
+      final unsent = company != null && await _openedHasUnsent(company);
       _links.remove(e.key);
       changed = true;
-      if (manager.companies.length > 1 && manager.companies.any((c) => c.id == e.key)) {
+      if (company == null) continue;
+      final name = company.displayName;
+      if (unsent) {
+        await _saveLinks();
+        await _notify('$name was deleted on another device. This device had changes that were never uploaded, '
+            'so its books stay here, on this device only.');
+      } else if (manager.companies.length > 1) {
         _knownIds.remove(e.key);
         await _saveLinks();
         await manager.remove(e.key);
+        await _notify('$name was deleted on another device, so it was removed from this one too.');
+      } else {
+        await _notify('$name was deleted on another device. It is the only company here, '
+            'so its books stay on this device only.');
       }
     }
 
@@ -619,6 +909,19 @@ class SyncService extends ChangeNotifier {
     }
   }
 
+  Future<bool> _openedHasUnsent(Company c) async {
+    if (c.id == manager.current.id) return _hasUnsent(c.id, manager.db);
+    final db = openDb(c);
+    try {
+      return await _hasUnsent(c.id, db);
+    } catch (e) {
+      debugPrint('Could not read ${c.id}: $e');
+      return true; // Better one company too many than books lost.
+    } finally {
+      await db.close();
+    }
+  }
+
   Future<Company> _addListed(RemoteCompany r) async {
     // Added by sync, not by the user: don't treat it as a new local company.
     final before = {for (final c in manager.companies) c.id};
@@ -627,12 +930,19 @@ class SyncService extends ChangeNotifier {
     return c;
   }
 
+  /// The books as last packed, so finding out that they changed and then
+  /// uploading them does the work once.
+  BooksPayload? _packed;
+
   Future<String> _localHash(AppDatabase db) async {
+    // Another company was opened meanwhile: what is remembered is about that one.
+    if (!identical(db, _attachedDb)) return (await booksPayload(db)).hash;
     if (!_hashStale && _cachedHash != null) return _cachedHash!;
     _hashStale = false;
-    final h = (await booksPayload(db)).hash;
-    _cachedHash = h;
-    return h;
+    final p = await booksPayload(db);
+    _cachedHash = p.hash;
+    _packed = p;
+    return p.hash;
   }
 
   Future<void> _syncOpenCompany(SyncAccount a) async {
@@ -644,138 +954,278 @@ class SyncService extends ChangeNotifier {
       _set(SyncState.localOnly);
       return;
     }
-    bool setUp() => manager.current.name.trim().isNotEmpty;
+    final before = await _localHash(db);
+    link = await _currentLink(company.id, db, before);
+    if (link == null || !_stillOpen(company)) return;
+    _dirty = before != link.hash && (link.version > 0 || link.waiting);
 
     if (link.remoteId == null) {
-      if (!setUp()) return _done();
+      if (!await _isSetUp(db)) return _done();
       _set(SyncState.syncing);
       final remote = await api.createCompany(a.token, name: manager.current.name, gstin: manager.current.gstin);
-      link = link.copyWith(remoteId: remote.id, version: 0);
-      _links[company.id] = link;
+      _update(company.id, (l) => l.copyWith(remoteId: remote.id, version: 0));
       await _saveLinks();
+      link = _links[company.id];
+      if (link == null) return;
     }
 
     final remote = await api.company(a.token, link.remoteId!);
     if (!_stillOpen(company)) return;
+    if (remote.format > booksFormat) {
+      _message = 'Update ApexBooks on this device to sync. '
+          'These books were saved by a newer version of the app on another device.';
+      _refused = true;
+      _set(SyncState.error);
+      return;
+    }
     if (company.name.trim().isEmpty && remote.name.isNotEmpty) {
       await manager.updateListing(company.id, name: remote.name, gstin: remote.gstin);
     }
-    final localChanged = await _localHash(db) != link.hash;
+    final hash = await _localHash(db);
+    final localChanged = hash != link.hash;
     final remoteChanged = remote.version > link.version;
 
-    if (remoteChanged && (!localChanged || link.version == 0)) {
+    if (remoteChanged) {
+      // Books never synced here may only be replaced while they are empty.
+      if (localChanged && (link.version > 0 || await hasBooks(db))) return _clash(a, company, db, remote);
       _set(SyncState.syncing);
-      await _pull(a, company, db);
-    } else if (remoteChanged) {
-      _message = remote.updatedBy.isEmpty
-          ? 'These books were changed on another device while this one had changes of its own.'
-          : 'These books were changed on another device (${remote.updatedBy}) while this one had changes of its own.';
-      _set(SyncState.conflict);
-      return;
-    } else if (localChanged && setUp()) {
+      if (!await _pull(a, company, db, expected: hash)) return _clash(a, company, db);
+    } else if (localChanged && await _isSetUp(db)) {
       _set(SyncState.syncing);
-      if (!await _push(a, company, db, force: false)) return;
+      if (!await _push(a, company, db, base: link.version)) return _clash(a, company, db);
+    } else if (!localChanged && link.waiting) {
+      _update(company.id, (l) => l.copyWith(waiting: false));
+      await _saveLinks();
     }
     _done();
   }
 
   void _done() {
     _message = null;
+    _packed = null;
+    _conflict = null;
+    // Something may have been saved while the last upload was on its way.
+    _dirty = _dirty && _hashStale;
     _lastSynced = DateTime.now();
     _set(SyncState.synced);
   }
 
   bool _stillOpen(Company c) => manager.current.id == c.id && !_disposed;
 
-  Future<void> _pull(SyncAccount a, Company company, AppDatabase db) async {
-    final link = _links[company.id]!;
-    final got = await api.download(a.token, link.remoteId!);
-    if (got == null || !_stillOpen(company)) return;
+  /// Replaces the books in [db], but only while their fingerprint is still
+  /// [expected]: something saved during a download must not be lost. Returns
+  /// the new fingerprint.
+  Future<String> _replaceBooks(AppDatabase db, String books, {required String expected}) => db.transaction(() async {
+    if ((await booksPayload(db)).hash != expected) throw const _BooksChanged();
+    await restoreBackup(db, books);
+    return (await booksPayload(db)).hash;
+  });
+
+  /// Downloads the server's books in place of these. False when these are no
+  /// longer what they were ([expected]); nothing is replaced then.
+  Future<bool> _pull(SyncAccount a, Company company, AppDatabase db, {required String expected}) async {
+    final got = await api.download(a.token, _links[company.id]!.remoteId!);
+    if (got == null || !_stillOpen(company)) return true;
     final (version, data) = got;
     final books = booksFromPayload(data);
+    final String hash;
     _applying = true;
     try {
-      await restoreBackup(db, books);
+      hash = await _replaceBooks(db, books, expected: expected);
       // Let the change feed report the restore before listening again.
       await Future<void>.delayed(const Duration(milliseconds: 20));
+    } on _BooksChanged {
+      _hashStale = true;
+      return false;
     } finally {
       _applying = false;
     }
-    _hashStale = true;
-    final hash = await _localHash(db);
-    _links[company.id] = link.copyWith(version: version, hash: hash);
+    _dirty = false;
+    _update(company.id, (l) => l.copyWith(version: version, hash: hash, waiting: false));
     await _saveLinks();
+    if (!_stillOpen(company)) return true;
+    // Saved just after the restore, while the feed wasn't listened to.
+    _hashStale = true;
+    if (await _localHash(db) != hash) _again = true;
     // The name may have changed on the other device.
     if (_stillOpen(company)) await manager.syncProfile(await SettingsRepo(db).business());
+    return true;
   }
 
-  /// Uploads the open books. False when another device uploaded first.
-  Future<bool> _push(SyncAccount a, Company company, AppDatabase db, {required bool force}) async {
-    final link = _links[company.id]!;
-    _hashStale = false;
-    final p = await booksPayload(db);
-    _cachedHash = p.hash;
+  /// Uploads the open books on top of version [base]. False when another
+  /// device uploaded first.
+  Future<bool> _push(SyncAccount a, Company company, AppDatabase db, {required int base}) async {
+    final attached = identical(db, _attachedDb);
+    final ready = _hashStale || !attached ? null : _packed;
+    if (attached) _hashStale = false;
+    final p = ready ?? await booksPayload(db);
+    if (attached) {
+      _packed = null;
+      _cachedHash = p.hash;
+    }
     final listed = manager.companies.firstWhere((c) => c.id == company.id, orElse: () => company);
     final r = await api.upload(
       a.token,
-      link.remoteId!,
-      base: link.version,
+      _links[company.id]!.remoteId!,
+      base: base,
       data: p.data,
       name: listed.name,
       gstin: listed.gstin,
-      force: force,
+      format: booksFormat,
     );
-    if (r.clashVersion != null) {
-      _message = 'These books were changed on another device while this one had changes of its own.';
-      _set(SyncState.conflict);
-      return false;
-    }
-    _links[company.id] = link.copyWith(version: r.company!.version, hash: p.hash);
+    if (r.clashVersion != null) return false;
+    // Left meanwhile: changes made since stay marked as waiting.
+    final open = _stillOpen(company);
+    _update(company.id, (l) => l.copyWith(version: r.company!.version, hash: p.hash, waiting: open ? false : null));
     await _saveLinks();
     return true;
   }
 
-  /// Settles a clash by keeping this device's books; the other device's
-  /// stay on the server as an older version.
-  Future<void> keepThisDevice() => _resolve((a, company, db) async {
-    await _push(a, company, db, force: true);
+  /// This device and another one both changed the books. Works out whether
+  /// they really differ and, if so, how, and leaves the choice to the user.
+  Future<void> _clash(SyncAccount a, Company company, AppDatabase db, [RemoteCompany? seen]) async {
+    final link = _links[company.id];
+    if (link == null || !_stillOpen(company)) return;
+    // Another window of the app may have synced these same books already.
+    final stored = _decodeLinks(await store.getMeta(linksKey))[company.id];
+    if (stored != null && stored.remoteId == link.remoteId && stored.version > link.version) {
+      _links[company.id] = stored;
+      _again = true;
+      return;
+    }
+    final remote = seen ?? await api.company(a.token, link.remoteId!);
+    final hash = await _localHash(db);
+    final known = _conflict;
+    if (known == null || known.version != remote.version || known.localHash != hash) {
+      final got = await api.download(a.token, link.remoteId!);
+      if (got == null || !_stillOpen(company)) return;
+      final (version, data) = got;
+      final copies = (await backupData(db), data);
+      final (serverHash, diff) =
+          data.length < 50000 ? _compareWithServer(copies) : await compute(_compareWithServer, copies);
+      if (serverHash == hash) {
+        _update(company.id, (l) => l.copyWith(version: version, hash: hash, waiting: false));
+        await _saveLinks();
+        return _done();
+      }
+      _conflict = BooksConflict(
+        companyId: company.id,
+        version: version,
+        localHash: hash,
+        updatedBy: remote.updatedBy,
+        diff: diff,
+        serverData: data,
+        serverFormat: remote.format,
+      );
+    }
+    _message = remote.updatedBy.isEmpty
+        ? 'These books were changed on another device while this one had changes of its own.'
+        : 'These books were changed on another device (${remote.updatedBy}) while this one had changes of its own.';
+    _set(SyncState.conflict);
+  }
+
+  /// Settles a clash by keeping this device's books; the other device's are
+  /// set aside on the server, among the older copies.
+  Future<void> keepThisDevice() => _resolve((a, company, db, clash) async {
+    await api.uploadConflictCopy(a.token, _links[company.id]!.remoteId!, clash.serverData, format: clash.serverFormat);
+    return _push(a, company, db, base: clash.version);
   });
 
   /// Settles a clash by taking the server's books; this device's are first
-  /// parked on the server, so they aren't lost.
-  Future<void> useServerBooks() => _resolve((a, company, db) async {
-    final link = _links[company.id]!;
+  /// set aside on the server, so they aren't lost.
+  Future<void> useServerBooks() => _resolve((a, company, db, clash) async {
     final p = await booksPayload(db);
-    await api.uploadConflictCopy(a.token, link.remoteId!, p.data);
-    await _pull(a, company, db);
+    await api.uploadConflictCopy(a.token, _links[company.id]!.remoteId!, p.data, format: booksFormat);
+    return _pull(a, company, db, expected: p.hash);
   });
 
-  Future<void> _resolve(Future<void> Function(SyncAccount, Company, AppDatabase) act) async {
+  /// Runs the user's choice. When it returns false, the books changed again
+  /// meanwhile, so they are compared again.
+  Future<void> _resolve(Future<bool> Function(SyncAccount, Company, AppDatabase, BooksConflict) act) async {
     final a = _account;
     if (a == null || _links[manager.current.id]?.remoteId == null) return;
-    while (_run != null) {
-      await _run;
-    }
-    final done = Completer<void>();
-    _run = done.future;
-    try {
-      _set(SyncState.syncing);
-      await act(a, manager.current, manager.db);
-      if (_state != SyncState.conflict) _done();
-    } on OfflineException {
-      _message = "Couldn't reach the server, so nothing changed. Try again when you're online.";
-      _set(SyncState.conflict);
-    } on ApiException catch (e) {
-      if (e.signedOut) {
-        await _expired();
-      } else {
-        _message = e.message;
+    await _exclusive(() async {
+      final company = manager.current, db = manager.db;
+      try {
+        final clash = _conflict;
+        if (clash == null || clash.companyId != company.id) return;
+        _set(SyncState.syncing);
+        if (await act(a, company, db, clash)) {
+          _done();
+        } else {
+          await _clash(a, company, db);
+        }
+      } on OfflineException {
+        _message = "Couldn't reach the server, so nothing changed. Try again when you're online.";
         _set(SyncState.conflict);
+      } on ApiException catch (e) {
+        if (e.signedOut) {
+          await _expired();
+        } else {
+          _message = e.message;
+          _set(SyncState.conflict);
+        }
       }
-    } finally {
-      _run = null;
-      done.complete();
+    });
+  }
+
+  // ------------------------------------------------------------ older copies
+
+  /// The copies of the open company's books the server still has, newest
+  /// first.
+  Future<List<ServerCopy>> olderCopies() =>
+      _withAccount((a) => api.history(a.token, _links[manager.current.id]!.remoteId!));
+
+  /// The books in one of [olderCopies], as a backup.
+  Future<String> readOlderCopy(ServerCopy copy) => _withAccount((a) async {
+    if (copy.format > booksFormat) {
+      throw ApiException(409, 'update_app', 'That copy was saved by a newer version of ApexBooks. Update the app first.');
     }
+    return booksFromPayload(await api.oldCopy(a.token, _links[manager.current.id]!.remoteId!, copy.id));
+  });
+
+  /// Whether the open company's books can be fetched again from the account.
+  bool get canFetchBooks => isOnServer(manager.current) && _links[manager.current.id]!.version > 0;
+
+  /// Puts the account's books in place of ones that can't be opened here.
+  Future<void> fetchBooks() async {
+    final company = manager.current;
+    await _exclusive(() async {
+      await _withAccount((a) async {
+        final remoteId = _links[company.id]!.remoteId!;
+        if ((await api.company(a.token, remoteId)).format > booksFormat) {
+          throw ApiException(409, 'update_app', 'These books were saved by a newer version of ApexBooks. Update the app first.');
+        }
+        final got = await api.download(a.token, remoteId);
+        if (got == null) throw ApiException(404, 'no_books', 'There are no books for this company in your account.');
+        await manager.replaceUnreadable(booksFromPayload(got.$2));
+        final hash = (await booksPayload(manager.db)).hash;
+        _update(company.id, (l) => l.copyWith(version: got.$1, hash: hash, waiting: false));
+        await _saveLinks();
+      });
+    });
+    await syncNow();
+  }
+
+  // ---------------------------------------------------------------- identity
+
+  /// Whether this device's books belong to an account that can vouch for the
+  /// user (to remove a forgotten PIN).
+  bool get canConfirmAccount => email != null && _ownerIds.isNotEmpty;
+
+  Set<String> get _ownerIds => {?_account?.user.id, for (final l in _links.values) l.userId};
+
+  /// Signs in again to the account these books belong to. Throws when the
+  /// password is wrong, or the account is another one.
+  Future<void> confirmAccount(String password) async {
+    final owners = _ownerIds;
+    final r = await api.signIn(email: email!, password: password);
+    if (!owners.contains(r.user.id)) {
+      throw ApiException(403, 'other_account', "These books don't belong to that account.");
+    }
+    final old = _account?.token;
+    unawaited(_signedIn(r));
+    if (old != null) unawaited(api.signOut(old).catchError((_) {}));
   }
 
   void _set(SyncState s) {
@@ -787,7 +1237,10 @@ class SyncService extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    manager.removeListener(_onCompanies);
+    manager
+      ..removeListener(_onCompanies)
+      ..leaving = null
+      ..left = null;
     _changes?.cancel();
     _pushTimer?.cancel();
     _poll?.cancel();

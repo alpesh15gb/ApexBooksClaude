@@ -53,11 +53,13 @@ myBillBook or Swipe.
 **App**
 - Dashboard with receivable, payable, cash and bank, this month's sales, purchases and expenses, 6-month sales chart, overdue and low-stock alerts
 - Light and dark themes, ₹ formatting with lakh/crore grouping
-- Backup to a JSON file and restore
+- Backup to a JSON file and restore; the last three sets of books that a restore or import replaced
+  stay on the device under Older copies, next to the ones the server keeps
+- Optional PIN lock per device (it hides the screen, it does not encrypt the books)
 - Sign in to keep books on your own ApexBooks server and use them from any browser or device:
   changes upload a few seconds after you make them, other devices' changes arrive within a
-  minute, and if two devices change the same books before syncing, you choose which to keep
-  (the other copy stays on the server)
+  minute, and if two devices change the same books before syncing, you compare them and
+  choose which to keep (the other copy stays on the server)
 - Desktop and tablet layout: side menu on wide windows, screens centred at a readable width,
   PDFs, CSVs and backups saved through a Save dialog, Ctrl+N for a new sale and Ctrl+1 to Ctrl+5
   to switch sections
@@ -94,8 +96,15 @@ flutter build web --release
 ```
 
 The Android app ID is `com.apexbooks.app`; the other platforms use `in.apexbooks.apexbooks`.
-The Android release build is signed with the debug key until you add your own keystore in
-`android/app/build.gradle.kts`. Use your own key before publishing to the Play Store.
+
+The Android release build is signed with the debug key until you give it your own. Keep one key and
+back it up: Android only installs an update signed with the same key as the app on the phone.
+
+- On your computer, make `android/key.properties` (never committed) with `storeFile`,
+  `storePassword`, `keyAlias` and `keyPassword`.
+- On GitHub, add four repository secrets: `ANDROID_KEYSTORE_BASE64` (the keystore file as base64),
+  `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. The build number is
+  the run number, so each build installs over the one before.
 
 ### Builds on GitHub
 
@@ -164,6 +173,10 @@ changes, so balances and reports are always in step with the latest entry.
 use another server. Without a server or a sign-in the app works on its own, as before. See
 [server/README.md](server/README.md) for the API, settings and deployment.
 
+Each upload says which data format the app writes (`booksFormat` in `lib/data/backup.dart`, equal to
+the database's `schemaVersion`); raise both together. The server refuses an upload from an older app
+once newer books are stored.
+
 Bill attachments are not synced yet: they stay on the device they were added on.
 
 ## Web notes
@@ -182,4 +195,5 @@ The design system, navigation and the redesign plan are described in
 App code: all rights reserved by the repository owner unless a licence is added. The bundled
 DejaVu Sans font (used so the ₹ sign prints in PDFs) is under its own free licence, see
 `assets/fonts/DejaVu-LICENSE.txt`. The app's interface font, Inter, is under the SIL Open Font
-Licence 1.1, see `assets/fonts/inter/LICENSE-OFL.txt`.
+Licence 1.1, see `assets/fonts/inter/LICENSE-OFL.txt`. Its files hold only Latin letters, digits, currency
+signs and common symbols, which keeps the first load small; other scripts use the device's own fonts.

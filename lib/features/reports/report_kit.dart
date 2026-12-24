@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/format.dart';
 import '../../data/business.dart';
 import '../../data/db.dart';
+import '../../data/gst_filing.dart';
 import '../../data/providers.dart';
 import '../../pdf/pdf_actions.dart';
 import '../../ui/ui.dart';
@@ -15,16 +16,22 @@ import 'report_pdf.dart';
 
 /// Everything a report needs, loaded together.
 class ReportData {
-  ReportData(this.books, this.lines, this.business);
+  ReportData(this.books, this.lines, this.business, [this.settings = const {}, this.adjustments = const []]);
   final BooksSnapshot books;
   final List<TxnLine> lines;
   final BusinessProfile business;
+  final Map<String, String> settings;
+
+  /// Stock changes made by hand.
+  final List<StockAdjustment> adjustments;
 }
 
 final reportDataProvider = FutureProvider<ReportData>((ref) async => ReportData(
       await ref.watch(snapshotProvider.future),
       await ref.watch(allLinesProvider.future),
       await ref.watch(businessProvider.future),
+      await ref.watch(settingsMapProvider.future),
+      await ref.watch(stockAdjustmentsProvider.future),
     ));
 
 /// Standard report page: title with the period underneath, period chips,
@@ -41,14 +48,22 @@ class ReportPage extends ConsumerStatefulWidget {
     this.usePeriod = true,
     this.initialPeriod = PeriodPreset.thisMonth,
     this.openingPeriod,
+    this.asOn,
+    this.onAsOn,
   });
 
   final String title;
   final bool usePeriod;
   final PeriodPreset initialPeriod;
 
+  /// Date of a report without a period; today when null. With [onAsOn] the
+  /// user can pick another one.
+  final DateTime? asOn;
+  final ValueChanged<DateTime>? onAsOn;
+
   /// Picks the first period shown once the books are loaded, in place of
-  /// [initialPeriod].
+  /// [initialPeriod]. Asked again when the business changes how often it
+  /// files GST returns.
   final PeriodPreset Function(ReportData data)? openingPeriod;
   final Widget Function(BuildContext context, ReportData data, Period period) builder;
 
@@ -63,11 +78,19 @@ enum _Export { csv, pdf }
 
 class _ReportPageState extends ConsumerState<ReportPage> {
   late Period _period = Period.of(widget.initialPeriod);
-  late bool _opened = widget.openingPeriod == null;
+  bool? _openedFor;
+
+  DateTime get _asOn => widget.asOn ?? DateTime.now();
+
+  Future<void> _pickAsOn() async {
+    final d = await showDatePicker(
+        context: context, initialDate: _asOn, firstDate: DateTime(2015), lastDate: DateTime.now());
+    if (d != null) widget.onAsOn!(d);
+  }
 
   String get _fileBase =>
       '${widget.title.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}'
-      '${widget.usePeriod ? '_${_stamp(_period.from)}_${_stamp(_period.to)}' : ''}';
+      '${widget.usePeriod ? '_${_stamp(_period.from)}_${_stamp(_period.to)}' : widget.asOn == null ? '' : '_${_stamp(_asOn)}'}';
 
   Future<void> _export(ReportData data, _Export kind) async {
     final rows = widget.csv!(data, _period);
@@ -78,7 +101,7 @@ class _ReportPageState extends ConsumerState<ReportPage> {
         final bytes = await buildReportPdf(
           business: data.business,
           title: widget.title,
-          period: widget.usePeriod ? '${_period.label}: ${_period.rangeText}' : 'As on ${dateFmt(DateTime.now())}',
+          period: widget.usePeriod ? '${_period.label}: ${_period.rangeText}' : 'As on ${dateFmt(_asOn)}',
           rows: rows,
           fonts: await loadPdfFonts(),
         );
@@ -102,22 +125,18 @@ class _ReportPageState extends ConsumerState<ReportPage> {
           ChoiceOption(
             p,
             PeriodChips._short(p),
-            subtitle: p == PeriodPreset.custom ? 'Pick a start and end date' : Period.of(p).rangeText,
+            subtitle: switch (p) {
+              PeriodPreset.custom => 'Pick a start and end date',
+              PeriodPreset.month => 'Any month of any year',
+              _ => Period.of(p).rangeText,
+            },
             icon: p == PeriodPreset.custom ? Icons.date_range_rounded : null,
           ),
       ],
     );
     if (picked == null || !mounted) return;
-    if (picked != PeriodPreset.custom) return setState(() => _period = Period.of(picked));
-    final range = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(2015),
-      lastDate: DateTime(2100),
-      initialDateRange: DateTimeRange(start: _period.from, end: _period.to),
-    );
-    if (range != null && mounted) {
-      setState(() => _period = Period.of(PeriodPreset.custom, from: range.start, to: range.end));
-    }
+    final period = await resolvePeriod(context, picked, _period);
+    if (period != null && mounted) setState(() => _period = period);
   }
 
   void _share(ReportData data) => showActionSheet(context, title: 'Share ${widget.title}', actions: [
@@ -154,11 +173,26 @@ class _ReportPageState extends ConsumerState<ReportPage> {
                 child: FieldTile(
                   key: const Key('report-period'),
                   label: 'Period',
-                  value: PeriodChips._short(_period.preset),
+                  value: _period.preset == PeriodPreset.month ? _period.label : PeriodChips._short(_period.preset),
                   caption: _period.rangeText,
                   icon: Icons.expand_more_rounded,
                   leading: Icon(Icons.calendar_month_rounded, color: context.cs.primary),
                   onTap: _pickPeriod,
+                ),
+              ),
+            )
+          else if (widget.onAsOn != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: Space.sm),
+              child: Material(
+                color: context.panel,
+                child: FieldTile(
+                  key: const Key('report-as-on'),
+                  label: 'Date',
+                  value: dateFmt(_asOn),
+                  icon: Icons.expand_more_rounded,
+                  leading: Icon(Icons.calendar_month_rounded, color: context.cs.primary),
+                  onTap: _pickAsOn,
                 ),
               ),
             )
@@ -167,7 +201,7 @@ class _ReportPageState extends ConsumerState<ReportPage> {
               padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.sm),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text('As on ${dateFmt(DateTime.now())}', style: context.tt.bodySmall),
+                child: Text('As on ${dateFmt(_asOn)}', style: context.tt.bodySmall),
               ),
             ),
           Expanded(child: AsyncBody(value: data, builder: (d) => widget.builder(context, d, _period))),
@@ -177,9 +211,10 @@ class _ReportPageState extends ConsumerState<ReportPage> {
   @override
   Widget build(BuildContext context) {
     final data = ref.watch(reportDataProvider);
-    if (!_opened && data.value != null) {
-      _opened = true;
-      _period = Period.of(widget.openingPeriod!(data.value!));
+    if (widget.openingPeriod != null && data.value != null) {
+      final quarterly = filesQuarterly(data.value!.settings);
+      if (_openedFor != quarterly) _period = Period.of(widget.openingPeriod!(data.value!));
+      _openedFor = quarterly;
     }
     if (isPhone(context)) return _phone(context, data);
     return Scaffold(
@@ -189,11 +224,18 @@ class _ReportPageState extends ConsumerState<ReportPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(widget.title, style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
-            Text(widget.usePeriod ? _period.rangeText : 'As on ${dateFmt(DateTime.now())}',
+            Text(widget.usePeriod ? _period.rangeText : 'As on ${dateFmt(_asOn)}',
                 style: context.tt.bodySmall),
           ],
         ),
         actions: [
+          if (widget.onAsOn != null)
+            TextButton.icon(
+              key: const Key('report-as-on'),
+              onPressed: _pickAsOn,
+              icon: const Icon(Icons.calendar_month_rounded, size: 18),
+              label: const Text('Change date'),
+            ),
           if (widget.csv != null && data.value != null)
             PopupMenuButton<_Export>(
               tooltip: 'Export',
@@ -258,7 +300,9 @@ class PeriodChips extends StatelessWidget {
   static const _presets = [
     PeriodPreset.thisMonth,
     PeriodPreset.lastMonth,
+    PeriodPreset.month,
     PeriodPreset.thisQuarter,
+    PeriodPreset.lastQuarter,
     PeriodPreset.thisFy,
     PeriodPreset.lastFy,
     PeriodPreset.today,
@@ -266,23 +310,14 @@ class PeriodChips extends StatelessWidget {
   ];
 
   static String _short(PeriodPreset p) => switch (p) {
-        PeriodPreset.today => 'Today',
-        PeriodPreset.thisMonth => 'This month',
-        PeriodPreset.lastMonth => 'Last month',
-        PeriodPreset.thisQuarter => 'This quarter',
         PeriodPreset.thisFy => 'This FY',
         PeriodPreset.lastFy => 'Last FY',
-        PeriodPreset.custom => 'Custom',
+        _ => presetName(p),
       };
 
-  Future<void> _custom(BuildContext context) async {
-    final range = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(2015),
-      lastDate: DateTime(2100),
-      initialDateRange: DateTimeRange(start: period.from, end: period.to),
-    );
-    if (range != null) onChanged(Period.of(PeriodPreset.custom, from: range.start, to: range.end));
+  Future<void> _choose(BuildContext context, PeriodPreset p) async {
+    final picked = await resolvePeriod(context, p, period);
+    if (picked != null) onChanged(picked);
   }
 
   @override
@@ -291,10 +326,11 @@ class PeriodChips extends StatelessWidget {
         child: FilterChipBar<PeriodPreset>(
           options: [
             for (final p in _presets)
-              FilterOption(p, _short(p), icon: p == PeriodPreset.custom ? Icons.date_range_rounded : null),
+              FilterOption(p, p == PeriodPreset.month && p == period.preset ? period.label : _short(p),
+                  icon: p == PeriodPreset.custom || p == PeriodPreset.month ? Icons.date_range_rounded : null),
           ],
           selected: period.preset,
-          onSelected: (p) => p == PeriodPreset.custom ? _custom(context) : onChanged(Period.of(p)),
+          onSelected: (p) => _choose(context, p),
         ),
       );
 }
@@ -332,7 +368,12 @@ class ReportList extends StatelessWidget {
 /// Row of headline numbers.
 class StatStrip extends StatelessWidget {
   const StatStrip(this.stats, {super.key});
-  final List<(String, double, Color?)> stats;
+
+  /// Label, figure and colour. A number is an amount of money; a count is
+  /// passed as text ('12').
+  final List<(String, Object, Color?)> stats;
+
+  static String _show(Object v) => v is num ? inr(v) : '$v';
 
   @override
   Widget build(BuildContext context) {
@@ -344,11 +385,11 @@ class StatStrip extends StatelessWidget {
           for (final s in stats)
             AmountLine(
               s.$1,
-              inr(s.$2),
+              _show(s.$2),
               color: s.$3,
               trailing: s.$3 == null
                   ? null
-                  : Text(inr(s.$2),
+                  : Text(_show(s.$2),
                       style: context.tt.bodyMedium?.copyWith(
                           fontSize: 15, fontWeight: FontWeight.w700, fontFeatures: tabular, color: s.$3)),
             ),
@@ -386,7 +427,7 @@ class StatStrip extends StatelessWidget {
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
-                  child: MoneyText(inr(s.$2), size: 20, color: s.$3 ?? context.cs.onSurface),
+                  child: MoneyText(_show(s.$2), size: 20, color: s.$3 ?? context.cs.onSurface),
                 ),
               ]),
             ),
@@ -519,6 +560,13 @@ class ReportTable extends StatelessWidget {
         Text(parts.skip(1).join(' '),
             style: base?.copyWith(fontSize: 11.5, color: base.color?.withValues(alpha: 0.6))),
       ]);
+    }
+    // An amount is never broken over two lines; it shrinks to fit instead.
+    if (!head && numeric && !text.contains(' ')) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: FittedBox(fit: BoxFit.scaleDown, child: Text(text, style: base)),
+      );
     }
     return Text(text,
         textAlign: numeric ? TextAlign.right : TextAlign.left,

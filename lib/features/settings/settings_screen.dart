@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/indian_states.dart';
+import '../../data/app_lock.dart';
 import '../../data/backup.dart';
 import '../../data/business.dart';
 import '../../data/providers.dart';
@@ -18,8 +19,11 @@ import '../account/sign_in_screen.dart';
 import '../companies/company_switcher.dart';
 import '../nav.dart';
 import '../sales/doc_preview_screen.dart';
+import '../transactions/recycle_bin_screen.dart';
+import '../transactions/taxed_docs_screen.dart';
 import '../onboarding/business_form_screen.dart';
 import '../sharing/messages.dart';
+import 'app_lock_screen.dart';
 import 'backup_screen.dart';
 import 'invoice_templates.dart';
 import 'vyapar_import_screen.dart';
@@ -42,7 +46,8 @@ const numberedTypes = [
 final nextNumbersProvider = FutureProvider<Map<TxnType, int>>((ref) async {
   ref.watch(dbVersionProvider);
   final repo = ref.watch(txnRepoProvider);
-  return {for (final t in numberedTypes) t: await repo.nextNumber(t)};
+  final prefs = await ref.watch(prefsProvider.future);
+  return {for (final t in numberedTypes) t: await repo.nextNumber(t, prefix: prefs.prefixFor(t))};
 });
 
 /// Largest signature image accepted, in bytes.
@@ -93,8 +98,10 @@ class _SettingsBody extends ConsumerWidget {
     final phone = isPhone(context);
     final template = InvoiceTemplate.fromSettings(settings);
     final last = lastBackupAt(settings);
-    final backup = backupStatus(last, DateTime.now());
+    final backup = backupStatus(last, DateTime.now(),
+        synced: ref.watch(syncServiceProvider)?.state == SyncState.synced);
     final companies = ref.watch(companyManagerProvider);
+    final lock = ref.watch(appLockProvider);
     final signature = (settings[signatureImageKey] ?? '').isEmpty ? null : settings[signatureImageKey];
     final logo = (settings[logoImageKey] ?? '').isEmpty ? null : settings[logoImageKey];
 
@@ -172,6 +179,40 @@ class _SettingsBody extends ConsumerWidget {
           value: b.showBankDetails && b.hasBankDetails,
           onChanged: !b.hasBankDetails ? null : (v) => _set(ref, 'business.showBankDetails', v ? '1' : '0'),
         ),
+        _TileRow(
+          key: const Key('credit-days'),
+          icon: Icons.event_available_rounded,
+          title: 'Time to pay',
+          subtitle: creditDaysLabel(prefs.creditDays),
+          onTap: () async {
+            final v = await showChoiceSheet<int>(context,
+                title: 'Time customers get to pay',
+                selected: prefs.creditDays,
+                options: [
+                  for (final d in {...creditDayChoices, prefs.creditDays})
+                    ChoiceOption(d, creditDaysLabel(d)),
+                ]);
+            if (v != null) await _set(ref, 'app.creditDays', '$v');
+          },
+        ),
+        if (!b.isGstRegistered)
+          _TileRow(
+            key: const Key('add-gstin'),
+            icon: Icons.verified_outlined,
+            title: "I've registered for GST",
+            subtitle: 'Add your GSTIN to charge GST. Until then it stays off your documents',
+            onTap: () => push(context, BusinessFormScreen(initial: b)),
+          ),
+        if (!b.isGstRegistered && taxedWithoutGstin(ref.watch(snapshotProvider).value).isNotEmpty)
+          _TileRow(
+            key: const Key('taxed-docs'),
+            icon: Icons.report_outlined,
+            iconColor: AppColors.warning,
+            title: 'Sales that charged GST',
+            subtitle: 'Made without a GSTIN: ${taxedWithoutGstin(ref.watch(snapshotProvider).value).length}. '
+                'Tap to check them',
+            onTap: () => push(context, const TaxedDocsScreen()),
+          ),
         _TileRow(
           icon: Icons.tag_rounded,
           title: 'Document numbering',
@@ -253,7 +294,7 @@ class _SettingsBody extends ConsumerWidget {
                   label: m.$2,
                   icon: m.$3,
                   selected: prefs.themeMode == m.$1,
-                  onTap: () => _set(ref, 'app.theme', m.$1),
+                  onTap: () => ref.read(deviceSettingsProvider.notifier).set(themeKey, m.$1),
                 ),
               ),
             ],
@@ -282,6 +323,28 @@ class _SettingsBody extends ConsumerWidget {
       icon: Icons.storage_rounded,
       color: AppColors.sky,
       children: [
+        _TileRow(
+          key: const Key('settings-bin'),
+          icon: Icons.restore_from_trash_rounded,
+          title: 'Recycle bin',
+          subtitle: switch (ref.watch(snapshotProvider).value?.deleted.length ?? 0) {
+            0 => 'Empty. Documents you delete come here first',
+            1 => '1 deleted document',
+            final n => '$n deleted documents',
+          },
+          onTap: () => push(context, const RecycleBinScreen()),
+        ),
+        if (lock != null)
+          ListenableBuilder(
+            listenable: lock,
+            builder: (context, _) => _TileRow(
+              key: const Key('settings-lock'),
+              icon: Icons.lock_outline_rounded,
+              title: 'App lock',
+              subtitle: lock.enabled ? 'On. A PIN is asked before your books show' : 'Off. Set a PIN to hide your books',
+              onTap: () => push(context, const AppLockScreen()),
+            ),
+          ),
         if (companies != null)
           ListenableBuilder(
             listenable: companies,
@@ -508,7 +571,7 @@ class _SettingsBody extends ConsumerWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Document numbering', style: ctx.tt.titleLarge),
                   const SizedBox(height: 2),
-                  Text('The prefix prints before the number. Numbers keep counting up from your last document.',
+                  Text('The prefix prints before the number. Numbers carry on from your last document unless you start again from 1.',
                       style: ctx.tt.bodySmall),
                 ]),
               ),
@@ -532,7 +595,20 @@ class _SettingsBody extends ConsumerWidget {
         initial: current,
         helper: 'Printed before the number, e.g. INV-25/',
         caps: true);
-    if (value != null) await _set(ref, 'prefix.${t.name}', value);
+    if (value == null || value == current) return;
+    final repo = ref.read(txnRepoProvider);
+    final next = await repo.nextNumber(t, prefix: value);
+    await _set(ref, 'prefix.${t.name}', value);
+    // A new prefix usually starts a new year or series.
+    if (next <= 1 || !context.mounted) return;
+    final restart = await confirmDialog(context,
+        title: 'Start again from 1?',
+        message: 'The next ${t.shortLabel.toLowerCase()} can be ${value}1, or carry on as $value$next. '
+            'Most businesses start again from 1 each financial year.',
+        confirm: 'Start from ${value}1',
+        cancel: 'Carry on',
+        destructive: false);
+    if (restart) await repo.restartNumbering(t, value);
   }
 
   Future<void> _editFooter(BuildContext context, WidgetRef ref, String current) async {

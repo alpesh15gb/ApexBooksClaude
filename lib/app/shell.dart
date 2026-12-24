@@ -1,7 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/app_lock.dart';
+import '../data/backup.dart' show themeKey;
 import '../data/providers.dart';
 import '../data/txn_type.dart';
 import '../features/account/account_menu.dart';
@@ -9,6 +12,7 @@ import '../features/companies/company_switcher.dart';
 import '../features/nav.dart';
 import '../ui/ui.dart';
 import '../widgets/responsive.dart';
+import '../widgets/common.dart' show InitialsAvatar;
 import 'command_palette.dart';
 import 'sections.dart';
 
@@ -60,6 +64,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// focus: after a click on plain page content nothing may have it.
   bool _onKey(KeyEvent e) {
     if (e is! KeyDownEvent || !mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    if (ref.read(appLockProvider)?.locked ?? false) return false;
     for (final s in _shortcuts.entries) {
       if (s.key.accepts(e, HardwareKeyboard.instance)) {
         s.value();
@@ -81,10 +86,11 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   bool _hasOpenScreen(AppSection s) => _navKeys[s]?.currentState?.canPop() ?? false;
 
-  /// Below the desktop width, what is showing depends on the open screens.
+  /// What Back does depends on the open screens and, below the desktop
+  /// width, so does what is showing.
   void _routesChanged() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !isWide(context)) setState(() {});
+      if (mounted) setState(() {});
     });
   }
 
@@ -99,7 +105,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     final cur = ref.read(sectionProvider);
     if (cur == s) {
       // Tapping the current section again returns to its first screen.
-      _navKeys[s]?.currentState?.popUntil((r) => r.isFirst);
+      final nav = _navKeys[s]?.currentState;
+      if (nav != null) popToFirst(nav);
     }
     ref.read(sectionProvider.notifier).go(s);
   }
@@ -188,7 +195,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           ),
       );
       return PopScope(
-        canPop: wide || !covered,
+        canPop: !covered,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _navKeys[current]?.currentState?.maybePop();
         },
@@ -285,11 +292,14 @@ class _Sidebar extends ConsumerWidget {
     final prefs = ref.watch(prefsProvider).value;
     final dark = context.isDark;
     final w = extended ? 248.0 : 80.0;
+    // Laptops at 768 px high: tighter rows, so every section stays in view.
+    final short = MediaQuery.sizeOf(context).height < 860;
 
     Widget item(AppSection s) => _NavItem(
           section: s,
           selected: s == current,
           extended: extended,
+          short: short,
           onTap: () => onSelect(s),
         );
 
@@ -316,10 +326,6 @@ class _Sidebar extends ConsumerWidget {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('ApexBooks', style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
-                    CompanyNameButton(
-                      child: Text(business?.name ?? '',
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
-                    ),
                   ]),
                 ),
                 IconButton(
@@ -338,7 +344,7 @@ class _Sidebar extends ConsumerWidget {
                 message: 'Expand sidebar',
                 child: IconButton(
                   key: const Key('sidebar-toggle'),
-                  constraints: const BoxConstraints.tightFor(width: 36, height: 28),
+                  constraints: BoxConstraints.tightFor(width: _touch ? 48 : 36, height: _touch ? 48 : 28),
                   padding: EdgeInsets.zero,
                   style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
                   onPressed: () => onToggle(true),
@@ -346,12 +352,13 @@ class _Sidebar extends ConsumerWidget {
                 ),
               ),
             ),
+          if ((business?.name ?? '').isNotEmpty) _CompanyRow(name: business!.name, extended: extended),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.xs),
             child: extended
                 ? _SearchButton(onTap: onSearch)
                 : _RailTooltip(
-                    message: 'Search (Ctrl K)',
+                    message: 'Search (${shortcutLabel('K')})',
                     child: IconButton.outlined(
                         onPressed: onSearch, icon: const Icon(Icons.search_rounded, semanticLabel: 'Search')),
                   ),
@@ -379,7 +386,7 @@ class _Sidebar extends ConsumerWidget {
                 for (final (title, sections) in AppSection.sidebarGroups) ...[
                   if (title != null && extended)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(Space.md, Space.lg, 0, Space.xs),
+                      padding: EdgeInsets.fromLTRB(Space.md, short ? Space.sm : Space.lg, 0, short ? 0 : Space.xs),
                       child: Text(title.toUpperCase(),
                           style: context.tt.labelSmall
                               ?.copyWith(color: context.cs.onSurfaceVariant, letterSpacing: 1)),
@@ -392,19 +399,20 @@ class _Sidebar extends ConsumerWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.all(Space.md),
+            padding: EdgeInsets.symmetric(horizontal: Space.md, vertical: short ? Space.xs : Space.md),
             child: Column(children: [
               AccountSidebarButton(extended: extended),
-              const SizedBox(height: Space.sm),
+              SizedBox(height: short ? Space.xs : Space.sm),
               item(AppSection.settings),
-              const SizedBox(height: Space.xs),
+              SizedBox(height: short ? 0 : Space.xs),
               _NavButton(
                 icon: dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
                 label: dark ? 'Light mode' : 'Dark mode',
                 extended: extended,
+                short: short,
                 onTap: () => ref
-                    .read(settingsRepoProvider)
-                    .set('app.theme', dark ? 'light' : 'dark'),
+                    .read(deviceSettingsProvider.notifier)
+                    .set(themeKey, dark ? 'light' : 'dark'),
                 trailing: prefs?.themeMode == 'system' ? 'Auto' : null,
               ),
             ]),
@@ -415,8 +423,63 @@ class _Sidebar extends ConsumerWidget {
   }
 }
 
+/// The open company, under the app's name. Tapping it opens the list of
+/// companies.
+class _CompanyRow extends ConsumerWidget {
+  const _CompanyRow({required this.name, required this.extended});
+  final String name;
+  final bool extended;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final canSwitch = ref.watch(companyManagerProvider) != null;
+    final avatar = InitialsAvatar(name, radius: 15);
+    final row = Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        key: const Key('sidebar-company'),
+        borderRadius: BorderRadius.circular(Radii.md),
+        onTap: canSwitch ? () => showCompanySwitcher(context, ref) : null,
+        child: SizedBox(
+          height: 48,
+          child: extended
+              ? Row(children: [
+                  const SizedBox(width: Space.sm),
+                  avatar,
+                  const SizedBox(width: Space.sm),
+                  Expanded(
+                    child: Text(name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.tt.labelLarge?.copyWith(fontWeight: FontWeight.w700)),
+                  ),
+                  if (canSwitch) Icon(Icons.unfold_more_rounded, size: 18, color: context.cs.onSurfaceVariant),
+                  const SizedBox(width: Space.sm),
+                ])
+              : Center(child: avatar),
+        ),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Space.md),
+      child: Semantics(
+        container: true,
+        button: canSwitch,
+        label: canSwitch ? 'Switch company' : null,
+        child: extended ? row : _RailTooltip(message: canSwitch ? '$name. Switch company' : name, child: row),
+      ),
+    );
+  }
+}
+
+/// Sidebar rows are tapped with a finger on tablets, so they are taller there.
+bool get _touch =>
+    defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
+
 class _NavItem extends StatelessWidget {
-  const _NavItem({required this.section, required this.selected, required this.extended, required this.onTap});
+  const _NavItem(
+      {required this.section, required this.selected, required this.extended, required this.onTap, this.short = false});
+  final bool short;
   final AppSection section;
   final bool selected;
   final bool extended;
@@ -428,6 +491,7 @@ class _NavItem extends StatelessWidget {
         label: section.label,
         selected: selected,
         extended: extended,
+        short: short,
         onTap: onTap,
       );
 }
@@ -440,7 +504,10 @@ class _NavButton extends StatelessWidget {
     required this.onTap,
     this.selected = false,
     this.trailing,
+    this.short = false,
   });
+
+  final bool short;
 
   final IconData icon;
   final String label;
@@ -454,7 +521,7 @@ class _NavButton extends StatelessWidget {
     final fg = selected ? context.cs.primary : context.cs.onSurfaceVariant;
     final tile = AnimatedContainer(
       duration: Motion.fast,
-      margin: EdgeInsets.symmetric(vertical: extended ? 2 : 1),
+      margin: EdgeInsets.symmetric(vertical: extended && !short ? 2 : 1),
       decoration: BoxDecoration(
         color: selected ? context.cs.primaryContainer.withValues(alpha: context.isDark ? 0.6 : 0.8) : null,
         borderRadius: BorderRadius.circular(Radii.md),
@@ -465,7 +532,7 @@ class _NavButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(Radii.md),
           onTap: onTap,
           child: SizedBox(
-            height: extended ? 44 : 38,
+            height: _touch ? 48 : (extended && !short ? 44 : 38),
             child: Row(
               mainAxisAlignment: extended ? MainAxisAlignment.start : MainAxisAlignment.center,
               children: [
@@ -514,7 +581,7 @@ class _SearchButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(Radii.md),
           onTap: onTap,
           child: Container(
-            height: 42,
+            height: _touch ? 48 : 42,
             padding: const EdgeInsets.symmetric(horizontal: Space.md),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(Radii.md),
@@ -527,7 +594,7 @@ class _SearchButton extends StatelessWidget {
                 child: Text('Search or jump to',
                     style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant)),
               ),
-              const KbdHint('Ctrl K'),
+              KbdHint(shortcutLabel('K')),
             ]),
           ),
         ),
@@ -564,6 +631,8 @@ class _BottomBar extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(s.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: context.tt.labelSmall?.copyWith(
                   color: sel ? context.cs.onSurface : context.cs.onSurfaceVariant,
                   fontWeight: sel ? FontWeight.w700 : FontWeight.w500,

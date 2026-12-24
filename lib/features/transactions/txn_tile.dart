@@ -19,7 +19,7 @@ Color statusColor(DocStatus s) => switch (s) {
       DocStatus.overdue => AppColors.negative,
       DocStatus.open => AppColors.brand,
       DocStatus.converted => AppColors.positive,
-      DocStatus.cancelled => AppColors.muted,
+      DocStatus.cancelled || DocStatus.deleted => AppColors.muted,
       DocStatus.done => AppColors.accent,
     };
 

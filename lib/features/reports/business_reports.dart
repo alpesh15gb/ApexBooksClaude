@@ -7,6 +7,7 @@ import '../../data/books.dart';
 import '../../data/db.dart';
 import '../../data/gst_reports.dart';
 import '../../data/insights.dart';
+import '../../data/report_figures.dart';
 import '../../data/txn_type.dart';
 import '../../ui/ui.dart';
 import '../../widgets/period.dart';
@@ -26,7 +27,18 @@ bool _narrow(BuildContext context) => MediaQuery.sizeOf(context).width < 640;
 final _day = DateFormat('d MMM');
 final _mon = DateFormat('MMM yy');
 
-/// Groups values by day (periods up to 45 days) or month, oldest first.
+/// How many of [values] to draw: those still to come (from index [ahead]) are
+/// left out unless something is dated in them.
+int _drawn(List<double> values, int ahead) {
+  var n = values.length;
+  while (n > 1 && n > ahead && values[n - 1] == 0) {
+    n--;
+  }
+  return n;
+}
+
+/// Groups values by day (periods up to 45 days) or month, oldest first. Days
+/// and months still to come are left out unless something is dated in them.
 List<ChartPoint> trendPoints(Iterable<Txn> docs, Period p, double Function(Txn) value) {
   final from = dateOnly(p.from), to = dateOnly(p.to);
   final days = to.difference(from).inDays + 1;
@@ -36,7 +48,8 @@ List<ChartPoint> trendPoints(Iterable<Txn> docs, Period p, double Function(Txn) 
       final i = dateOnly(t.date).difference(from).inDays;
       if (i >= 0 && i < days) v[i] += value(t);
     }
-    return [for (var i = 0; i < days; i++) ChartPoint(_day.format(from.add(Duration(days: i))), round2(v[i]))];
+    final n = _drawn(v, dateOnly(DateTime.now()).difference(from).inDays + 1);
+    return [for (var i = 0; i < n; i++) ChartPoint(_day.format(from.add(Duration(days: i))), round2(v[i]))];
   }
   final months = <DateTime>[];
   for (var m = DateTime(from.year, from.month); !m.isAfter(to); m = DateTime(m.year, m.month + 1)) {
@@ -47,14 +60,21 @@ List<ChartPoint> trendPoints(Iterable<Txn> docs, Period p, double Function(Txn) 
     final i = (t.date.year - from.year) * 12 + t.date.month - from.month;
     if (i >= 0 && i < v.length) v[i] += value(t);
   }
-  return [for (var i = 0; i < months.length; i++) ChartPoint(_mon.format(months[i]), round2(v[i]))];
+  final last = _drawn(v, _monthsUntilNow(from));
+  return [for (var i = 0; i < last; i++) ChartPoint(_mon.format(months[i]), round2(v[i]))];
+}
+
+/// Months from the one holding [from] to the current one, both counted.
+int _monthsUntilNow(DateTime from) {
+  final now = DateTime.now();
+  return (now.year - from.year) * 12 + now.month - from.month + 1;
 }
 
 String _partyOr(Txn t, [String fallback = 'Cash']) => t.partyName.isEmpty ? fallback : t.partyName;
 
 String _status(PayStatus s) => switch (s) {
       PayStatus.paid => 'Paid',
-      PayStatus.partial => 'Partial',
+      PayStatus.partial => 'Partly paid',
       PayStatus.unpaid => 'Unpaid',
       PayStatus.overdue => 'Overdue',
     };
@@ -62,65 +82,98 @@ String _status(PayStatus s) => switch (s) {
 // ---------------------------------------------------------------------------
 // Sales and purchase registers
 
+enum RegisterFilter { all, unpaid, overdue, paid }
+
 /// Sales or purchase register with payment status.
-class RegisterReport extends StatelessWidget {
+class RegisterReport extends StatefulWidget {
   const RegisterReport({super.key, required this.side});
   final TxnSide side;
 
-  Set<TxnType> get _types => side == TxnSide.sale
+  @override
+  State<RegisterReport> createState() => _RegisterReportState();
+}
+
+class _RegisterReportState extends State<RegisterReport> {
+  RegisterFilter _filter = RegisterFilter.all;
+
+  Set<TxnType> get _types => widget.side == TxnSide.sale
       ? {TxnType.saleInvoice, TxnType.saleReturn}
       : {TxnType.purchaseBill, TxnType.purchaseReturn};
 
   @override
   Widget build(BuildContext context) {
-    final isSale = side == TxnSide.sale;
+    final isSale = widget.side == TxnSide.sale;
     return ReportPage(
       title: isSale ? 'Sales report' : 'Purchase report',
-      csv: (d, p) => [
-        ['Date', 'Type', 'Number', 'Party', 'GSTIN', 'Taxable', 'CGST', 'SGST', 'IGST', 'Total', isSale ? 'Received' : 'Paid', 'Balance due'],
-        for (final t in _docs(d, p, _types))
-          [
-            dateShort(t.date),
-            typeOf(t).shortLabel,
-            docNumber(t),
-            t.partyName,
-            t.partyGstin,
-            n2(t.taxable),
-            n2(t.cgst),
-            n2(t.sgst),
-            n2(t.igst),
-            n2(t.total),
-            n2(t.paid),
-            n2(d.books.dueOf(t)),
-          ],
-      ],
-      builder: (context, d, p) => _RegisterBody(d: d, p: p, side: side, types: _types),
+      csv: (d, p) => registerRows(
+          d, _docs(d, p, _types).where((t) => _passes(d, t, _filter)).toList(), widget.side),
+      builder: (context, d, p) => _RegisterBody(
+        d: d,
+        p: p,
+        side: widget.side,
+        types: _types,
+        filter: _filter,
+        onFilter: (f) => setState(() => _filter = f),
+      ),
     );
   }
 }
 
-enum _StatusFilter { all, unpaid, overdue, paid }
+/// Credit and debit notes take away from the sales or purchases listed.
+double _noteSign(Txn t) => t.type == TxnType.saleReturn.name || t.type == TxnType.purchaseReturn.name ? -1 : 1;
 
-class _RegisterBody extends StatefulWidget {
-  const _RegisterBody({required this.d, required this.p, required this.side, required this.types});
+/// The register as it is exported: notes below zero, and a total that adds up.
+List<List<Object?>> registerRows(ReportData d, List<Txn> docs, TxnSide side) {
+  final isSale = side == TxnSide.sale;
+  List<double> amounts(Txn t) => [
+        for (final v in [t.taxable, t.cgst, t.sgst, t.igst, t.additionalCharges, t.roundOff, t.total, t.paid])
+          _noteSign(t) * v,
+        d.books.dueOf(t),
+      ];
+  final all = docs.map(amounts).toList();
+  return [
+    ['Date', 'Type', 'Number', if (!isSale) 'Supplier bill no.', 'Party', 'GSTIN', 'Taxable', 'CGST', 'SGST', 'IGST',
+      'Extra charges', 'Round-off', 'Total', isSale ? 'Received' : 'Paid', 'Balance due'],
+    for (final (i, t) in docs.indexed)
+      [
+        dateShort(t.date),
+        typeOf(t).shortLabel,
+        docNumber(t),
+        if (!isSale) t.refNo,
+        t.partyName,
+        t.partyGstin,
+        for (final v in all[i]) n2(v),
+      ],
+    if (docs.isNotEmpty)
+      ['Total', '', '', if (!isSale) '', '', '', for (var c = 0; c < all.first.length; c++) n2(all.map((r) => r[c]).sum)],
+  ];
+}
+
+bool _passes(ReportData d, Txn t, RegisterFilter f) {
+  final s = _noteSign(t) < 0 ? null : payStatus(t, d.books.dueOf(t));
+  return switch (f) {
+    RegisterFilter.all => true,
+    RegisterFilter.paid => s == PayStatus.paid,
+    RegisterFilter.overdue => s == PayStatus.overdue,
+    RegisterFilter.unpaid => s != null && s != PayStatus.paid,
+  };
+}
+
+class _RegisterBody extends StatelessWidget {
+  const _RegisterBody(
+      {required this.d, required this.p, required this.side, required this.types, required this.filter, required this.onFilter});
   final ReportData d;
   final Period p;
   final TxnSide side;
   final Set<TxnType> types;
-
-  @override
-  State<_RegisterBody> createState() => _RegisterBodyState();
-}
-
-class _RegisterBodyState extends State<_RegisterBody> {
-  _StatusFilter _filter = _StatusFilter.all;
+  final RegisterFilter filter;
+  final ValueChanged<RegisterFilter> onFilter;
 
   @override
   Widget build(BuildContext context) {
-    final d = widget.d;
-    final isSale = widget.side == TxnSide.sale;
+    final isSale = side == TxnSide.sale;
     final main = isSale ? TxnType.saleInvoice : TxnType.purchaseBill;
-    final all = _docs(d, widget.p, widget.types);
+    final all = _docs(d, p, types);
     if (all.isEmpty) {
       return EmptyIllustration(
         icon: Icons.receipt_long_outlined,
@@ -134,29 +187,12 @@ class _RegisterBodyState extends State<_RegisterBody> {
       );
     }
     PayStatus? st(Txn t) => typeOf(t) == main ? payStatus(t, d.books.dueOf(t)) : null;
-    final docs = all.where((t) {
-      final s = st(t);
-      return switch (_filter) {
-        _StatusFilter.all => true,
-        _StatusFilter.paid => s == PayStatus.paid,
-        _StatusFilter.overdue => s == PayStatus.overdue,
-        _StatusFilter.unpaid => s != null && s != PayStatus.paid,
-      };
-    }).toList();
+    final docs = all.where((t) => _passes(d, t, filter)).toList();
     final gross = all.where((t) => typeOf(t) == main).map((t) => t.total).sum;
     final returns = all.where((t) => typeOf(t) != main).map((t) => t.total).sum;
     final due = all.where((t) => typeOf(t) == main).map(d.books.dueOf).sum;
     final narrow = _narrow(context);
     final color = isSale ? AppColors.positive : AppColors.brand;
-    int count(_StatusFilter f) => all.where((t) {
-          final s = st(t);
-          return switch (f) {
-            _StatusFilter.all => true,
-            _StatusFilter.paid => s == PayStatus.paid,
-            _StatusFilter.overdue => s == PayStatus.overdue,
-            _StatusFilter.unpaid => s != null && s != PayStatus.paid,
-          };
-        }).length;
 
     return ReportList(
       top: [
@@ -170,23 +206,23 @@ class _RegisterBodyState extends State<_RegisterBody> {
           title: isSale ? 'Sales trend' : 'Purchase trend',
           subtitle: 'Net of ${isSale ? 'credit' : 'debit'} notes, with tax',
           child: AreaChart(
-            points: trendPoints(all, widget.p, (t) => typeOf(t) == main ? t.total : -t.total),
+            points: trendPoints(all, p, (t) => typeOf(t) == main ? t.total : -t.total),
             color: color,
             height: 180,
           ),
         ),
-        FilterChipBar<_StatusFilter>(
+        FilterChipBar<RegisterFilter>(
           options: [
-            for (final f in _StatusFilter.values)
+            for (final f in RegisterFilter.values)
               FilterOption(f, switch (f) {
-                _StatusFilter.all => 'All',
-                _StatusFilter.unpaid => 'Unpaid',
-                _StatusFilter.overdue => 'Overdue',
-                _StatusFilter.paid => 'Paid',
-              }, count: count(f)),
+                RegisterFilter.all => 'All',
+                RegisterFilter.unpaid => 'Unpaid',
+                RegisterFilter.overdue => 'Overdue',
+                RegisterFilter.paid => 'Paid',
+              }, count: all.where((t) => _passes(d, t, f)).length),
           ],
-          selected: _filter,
-          onSelected: (f) => setState(() => _filter = f),
+          selected: filter,
+          onSelected: onFilter,
         ),
       ],
       table: ReportTable(
@@ -204,7 +240,7 @@ class _RegisterBodyState extends State<_RegisterBody> {
           for (final t in docs)
             narrow
                 ? [
-                    '${_partyOr(t)}\n${typeOf(t).shortLabel} ${docNumber(t)} · ${dateShort(t.date)}',
+                    '${_partyOr(t)}\n${typeOf(t).shortLabel} ${docNumber(t)} · ${dateFmt(t.date)}',
                     inrPlain(t.total),
                     st(t) == null ? 'Note' : _status(st(t)!),
                   ]
@@ -258,15 +294,19 @@ class DayBookReport extends StatelessWidget {
               _cash(t) > 0 ? n2(_cash(t)) : '',
               _cash(t) < 0 ? n2(-_cash(t)) : '',
             ],
+          ..._cashTotals(d, p),
         ],
         builder: (context, d, p) {
           final docs = _docs(d, p, TxnType.values.toSet());
           if (docs.isEmpty) {
-            return const EmptyIllustration(
-              icon: Icons.menu_book_outlined,
-              title: 'No entries in this period',
-              message: 'Pick another period to see every sale, payment and expense.',
-            );
+            return ReportList(top: [
+              _CashBalances(d: d, p: p),
+              const EmptyIllustration(
+                icon: Icons.menu_book_outlined,
+                title: 'No entries in this period',
+                message: 'Pick another period to see every sale, payment and expense.',
+              ),
+            ]);
           }
           final moneyIn = docs.map(_cash).where((v) => v > 0).sum;
           final moneyOut = -docs.map(_cash).where((v) => v < 0).sum;
@@ -277,8 +317,8 @@ class DayBookReport extends StatelessWidget {
               StatStrip([
                 ('Money in', moneyIn, AppColors.positive),
                 ('Money out', moneyOut, AppColors.negative),
-                ('Net', moneyIn - moneyOut, null),
               ]),
+              _CashBalances(d: d, p: p),
             ],
             table: ReportTable(
               columns: narrow
@@ -294,7 +334,12 @@ class DayBookReport extends StatelessWidget {
                 for (final t in docs)
                   narrow
                       ? [
-                          '${who(t)}\n${typeOf(t).shortLabel} ${docNumber(t)} · ${dateShort(t.date)}',
+                          [
+                            '${who(t)}\n${typeOf(t).shortLabel} ${docNumber(t)}',
+                            dateFmt(t.date),
+                            // A sale on credit moves no money, so its amount would be nowhere.
+                            if ((_cash(t).abs() - t.total).abs() > 0.009) 'Total ${inr(t.total)}',
+                          ].join(' · '),
                           _cash(t) > 0 ? inrPlain(_cash(t)) : '',
                           _cash(t) < 0 ? inrPlain(-_cash(t)) : '',
                         ]
@@ -314,6 +359,51 @@ class DayBookReport extends StatelessWidget {
           );
         },
       );
+}
+
+/// The last rows of a day book or cash flow export: cash and bank at both
+/// ends, and the money that moved.
+List<List<Object?>> _cashTotals(ReportData d, Period p) {
+  final c = cashBetween(d.books.allAccounts, d.books.txns, from: p.from, to: p.to);
+  final moves = d.books.txns.where((t) => inRange(t.date, p.from, p.to)).map(cashEffect);
+  List<Object?> row(String label, double a, [double? b]) => [label, '', '', '', '', n2(a), b == null ? '' : n2(b)];
+  return [
+    row('Cash and bank at the start', c.opening),
+    row('Cash and bank at the end', c.closing),
+    row('Total', moves.where((v) => v > 0).sum, -moves.where((v) => v < 0).sum),
+  ];
+}
+
+/// Cash and bank at the start and the end of a period, and with [byAccount]
+/// where the money is. Removed accounts that still hold money count too.
+class _CashBalances extends StatelessWidget {
+  const _CashBalances({required this.d, required this.p, this.byAccount = false});
+  final ReportData d;
+  final Period p;
+  final bool byAccount;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = cashBetween(d.books.allAccounts, d.books.txns, from: p.from, to: p.to);
+    final first = DateTime(1900);
+    final until = !byAccount
+        ? const <Txn>[]
+        : d.books.txns.where((t) => inRange(t.date, first, p.to)).toList();
+    final at = byAccount ? accountBalances(d.books.allAccounts, until) : const <int, double>{};
+    final loose = byAccount ? round2(c.closing - at.values.sum) : 0.0;
+    return ReportSection(
+      key: const Key('cash-balances'),
+      title: 'Cash and bank',
+      child: Column(children: [
+        StatementRow('At the start', c.opening),
+        StatementRow('At the end', c.closing, strong: true),
+        for (final a in d.books.allAccounts)
+          if (byAccount && (a.isActive || at[a.id]!.abs() > 0.009))
+            StatementRow(shownName(a.name, a.isActive), at[a.id]!, indent: true),
+        if (loose.abs() > 0.009) StatementRow('Entries without an account', loose, indent: true),
+      ]),
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -343,6 +433,7 @@ class CategoryReport extends StatelessWidget {
         ['Date', 'Number', 'Category', 'Party', 'Mode', 'Amount', 'Notes'],
         for (final t in _docs(d, p, {type}))
           [dateShort(t.date), docNumber(t), t.category, t.partyName, t.paymentMode, n2(t.total), t.notes],
+        ['Total', '', '', '', '', n2(_docs(d, p, {type}).map((t) => t.total).sum), ''],
       ],
       builder: (context, d, p) {
         final docs = _docs(d, p, {type});
@@ -384,7 +475,7 @@ class CategoryReport extends StatelessWidget {
           top: [
             StatStrip([
               ('Total', total, isExpense ? AppColors.negative : AppColors.positive),
-              ('Entries', docs.length.toDouble(), null),
+              ('Entries', '${docs.length}', null),
               ('Largest category', entries.first.value, null),
             ]),
             ReportSection(
@@ -412,7 +503,7 @@ class CategoryReport extends StatelessWidget {
             rows: [
               for (final t in docs)
                 [
-                  '${t.category.isEmpty ? type.label : t.category}\n${[dateShort(t.date), if (t.partyName.isNotEmpty) t.partyName, if (t.notes.isNotEmpty) t.notes].join(' · ')}',
+                  '${t.category.isEmpty ? type.label : t.category}\n${[dateFmt(t.date), if (t.partyName.isNotEmpty) t.partyName, if (t.notes.isNotEmpty) t.notes].join(' · ')}',
                   t.paymentMode,
                   inrPlain(t.total),
                 ],
@@ -432,45 +523,67 @@ class CategoryReport extends StatelessWidget {
 enum _BalanceFilter { all, collect, pay }
 
 /// Receivable and payable for every party.
-class PartyBalancesReport extends StatelessWidget {
+class PartyBalancesReport extends StatefulWidget {
   const PartyBalancesReport({super.key});
+
+  @override
+  State<PartyBalancesReport> createState() => _PartyBalancesReportState();
+}
+
+class _PartyBalancesReportState extends State<PartyBalancesReport> {
+  _BalanceFilter _filter = _BalanceFilter.all;
 
   @override
   Widget build(BuildContext context) => ReportPage(
         title: 'All parties balance',
         usePeriod: false,
-        csv: (d, p) => [
-          ['Party', 'Type', 'Phone', 'GSTIN', 'Receivable', 'Payable'],
-          for (final party in d.books.parties)
-            [
-              party.name,
-              party.partyType,
-              party.phone,
-              party.gstin,
-              (d.books.partyBalance[party.id] ?? 0) > 0 ? n2(d.books.partyBalance[party.id]!) : '',
-              (d.books.partyBalance[party.id] ?? 0) < 0 ? n2(-d.books.partyBalance[party.id]!) : '',
-            ],
-        ],
-        builder: (context, d, p) => _PartyBalancesBody(d: d),
+        csv: (d, p) => partyBalanceRows(d, [for (final x in _balanceParties(d)) if (_balancePasses(d, x, _filter)) x]),
+        builder: (context, d, p) =>
+            _PartyBalancesBody(d: d, filter: _filter, onFilter: (f) => setState(() => _filter = f)),
       );
 }
 
-class _PartyBalancesBody extends StatefulWidget {
-  const _PartyBalancesBody({required this.d});
-  final ReportData d;
+double _partyBalance(ReportData d, Party x) => d.books.partyBalance[x.id] ?? 0;
 
-  @override
-  State<_PartyBalancesBody> createState() => _PartyBalancesBodyState();
+/// Every party in use, and removed ones that still owe or are owed.
+List<Party> _balanceParties(ReportData d) => d.books.allParties
+    .where((x) => x.isActive || _partyBalance(d, x).abs() > 0.009)
+    .sorted((a, b) => _partyBalance(d, b).abs().compareTo(_partyBalance(d, a).abs()));
+
+bool _balancePasses(ReportData d, Party x, _BalanceFilter f) => switch (f) {
+      _BalanceFilter.all => true,
+      _BalanceFilter.collect => _partyBalance(d, x) > 0.009,
+      _BalanceFilter.pay => _partyBalance(d, x) < -0.009,
+    };
+
+List<List<Object?>> partyBalanceRows(ReportData d, [List<Party>? shown]) {
+  final parties = shown ?? _balanceParties(d);
+  final balances = parties.map((x) => _partyBalance(d, x));
+  return [
+    ['Party', 'Type', 'Phone', 'GSTIN', 'Receivable', 'Payable'],
+    for (final x in parties)
+      [
+        shownName(x.name, x.isActive),
+        x.partyType,
+        x.phone,
+        x.gstin,
+        _partyBalance(d, x) > 0 ? n2(_partyBalance(d, x)) : '',
+        _partyBalance(d, x) < 0 ? n2(-_partyBalance(d, x)) : '',
+      ],
+    ['Total', '', '', '', n2(balances.where((v) => v > 0).sum), n2(-balances.where((v) => v < 0).sum)],
+  ];
 }
 
-class _PartyBalancesBodyState extends State<_PartyBalancesBody> {
-  _BalanceFilter _f = _BalanceFilter.all;
+class _PartyBalancesBody extends StatelessWidget {
+  const _PartyBalancesBody({required this.d, required this.filter, required this.onFilter});
+  final ReportData d;
+  final _BalanceFilter filter;
+  final ValueChanged<_BalanceFilter> onFilter;
 
   @override
   Widget build(BuildContext context) {
-    final d = widget.d;
-    double bal(Party x) => d.books.partyBalance[x.id] ?? 0;
-    final all = d.books.parties.sorted((a, b) => bal(b).abs().compareTo(bal(a).abs()));
+    double bal(Party x) => _partyBalance(d, x);
+    final all = _balanceParties(d);
     if (all.isEmpty) {
       return EmptyIllustration(
         icon: Icons.people_outline,
@@ -485,11 +598,7 @@ class _PartyBalancesBodyState extends State<_PartyBalancesBody> {
     }
     final receivable = all.map(bal).where((v) => v > 0).sum;
     final payable = -all.map(bal).where((v) => v < 0).sum;
-    final parties = switch (_f) {
-      _BalanceFilter.all => all,
-      _BalanceFilter.collect => all.where((x) => bal(x) > 0.009).toList(),
-      _BalanceFilter.pay => all.where((x) => bal(x) < -0.009).toList(),
-    };
+    final parties = all.where((x) => _balancePasses(d, x, filter)).toList();
     final sum = receivable + payable;
     return ReportList(
       top: [
@@ -517,9 +626,9 @@ class _PartyBalancesBodyState extends State<_PartyBalancesBody> {
               ),
               const SizedBox(height: Space.sm),
               Row(children: [
-                Expanded(child: ChartLegend(color: AppColors.positive, label: 'Customers owe you', value: inrShort(receivable))),
+                Expanded(child: ChartLegend(color: AppColors.positive, label: 'To collect', value: inrShort(receivable))),
                 const SizedBox(width: Space.lg),
-                Expanded(child: ChartLegend(color: AppColors.negative, label: 'You owe suppliers', value: inrShort(payable))),
+                Expanded(child: ChartLegend(color: AppColors.negative, label: 'To pay', value: inrShort(payable))),
               ]),
             ]),
           ),
@@ -529,8 +638,8 @@ class _PartyBalancesBodyState extends State<_PartyBalancesBody> {
             FilterOption(_BalanceFilter.collect, 'To collect', count: all.where((x) => bal(x) > 0.009).length),
             FilterOption(_BalanceFilter.pay, 'To pay', count: all.where((x) => bal(x) < -0.009).length),
           ],
-          selected: _f,
-          onSelected: (f) => setState(() => _f = f),
+          selected: filter,
+          onSelected: onFilter,
         ),
       ],
       table: ReportTable(
@@ -538,7 +647,7 @@ class _PartyBalancesBodyState extends State<_PartyBalancesBody> {
         rows: [
           for (final x in parties)
             [
-              '${x.name}\n${[x.partyType, if (x.phone.isNotEmpty) x.phone].join(' · ')}',
+              '${shownName(x.name, x.isActive)}\n${[x.partyType, if (x.phone.isNotEmpty) x.phone].join(' · ')}',
               inrPlain(bal(x).abs()),
               bal(x) > 0.009 ? 'Collect' : bal(x) < -0.009 ? 'Pay' : 'Settled',
             ],
@@ -549,78 +658,106 @@ class _PartyBalancesBodyState extends State<_PartyBalancesBody> {
   }
 }
 
-/// Unpaid sale invoices grouped by how long they have been open.
-class ReceivableAgeingReport extends StatelessWidget {
-  const ReceivableAgeingReport({super.key});
+/// What customers owe, or what is owed to suppliers, by how old it is. The
+/// total is the "To collect" or "To pay" shown on the home screen.
+class AgeingReport extends StatelessWidget {
+  const AgeingReport({super.key, this.side = TxnSide.sale});
+  final TxnSide side;
 
-  static List<Txn> _open(ReportData d) => d.books.txns
-      .where((t) => isActive(t) && typeOf(t) == TxnType.saleInvoice && d.books.dueOf(t) > 0.009)
-      .sorted((a, b) => a.date.compareTo(b.date));
-
-  static int _age(Txn t) => dateOnly(DateTime.now()).difference(dateOnly(t.date)).inDays;
+  List<AgeingRow> _rows(ReportData d) =>
+      partyAgeing(d.books.allParties, d.books.txns, d.books.dues, d.books.partyBalance, side: side);
 
   @override
-  Widget build(BuildContext context) => ReportPage(
-        title: 'Receivable ageing',
-        usePeriod: false,
-        csv: (d, p) => [
-          ['Party', 'Number', 'Date', 'Due date', 'Age (days)', 'Balance due'],
-          for (final t in _open(d))
-            [t.partyName, docNumber(t), dateShort(t.date), t.dueDate == null ? '' : dateShort(t.dueDate!), _age(t), n2(d.books.dueOf(t))],
-        ],
-        builder: (context, d, p) {
-          final open = _open(d);
-          if (open.isEmpty) {
-            return const EmptyIllustration(
-              icon: Icons.verified_rounded,
-              color: AppColors.positive,
-              title: 'Every invoice is paid',
-              message: 'Nothing is waiting to be collected.',
-            );
-          }
-          final buckets = receivableAgeing(d.books.txns, d.books.dues);
-          final total = buckets.map((b) => b.amount).sum;
-          const colors = [AppColors.positive, AppColors.sky, AppColors.warning, AppColors.negative];
-          return ReportList(
-            top: [
-              StatStrip([
-                ('Outstanding', total, AppColors.positive),
-                ('Over 60 days', buckets[2].amount + buckets[3].amount, AppColors.negative),
-              ]),
-              ReportSection(
-                title: 'How old are your dues?',
-                subtitle: 'Days since the invoice date',
-                child: Column(children: [
-                  for (var i = 0; i < buckets.length; i++)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Row(children: [
-                        SizedBox(width: 96, child: Text(buckets[i].label, style: context.tt.bodySmall)),
-                        Expanded(
-                            child: ProgressBar(value: total == 0 ? 0 : buckets[i].amount / total, color: colors[i], height: 10)),
-                        SizedBox(
-                          width: 120,
-                          child: Text('${inrRound(buckets[i].amount)} · ${buckets[i].count}',
-                              textAlign: TextAlign.right,
-                              style: context.tt.labelMedium?.copyWith(fontFeatures: tabular)),
-                        ),
-                      ]),
-                    ),
-                ]),
-              ),
+  Widget build(BuildContext context) {
+    final isSale = side == TxnSide.sale;
+    final today = DateTime.now();
+    return ReportPage(
+      title: isSale ? 'Receivable ageing' : 'Supplier dues ageing',
+      usePeriod: false,
+      csv: (d, p) {
+        final rows = _rows(d);
+        return [
+          ['Party', 'Number', if (!isSale) 'Supplier bill no.', 'Date', 'Due date', 'Age (days)', 'Balance due'],
+          for (final r in rows)
+            [
+              shownName(r.party.name, r.party.isActive),
+              r.label,
+              if (!isSale) r.txn?.refNo ?? '',
+              dateShort(r.date),
+              r.txn?.dueDate == null ? '' : dateShort(r.txn!.dueDate!),
+              r.age(today),
+              n2(r.amount),
             ],
-            table: ReportTable(
-              columns: const [ReportCol('Party / invoice', flex: 5), ReportCol('Age', flex: 2, numeric: true), ReportCol('Due', flex: 3, numeric: true)],
-              rows: [
-                for (final t in open)
-                  ['${_partyOr(t)}\n${docNumber(t)} · ${dateShort(t.date)}', '${_age(t)}d', inrPlain(d.books.dueOf(t))],
-              ],
-              footer: ['${open.length} invoices', '', inrPlain(total)],
-              onTap: (i) => openTxn(context, open[i]),
-            ),
+          ['Total', '', if (!isSale) '', '', '', '', n2(rows.map((r) => r.amount).sum)],
+        ];
+      },
+      builder: (context, d, p) {
+        final rows = _rows(d);
+        if (rows.isEmpty) {
+          return EmptyIllustration(
+            icon: Icons.verified_rounded,
+            color: AppColors.positive,
+            title: isSale ? 'Every invoice is paid' : 'Every bill is paid',
+            message: isSale ? 'Nothing is waiting to be collected.' : 'You owe your suppliers nothing.',
           );
-        },
-      );
+        }
+        final buckets = ageingBuckets(rows, now: today);
+        final total = round2(rows.map((r) => r.amount).sum);
+        const colors = [AppColors.positive, AppColors.sky, AppColors.warning, AppColors.negative];
+        return ReportList(
+          top: [
+            StatStrip([
+              (isSale ? 'To collect' : 'To pay', total, isSale ? AppColors.positive : AppColors.negative),
+              ('Over 60 days', buckets[2].amount + buckets[3].amount, AppColors.negative),
+            ]),
+            ReportSection(
+              title: isSale ? 'How old are your dues?' : 'How old is what you owe?',
+              subtitle: 'Days since the ${isSale ? 'invoice' : 'bill'} date',
+              child: Column(children: [
+                for (var i = 0; i < buckets.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(children: [
+                      SizedBox(width: 96, child: Text(buckets[i].label, style: context.tt.bodySmall)),
+                      Expanded(child: ProgressBar(value: total <= 0 ? 0 : buckets[i].amount / total, color: colors[i], height: 10)),
+                      SizedBox(
+                        width: 120,
+                        child: Text('${inrRound(buckets[i].amount)} · ${buckets[i].count}',
+                            textAlign: TextAlign.right, style: context.tt.labelMedium?.copyWith(fontFeatures: tabular)),
+                      ),
+                    ]),
+                  ),
+              ]),
+            ),
+          ],
+          table: ReportTable(
+            columns: [
+              ReportCol(isSale ? 'Party / invoice' : 'Supplier / bill', flex: 5),
+              const ReportCol('Age', flex: 2, numeric: true),
+              const ReportCol('Due', flex: 3, numeric: true),
+            ],
+            rows: [
+              for (final r in rows)
+                [
+                  '${shownName(r.party.name, r.party.isActive)}\n${r.label} · ${dateFmt(r.date)}',
+                  r.amount < 0 ? '' : '${r.age(today)}d',
+                  inrPlain(r.amount),
+                ],
+            ],
+            footer: ['Total', '', inrPlain(total)],
+            onTap: (i) => switch (rows[i].txn) {
+              final t? => openTxn(context, t),
+              null => openParty(context, rows[i].party.id),
+            },
+          ),
+          after: [
+            ReportNote('Payments clear the oldest ${isSale ? 'invoice' : 'bill'} first. Opening balances are included, and '
+                '${isSale ? 'advances' : 'advances you paid'} are taken off, so the total matches the party balances.'),
+          ],
+        );
+      },
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -643,18 +780,19 @@ class StockSummaryReport extends StatelessWidget {
         title: lowOnly ? 'Low stock' : 'Stock summary',
         usePeriod: false,
         csv: (d, p) => [
-          ['Item', 'HSN', 'Unit', 'Stock qty', 'Purchase price (ex-tax)', 'Stock value', 'Sale price', 'Low stock level'],
+          ['Item', 'HSN', 'Unit', 'Stock qty', d.business.isGstRegistered ? 'Purchase price (ex-tax)' : 'Purchase price', 'Stock value', 'Sale price', 'Low stock level'],
           for (final i in _items(d))
             [
               i.name,
               i.hsn,
               i.unit,
-              qtyFmt(d.books.stock[i.id] ?? 0),
-              n2(purchaseCostExTax(i)),
-              n2((d.books.stock[i.id] ?? 0) * purchaseCostExTax(i)),
+              qtyPlain(d.books.stock[i.id] ?? 0),
+              n2(_cost(d, i)),
+              n2(_stockValue(d, [i])),
               n2(i.salePrice),
-              qtyFmt(i.lowStockAlert),
+              qtyPlain(i.lowStockAlert),
             ],
+          ['Total', '', '', '', '', n2(_stockValue(d, _items(d))), '', ''],
         ],
         builder: (context, d, p) {
           final items = _items(d);
@@ -667,9 +805,11 @@ class StockSummaryReport extends StatelessWidget {
             );
           }
           double qty(Item i) => d.books.stock[i.id] ?? 0;
-          double value(Item i) => qty(i) * purchaseCostExTax(i);
-          final total = items.map(value).sum;
-          final saleValue = items.map((i) => qty(i) * i.salePrice).sum;
+          double value(Item i) => _stockValue(d, [i]);
+          final total = _stockValue(d, items);
+          final saleValue = stockValueAtSale(items, d.books.stock, registered: d.business.isGstRegistered);
+          final below = items.where((i) => qty(i) < 0).toList();
+          final noCost = items.where((i) => qty(i) > 0 && _cost(d, i) <= 0).length;
           final low = items.where((i) => _isLow(d, i)).length;
           final out = items.where((i) => qty(i) <= 0).length;
           final top = items.sorted((a, b) => value(b).compareTo(value(a))).take(5).toList();
@@ -682,10 +822,35 @@ class StockSummaryReport extends StatelessWidget {
               Row(children: [
                 Expanded(child: _CountTile(label: 'Products', value: items.length, color: AppColors.brand)),
                 const SizedBox(width: Space.md),
-                Expanded(child: _CountTile(label: 'Low on stock', value: low, color: AppColors.warning)),
+                Expanded(child: _CountTile(label: 'Low', value: low, color: AppColors.warning)),
                 const SizedBox(width: Space.md),
-                Expanded(child: _CountTile(label: 'Out of stock', value: out, color: AppColors.negative)),
+                Expanded(child: _CountTile(label: 'Out', value: out, color: AppColors.negative)),
               ]),
+              if (noCost > 0)
+                NoCostWarning(
+                  noCost == 1
+                      ? '1 item in stock has no purchase price, so your stock is worth more than this.'
+                      : '$noCost items in stock have no purchase price, so your stock is worth more than this.',
+                  ids: (d) => {
+                    for (final i in d.books.items)
+                      if (i.itemType == 'product' && (d.books.stock[i.id] ?? 0) > 0 && _cost(d, i) <= 0) i.id,
+                  },
+                ),
+              if (below.isNotEmpty)
+                ReportSection(
+                  key: const Key('below-zero-stock'),
+                  title: 'Below zero',
+                  subtitle: 'More was sold than you had. These count as no stock. Enter the missing purchase or correct the stock.',
+                  child: Column(children: [
+                    for (final i in below)
+                      ListRow(
+                        dense: true,
+                        title: i.name,
+                        trailing: '${qtyFmt(qty(i))} ${i.unit}',
+                        onTap: () => openItem(context, i.id),
+                      ),
+                  ]),
+                ),
               if (!lowOnly && total > 0)
                 ReportSection(
                   title: 'Where your stock value sits',
@@ -745,16 +910,19 @@ class _CountTile extends StatelessWidget {
       );
 }
 
+/// Row for lines typed in on a bill without picking an item.
+const _typedIn = 'Typed in, not in your items';
+
 /// Quantity and taxable value per item for sales or purchases.
 class ItemWiseReport extends StatelessWidget {
   const ItemWiseReport({super.key, required this.side});
   final TxnSide side;
 
-  List<(Item, ItemMovement)> _rows(ReportData d, Period p) {
+  List<(Item?, ItemMovement)> _rows(ReportData d, Period p) {
     final m = itemWiseTotals(d.books.txns, d.lines, side: side, from: p.from, to: p.to);
     return [
       for (final e in m.entries)
-        if (d.books.itemById[e.key] != null) (d.books.itemById[e.key]!, e.value),
+        (d.books.itemById[e.key], e.value),
     ].sorted((a, b) => b.$2.amount.compareTo(a.$2.amount));
   }
 
@@ -765,7 +933,11 @@ class ItemWiseReport extends StatelessWidget {
       title: isSale ? 'Item-wise sales' : 'Item-wise purchases',
       csv: (d, p) => [
         ['Item', 'HSN', 'Unit', 'Quantity', 'Taxable value'],
-        for (final r in _rows(d, p)) [r.$1.name, r.$1.hsn, r.$1.unit, qtyFmt(r.$2.qty), n2(r.$2.amount)],
+        for (final r in _rows(d, p))
+          r.$1 == null
+              ? [_typedIn, '', '', '', n2(r.$2.amount)]
+              : [r.$1!.name, r.$1!.hsn, r.$1!.unit, qtyPlain(r.$2.qty), n2(r.$2.amount)],
+        ['Total', '', '', '', n2(_rows(d, p).map((r) => r.$2.amount).sum)],
       ],
       builder: (context, d, p) {
         final rows = _rows(d, p);
@@ -777,18 +949,18 @@ class ItemWiseReport extends StatelessWidget {
           );
         }
         final total = rows.map((r) => r.$2.amount).sum;
-        final qty = rows.map((r) => r.$2.qty).sum;
-        final top = rows.take(8).toList();
+        final items = rows.where((r) => r.$1 != null).toList();
+        final top = items.take(8).toList();
         final color = isSale ? AppColors.positive : AppColors.brand;
         return ReportList(
           top: [
             StatStrip([
               ('Taxable value', total, color),
-              ('Average per item', total / rows.length, null),
+              ('Items', '${items.length}', null),
             ]),
-            ReportSection(
+            if (top.isNotEmpty) ReportSection(
               title: isSale ? 'Best sellers' : 'Most bought',
-              subtitle: '${rows.length} items, ${qtyFmt(qty)} units in all',
+              subtitle: 'By value, without GST',
               child: Column(children: [
                 for (var k = 0; k < top.length; k++)
                   Padding(
@@ -800,7 +972,7 @@ class ItemWiseReport extends StatelessWidget {
                       ),
                       Expanded(
                         flex: 3,
-                        child: Text(top[k].$1.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
+                        child: Text(top[k].$1!.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
                       ),
                       Expanded(
                         flex: 5,
@@ -823,10 +995,18 @@ class ItemWiseReport extends StatelessWidget {
             columns: const [ReportCol('Item', flex: 5), ReportCol('Qty', flex: 3, numeric: true), ReportCol('Value', flex: 3, numeric: true)],
             rows: [
               for (final r in rows)
-                ['${r.$1.name}${r.$1.hsn.isEmpty ? '' : '\nHSN ${r.$1.hsn}'}', '${qtyFmt(r.$2.qty)} ${r.$1.unit}', inrPlain(r.$2.amount)]
+                r.$1 == null
+                    ? [_typedIn, '', inrPlain(r.$2.amount)]
+                    : [
+                        '${r.$1!.name}${r.$1!.hsn.isEmpty ? '' : '\nHSN ${r.$1!.hsn}'}',
+                        '${qtyFmt(r.$2.qty)} ${r.$1!.unit}',
+                        inrPlain(r.$2.amount),
+                      ],
             ],
             footer: ['Total', '', inrPlain(total)],
-            onTap: (i) => openItem(context, rows[i].$1.id),
+            onTap: (i) {
+              if (rows[i].$1 case final item?) openItem(context, item.id);
+            },
           ),
         );
       },
@@ -837,6 +1017,72 @@ class ItemWiseReport extends StatelessWidget {
 // ---------------------------------------------------------------------------
 // Profit and loss
 
+/// Cost of one unit: without GST the business can claim back.
+double _cost(ReportData d, Item i) => unitCostOf(i, registered: d.business.isGstRegistered);
+
+double _stockValue(ReportData d, Iterable<Item> items, [Map<int, double>? stock]) =>
+    stockValueAtCost(items, stock ?? d.books.stock, registered: d.business.isGstRegistered);
+
+ProfitLoss _profitLoss(ReportData d, DateTime from, DateTime to) => buildProfitLoss(d.books.txns, d.lines, d.books.allItems,
+    registered: d.business.isGstRegistered, adjustments: d.adjustments, from: from, to: to);
+
+/// Says that a figure is off because items have no purchase price, and opens
+/// the list of them.
+class NoCostWarning extends StatelessWidget {
+  const NoCostWarning(this.text, {super.key, required this.ids});
+  final String text;
+  final Set<int> Function(ReportData d) ids;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+        key: const Key('no-cost-warning'),
+        elevated: false,
+        color: AppColors.warning.withValues(alpha: 0.08),
+        onTap: () => push(context, NoCostItemsPage(ids: ids)),
+        child: Row(children: [
+          const Icon(Icons.warning_amber_rounded, color: AppColors.warning),
+          const SizedBox(width: Space.md),
+          Expanded(child: Text(text, style: context.tt.bodyMedium)),
+          const Icon(Icons.chevron_right_rounded),
+        ]),
+      );
+}
+
+String soldWithoutCost(int n) => n == 1
+    ? '1 item sold has no purchase price, so profit looks higher than it is.'
+    : '$n items sold have no purchase price, so profit looks higher than it is.';
+
+/// Items to fill in the purchase price of. One leaves the list once it has a
+/// price.
+class NoCostItemsPage extends StatelessWidget {
+  const NoCostItemsPage({super.key, required this.ids});
+  final Set<int> Function(ReportData d) ids;
+
+  @override
+  Widget build(BuildContext context) => ReportPage(
+        title: 'No purchase price',
+        usePeriod: false,
+        builder: (context, d, p) {
+          final items = [for (final id in ids(d)) ?d.books.itemById[id]].sortedBy((i) => i.name.toLowerCase());
+          if (items.isEmpty) {
+            return const EmptyIllustration(
+              icon: Icons.verified_rounded,
+              color: AppColors.positive,
+              title: 'Every item has a purchase price',
+            );
+          }
+          return ReportList(
+            top: const [ReportNote('Open an item and enter what you pay for it. Past sales without a cost use it too.')],
+            table: ReportTable(
+              columns: const [ReportCol('Item', flex: 5), ReportCol('Sale price', flex: 3, numeric: true)],
+              rows: [for (final i in items) [shownName(i.name, i.isActive), inrPlain(i.salePrice)]],
+              onTap: (k) => openItem(context, items[k].id),
+            ),
+          );
+        },
+      );
+}
+
 /// Profit and loss statement.
 class ProfitLossReport extends StatelessWidget {
   const ProfitLossReport({super.key});
@@ -846,18 +1092,22 @@ class ProfitLossReport extends StatelessWidget {
         title: 'Profit & Loss',
         initialPeriod: PeriodPreset.thisFy,
         csv: (d, p) {
-          final pl = buildProfitLoss(d.books.txns, d.lines, d.books.allItems, from: p.from, to: p.to);
+          final pl = _profitLoss(d, p.from, p.to);
           return [
             ['Particulars', 'Amount'],
-            ['Sales (taxable value)', n2(pl.sales)],
+            [d.business.isGstRegistered ? 'Sales (taxable value)' : 'Sales', n2(pl.sales)],
             ['Less: sale returns', n2(pl.saleReturns)],
             ['Add: other charges on invoices', n2(pl.otherCharges)],
             ['Net sales', n2(pl.netSales)],
             ['Cost of goods sold', n2(pl.costOfGoodsSold)],
             ['Services and non-stock purchases', n2(pl.directCosts)],
+            ['Extra charges on purchase bills', n2(pl.purchaseCharges)],
+            ['Damaged, lost and expired stock', n2(pl.stockWrittenOff)],
             ['Gross profit', n2(pl.grossProfit)],
             for (final e in pl.expenses.entries) ['Expense: ${e.key}', n2(e.value)],
+            ['Discount given on payments', n2(pl.discountGiven)],
             for (final e in pl.otherIncome.entries) ['Other income: ${e.key}', n2(e.value)],
+            ['Discount received on payments', n2(pl.discountReceived)],
             ['Net profit', n2(pl.netProfit)],
             [],
             ['Purchases in period (for reference)', n2(pl.purchases)],
@@ -865,7 +1115,8 @@ class ProfitLossReport extends StatelessWidget {
           ];
         },
         builder: (context, d, p) {
-          final pl = buildProfitLoss(d.books.txns, d.lines, d.books.allItems, from: p.from, to: p.to);
+          final pl = _profitLoss(d, p.from, p.to);
+          final registered = d.business.isGstRegistered;
           final profit = pl.netProfit;
           final margin = pl.netSales == 0 ? null : profit / pl.netSales * 100;
           final good = profit >= 0;
@@ -875,24 +1126,28 @@ class ProfitLossReport extends StatelessWidget {
           for (var m = DateTime(p.from.year, p.from.month); !m.isAfter(p.to); m = DateTime(m.year, m.month + 1)) {
             months.add(m);
           }
+          // Months still to come are left out unless something is dated in them.
+          final soFar = _monthsUntilNow(p.from);
           final monthly = months.length < 2
               ? const <(DateTime, ProfitLoss)>[]
               : [
-                  for (final m in months)
-                    (
+                  for (final (i, m) in months.indexed)
+                    if ((
                       m,
-                      buildProfitLoss(d.books.txns, d.lines, d.books.allItems,
-                          from: m.isBefore(p.from) ? p.from : m,
-                          to: DateTime(m.year, m.month + 1, 0).isAfter(p.to) ? p.to : DateTime(m.year, m.month + 1, 0)),
-                    ),
+                      _profitLoss(d, m.isBefore(p.from) ? p.from : m,
+                          DateTime(m.year, m.month + 1, 0).isAfter(p.to) ? p.to : DateTime(m.year, m.month + 1, 0)),
+                    ) case final x when i < soFar || x.$2.netSales != 0 || x.$2.netProfit != 0)
+                      x,
                 ];
 
           final waterfall = [
             ('Net sales', pl.netSales, AppColors.brand),
             ('Cost of goods', pl.costOfGoodsSold, AppColors.warning),
-            if (pl.directCosts != 0) ('Other purchases', pl.directCosts, AppColors.warning),
-            ('Expenses', pl.totalExpenses, AppColors.negative),
-            if (pl.totalOtherIncome != 0) ('Other income', pl.totalOtherIncome, AppColors.accent),
+            if (pl.totalDirectCosts != pl.costOfGoodsSold)
+              ('Other direct costs', round2(pl.totalDirectCosts - pl.costOfGoodsSold), AppColors.warning),
+            ('Expenses', round2(pl.totalExpenses + pl.discountGiven), AppColors.negative),
+            if (pl.totalOtherIncome + pl.discountReceived != 0)
+              ('Other income', round2(pl.totalOtherIncome + pl.discountReceived), AppColors.accent),
             (good ? 'Net profit' : 'Net loss', profit.abs(), good ? AppColors.positive : AppColors.negative),
           ];
           final top = waterfall.map((w) => w.$2.abs()).fold<double>(0, (a, b) => a > b ? a : b);
@@ -914,7 +1169,7 @@ class ProfitLossReport extends StatelessWidget {
                       ),
                       const SizedBox(height: Space.sm),
                       Text(
-                        margin == null ? 'No sales in this period' : '${margin.toStringAsFixed(1)}% of net sales · before GST',
+                        margin == null ? 'No sales in this period' : '${margin.toStringAsFixed(1)}% of net sales${d.business.isGstRegistered ? ' · before GST' : ''}',
                         style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 12),
                       ),
                     ]),
@@ -935,10 +1190,12 @@ class ProfitLossReport extends StatelessWidget {
                     ),
                 ]),
               ),
+              if (pl.noCostItems.isNotEmpty)
+                NoCostWarning(soldWithoutCost(pl.noCostItems.length), ids: (d) => _profitLoss(d, p.from, p.to).noCostItems),
               StatStrip([
                 ('Net sales', pl.netSales, AppColors.brand),
                 ('Gross profit', pl.grossProfit, AppColors.accent),
-                ('Expenses', pl.totalExpenses, AppColors.negative),
+                ('Expenses', round2(pl.totalExpenses + pl.discountGiven), AppColors.negative),
               ]),
               ReportSection(
                 title: 'From sales to profit',
@@ -965,7 +1222,7 @@ class ProfitLossReport extends StatelessWidget {
                   child: Column(children: [
                     BarChart(
                       points: [for (final m in monthly) ChartPoint(_mon.format(m.$1), m.$2.netSales)],
-                      second: [for (final m in monthly) ChartPoint(_mon.format(m.$1), m.$2.netProfit < 0 ? 0 : m.$2.netProfit)],
+                      second: [for (final m in monthly) ChartPoint(_mon.format(m.$1), m.$2.netProfit)],
                       color: AppColors.brand,
                       secondColor: AppColors.positive,
                       height: 180,
@@ -983,30 +1240,37 @@ class ProfitLossReport extends StatelessWidget {
                   Text('Statement', style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                   const SizedBox(height: Space.sm),
                   _StatementHead('Income'),
-                  StatementRow('Sales (taxable value)', pl.sales, indent: true),
+                  StatementRow(d.business.isGstRegistered ? 'Sales (taxable value)' : 'Sales', pl.sales, indent: true),
                   if (pl.saleReturns != 0) StatementRow('Sale returns', pl.saleReturns, minus: true, indent: true),
                   if (pl.otherCharges != 0) StatementRow('Other charges on invoices', pl.otherCharges, indent: true),
                   StatementRow('Net sales', pl.netSales, strong: true),
                   _StatementHead('Direct costs'),
-                  StatementRow('Items sold at purchase price', pl.costOfGoodsSold, minus: true, indent: true),
+                  StatementRow('Cost of items sold', pl.costOfGoodsSold, minus: true, indent: true),
                   if (pl.directCosts != 0)
                     StatementRow('Services and non-stock purchases', pl.directCosts, minus: true, indent: true),
+                  if (pl.purchaseCharges != 0)
+                    StatementRow('Extra charges on purchase bills', pl.purchaseCharges, minus: true, indent: true),
+                  if (pl.stockWrittenOff != 0)
+                    StatementRow('Damaged, lost and expired stock', pl.stockWrittenOff, minus: true, indent: true),
                   StatementRow('Gross profit', pl.grossProfit, strong: true),
-                  if (pl.expenses.isNotEmpty) ...[
+                  if (pl.expenses.isNotEmpty || pl.discountGiven != 0) ...[
                     _StatementHead('Expenses'),
                     for (final e in pl.expenses.entries) StatementRow(e.key, e.value, minus: true, indent: true),
-                    StatementRow('Total expenses', pl.totalExpenses, strong: true),
+                    if (pl.discountGiven != 0) StatementRow('Discount given on payments', pl.discountGiven, minus: true, indent: true),
+                    StatementRow('Total expenses', round2(pl.totalExpenses + pl.discountGiven), strong: true),
                   ],
-                  if (pl.otherIncome.isNotEmpty) ...[
+                  if (pl.otherIncome.isNotEmpty || pl.discountReceived != 0) ...[
                     _StatementHead('Other income'),
                     for (final e in pl.otherIncome.entries) StatementRow(e.key, e.value, indent: true),
+                    if (pl.discountReceived != 0) StatementRow('Discount received on payments', pl.discountReceived, indent: true),
                   ],
                   Divider(height: Space.xl, color: context.line),
                   StatementRow(good ? 'Net profit' : 'Net loss', profit.abs(),
                       strong: true, color: good ? AppColors.positive : AppColors.negative),
                 ]),
               ),
-              ReportNote('Amounts exclude GST. Cost of goods sold uses each item\'s current purchase price. '
+              ReportNote('${registered ? 'Amounts are without GST, except GST you can\'t claim back, which counts as a cost. ' : 'Amounts are what you billed and paid, GST you paid included. '}'
+                  'An item costs what its purchase price was when you sold it; stock written off uses today\'s price. '
                   'Services and lines without a saved item count as a cost on the bill date; '
                   'stock counts when it is sold. '
                   'Purchases in this period: ${inr(pl.purchases)}.'),
@@ -1055,15 +1319,19 @@ class CashFlowReport extends StatelessWidget {
               cashEffect(t) > 0 ? n2(cashEffect(t)) : '',
               cashEffect(t) < 0 ? n2(-cashEffect(t)) : '',
             ],
+          ..._cashTotals(d, p),
         ],
         builder: (context, d, p) {
           final docs = _moving(d, p);
           if (docs.isEmpty) {
-            return const EmptyIllustration(
-              icon: Icons.swap_vert_rounded,
-              title: 'No money moved in this period',
-              message: 'Payments, paid invoices and expenses show up here.',
-            );
+            return ReportList(top: [
+              _CashBalances(d: d, p: p, byAccount: true),
+              const EmptyIllustration(
+                icon: Icons.swap_vert_rounded,
+                title: 'No money moved in this period',
+                message: 'Payments, paid invoices and expenses show up here.',
+              ),
+            ]);
           }
           final moneyIn = docs.map(cashEffect).where((v) => v > 0).sum;
           final moneyOut = -docs.map(cashEffect).where((v) => v < 0).sum;
@@ -1096,6 +1364,7 @@ class CashFlowReport extends StatelessWidget {
                 ('Money out', moneyOut, AppColors.negative),
                 ('Net cash flow', moneyIn - moneyOut, null),
               ]),
+              _CashBalances(d: d, p: p, byAccount: true),
               ReportSection(
                 title: 'In and out',
                 child: Column(children: [

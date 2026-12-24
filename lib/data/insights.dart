@@ -3,6 +3,7 @@ import 'package:collection/collection.dart';
 import '../core/format.dart';
 import 'books.dart';
 import 'db.dart';
+import 'gst_filing.dart';
 import 'gst_reports.dart';
 import 'txn_type.dart';
 
@@ -81,13 +82,28 @@ class OverLimitParty {
 
 /// A GST return due date.
 class DueDate {
-  DueDate(this.title, this.period, this.date, this.daysLeft);
+  DueDate(this.title, this.period, this.date, this.daysLeft, {this.either = false});
   final String title;
 
-  /// The tax period the return covers, e.g. "Nov 2026".
+  /// The tax period the return covers, e.g. "Nov 2026" or "Oct to Dec 2026".
   final String period;
   final DateTime date;
+
+  /// Below zero when the return is overdue.
   final int daysLeft;
+
+  /// Due on the 22nd or the 24th, depending on the state; see [returnDueDate].
+  final bool either;
+
+  bool get isOverdue => daysLeft < 0;
+
+  /// "Overdue by 4 days", "Due today", "Due in 3 days".
+  String get when => switch (daysLeft) {
+        < 0 => 'Overdue by ${-daysLeft} ${daysLeft == -1 ? 'day' : 'days'}',
+        0 => 'Due today',
+        1 => 'Due tomorrow',
+        _ => 'Due in $daysLeft days',
+      };
 }
 
 enum TipTone { good, bad, warn, info }
@@ -103,16 +119,29 @@ class InsightTip {
   final String detail;
 }
 
-/// Receivables split by how late they are.
+/// Dues split by how old they are.
 class AgeingBucket {
-  AgeingBucket(this.label, this.minDays, this.maxDays);
+  AgeingBucket(this.label, this.maxDays);
   final String label;
-  final int minDays;
 
   /// Inclusive upper bound; null means no limit.
   final int? maxDays;
   double amount = 0;
   int count = 0;
+}
+
+/// One amount in an ageing report: a document, an opening balance ([txn] is
+/// null and [amount] above zero), or what has to come off a party's
+/// documents to reach their balance ([amount] below zero).
+class AgeingRow {
+  AgeingRow(this.party, this.label, this.date, this.amount, {this.txn});
+  final Party party;
+  final String label;
+  final DateTime date;
+  final double amount;
+  final Txn? txn;
+
+  int age(DateTime today) => dateOnly(today).difference(dateOnly(date)).inDays.clamp(0, 100000);
 }
 
 class Insights {
@@ -121,6 +150,8 @@ class Insights {
     required this.months,
     required this.salesMonth,
     required this.salesSameDaysLastMonth,
+    required this.expensesSameDaysLastMonth,
+    required this.cashBankSameDayLastMonth,
     required this.salesToday,
     required this.receivedMonth,
     required this.purchasesMonth,
@@ -149,6 +180,10 @@ class Insights {
 
   final double salesMonth;
   final double salesSameDaysLastMonth;
+  final double expensesSameDaysLastMonth;
+
+  /// Cash and bank at the end of today's date last month.
+  final double cashBankSameDayLastMonth;
   final double salesToday;
   final double receivedMonth;
   final double purchasesMonth;
@@ -193,8 +228,13 @@ class Insights {
   /// month; null when last month had no sales to compare with.
   double? get salesDelta => pctChange(salesMonth, salesSameDaysLastMonth);
 
-  /// Total count of things that need attention.
-  int get attentionCount => overdue.length + billsOverdue.length + lowStock.length + overLimit.length;
+  double? get expensesDelta => pctChange(expensesMonth, expensesSameDaysLastMonth);
+  double? get cashBankDelta => pctChange(cashBank, cashBankSameDayLastMonth);
+
+  /// How many things need attention. [withLowStock] is off when the user
+  /// turned low stock alerts off.
+  int attentionCount({bool withLowStock = true}) =>
+      overdue.length + billsOverdue.length + (withLowStock ? lowStock.length : 0) + overLimit.length;
 
   /// Last [n] months (oldest first).
   List<MonthStat> last(int n) => months.length <= n ? months : months.sublist(months.length - n);
@@ -227,30 +267,70 @@ double _purchaseSign(Txn t) => t.type == TxnType.purchaseBill.name
         ? -1
         : 0;
 
-/// Next due date for a monthly return filed on [day] of the following month.
-DueDate nextReturnDue(String title, int day, DateTime today) {
-  var due = DateTime(today.year, today.month, day);
-  if (dateOnly(today).isAfter(due)) due = DateTime(today.year, today.month + 1, day);
-  final period = DateTime(due.year, due.month - 1, 1);
-  return DueDate(title, monthYear(period), due, due.difference(dateOnly(today)).inDays);
+/// The next due date of [r], or the one that was missed; see [nextReturn].
+DueDate nextReturnDue(GstReturn r, DateTime today,
+    {Map<String, String> settings = const {}, List<Txn> txns = const []}) {
+  final n = nextReturn(r, today, txns, settings);
+  return DueDate(r.label, returnPeriodText(n.start, quarterly: filesQuarterly(settings)), n.due,
+      n.due.difference(dateOnly(today)).inDays,
+      either: n.either);
 }
 
-/// Receivable ageing of unpaid sale invoices by days since the invoice date.
-List<AgeingBucket> receivableAgeing(List<Txn> txns, Map<int, double> dues, {DateTime? now}) {
-  final today = dateOnly(now ?? DateTime.now());
+/// What is still to collect from parties ([side] sale) or to pay them
+/// (purchase), oldest first. The rows of a party add up to their balance, so
+/// the total is the "To collect" or "To pay" shown everywhere else.
+List<AgeingRow> partyAgeing(List<Party> parties, List<Txn> txns, Map<int, double> dues, Map<int, double> balances,
+    {required TxnSide side}) {
+  final main = side == TxnSide.sale ? TxnType.saleInvoice : TxnType.purchaseBill;
+  final sign = side == TxnSide.sale ? 1.0 : -1.0;
+  final open = groupBy(
+      txns.where((t) => t.partyId != null && isActive(t) && t.type == main.name && (dues[t.id] ?? 0) > 0.009),
+      (Txn t) => t.partyId!);
+  final out = <AgeingRow>[];
+  for (final p in parties) {
+    final docs = open[p.id] ?? const <Txn>[];
+    final owed = round2(((balances[p.id] ?? 0) * sign).clamp(0, double.infinity).toDouble());
+    out.addAll([for (final t in docs) AgeingRow(p, docNumber(t), t.date, dues[t.id]!, txn: t)]);
+    var rest = round2(owed - docs.map((t) => dues[t.id]!).sum);
+    final opening = p.openingBalance * sign;
+    if (rest > 0.009 && opening > 0) {
+      final part = rest < opening ? rest : opening;
+      out.add(AgeingRow(p, 'Opening balance', p.openingDate, round2(part)));
+      rest = round2(rest - part);
+    }
+    if (rest.abs() <= 0.009) continue;
+    out.add(AgeingRow(p, rest > 0 ? 'Other dues' : 'Less: advances and other credit',
+        docs.map((t) => t.date).minOrNull ?? _lastEntry(p, txns), rest));
+  }
+  return out.sorted((a, b) => a.date.compareTo(b.date));
+}
+
+DateTime _lastEntry(Party p, List<Txn> txns) =>
+    txns.where((t) => t.partyId == p.id && partyDelta(t) != 0).map((t) => t.date).maxOrNull ?? p.openingDate;
+
+/// [rows] by age. What comes off a party is taken from their oldest amounts
+/// first, so no bucket goes below zero.
+List<AgeingBucket> ageingBuckets(List<AgeingRow> rows, {DateTime? now}) {
+  final today = now ?? DateTime.now();
   final buckets = [
-    AgeingBucket('0-30 days', 0, 30),
-    AgeingBucket('31-60 days', 31, 60),
-    AgeingBucket('61-90 days', 61, 90),
-    AgeingBucket('Over 90 days', 91, null),
+    AgeingBucket('0-30 days', 30),
+    AgeingBucket('31-60 days', 60),
+    AgeingBucket('61-90 days', 90),
+    AgeingBucket('Over 90 days', null),
   ];
-  for (final t in txns) {
-    if (!isActive(t) || t.type != TxnType.saleInvoice.name) continue;
-    final due = dues[t.id] ?? 0;
-    if (due <= 0.009) continue;
-    final age = today.difference(dateOnly(t.date)).inDays.clamp(0, 100000);
+  final off = <int, double>{};
+  for (final r in rows.where((r) => r.amount < 0)) {
+    off[r.party.id] = (off[r.party.id] ?? 0) - r.amount;
+  }
+  for (final r in rows.where((r) => r.amount > 0).sortedBy((r) => r.date)) {
+    final less = off[r.party.id] ?? 0;
+    final used = less < r.amount ? less : r.amount;
+    off[r.party.id] = less - used;
+    final left = round2(r.amount - used);
+    if (left <= 0.009) continue;
+    final age = r.age(today);
     final b = buckets.firstWhere((b) => b.maxDays == null || age <= b.maxDays!);
-    b.amount = round2(b.amount + due);
+    b.amount = round2(b.amount + left);
     b.count++;
   }
   return buckets;
@@ -265,12 +345,15 @@ Insights buildInsights({
   required Map<int, double> stock,
   required Map<int, double> partyBalance,
   required Map<int, double> dues,
+  List<StockAdjustment> adjustments = const [],
   bool gstRegistered = false,
+  Map<String, String> settings = const {},
   DateTime? now,
   int monthCount = 12,
 }) {
   final today = dateOnly(now ?? DateTime.now());
   final monthStart = DateTime(today.year, today.month, 1);
+  final monthEnd = DateTime(today.year, today.month + 1);
   final active = txns.where(isActive).toList();
 
   // ---- Monthly series ----
@@ -333,12 +416,21 @@ Insights buildInsights({
   final prevStart = DateTime(today.year, today.month - 1, 1);
   final prevLastDay = DateTime(today.year, today.month, 0).day;
   final prevEnd = DateTime(prevStart.year, prevStart.month, today.day.clamp(1, prevLastDay));
-  var salesPrev = 0.0, salesToday = 0.0, received = 0.0;
+  var salesPrev = 0.0, expensesPrev = 0.0, salesToday = 0.0, received = 0.0;
+  var cashSince = 0.0;
   final daysInMonth = DateTime(today.year, today.month + 1, 0).day;
   final daily = List<double>.filled(daysInMonth, 0);
   for (final t in active) {
     final s = _salesSign(t) * t.total;
-    if (inRange(t.date, prevStart, prevEnd)) salesPrev += s;
+    if (inRange(t.date, prevStart, prevEnd)) {
+      salesPrev += s;
+      if (t.type == TxnType.expense.name) expensesPrev += t.total;
+    }
+    if (dateOnly(t.date).isAfter(prevEnd) && t.date.isBefore(monthEnd)) {
+      for (final id in {t.accountId, t.toAccountId}) {
+        if (id != null && accountIds.contains(id)) cashSince += accountDelta(t, id);
+      }
+    }
     if (!t.date.isBefore(monthStart)) {
       if (dateOnly(t.date) == today) salesToday += s;
       if (t.date.month == today.month && t.date.year == today.year) daily[t.date.day - 1] += s;
@@ -347,7 +439,9 @@ Insights buildInsights({
     }
   }
 
-  final pl = buildProfitLoss(txns, lines, items, from: monthStart, to: today);
+  // The whole month, as the profit and loss report counts it.
+  final pl = buildProfitLoss(txns, lines, items,
+      from: monthStart, to: DateTime(today.year, today.month + 1, 0), registered: gstRegistered, adjustments: adjustments);
 
   // ---- Balances ----
   final toCollect = round2(partyBalance.values.where((v) => v > 0).sum);
@@ -423,7 +517,7 @@ Insights buildInsights({
   final expenseSorted = Map.fromEntries(expenseByCat.entries.sorted((a, b) => b.value.compareTo(a.value)));
 
   final gstDue = gstRegistered
-      ? [nextReturnDue('GSTR-1', 11, today), nextReturnDue('GSTR-3B', 20, today)]
+      ? [for (final r in GstReturn.values) nextReturnDue(r, today, settings: settings, txns: txns)]
       : <DueDate>[];
 
   final overdue = late(TxnType.saleInvoice);
@@ -432,6 +526,8 @@ Insights buildInsights({
     months: months,
     salesMonth: round2(cur.sales),
     salesSameDaysLastMonth: round2(salesPrev),
+    expensesSameDaysLastMonth: round2(expensesPrev),
+    cashBankSameDayLastMonth: round2(cashBank - cashSince),
     salesToday: round2(salesToday),
     receivedMonth: round2(received),
     purchasesMonth: cur.purchases,
@@ -503,7 +599,7 @@ List<InsightTip> buildTips(Insights s, {int max = 5}) {
       TipKind.margin,
       margin >= 0 ? (margin >= 10 ? TipTone.good : TipTone.info) : TipTone.bad,
       margin >= 0 ? 'You keep about ${_pct(margin)} of sales as profit' : 'This month is running at a loss',
-      'Estimated net profit so far is ${inrRound(s.profitMonth)} on ${inrRound(s.netSalesMonth)} of sales before GST.',
+      'Estimated net profit so far is ${inrRound(s.profitMonth)} on ${inrRound(s.netSalesMonth)} of sales${s.gstDue.isEmpty ? '' : ' before GST'}.',
     ));
   }
 

@@ -5,11 +5,13 @@ import '../../core/amount_in_words.dart';
 import '../../core/format.dart';
 import '../../core/gst.dart';
 import '../../core/indian_states.dart';
+import '../../core/transport.dart';
 import '../../data/books.dart';
 import '../../data/db.dart';
 import '../../data/providers.dart';
 import '../../data/repos.dart';
 import '../../data/txn_type.dart';
+import '../../pdf/invoice_pdf.dart' show documentTotalRows, hasTransport;
 import '../../pdf/pdf_actions.dart' show shareVerb;
 import '../purchases/bill_attachments.dart';
 import '../../ui/ui.dart';
@@ -21,7 +23,57 @@ import '../sales/sales_logic.dart';
 import '../sales/save_success_sheet.dart';
 import 'doc_draft.dart' show LineDraft;
 import 'doc_form/line_item_card.dart';
+import 'returns.dart';
+import 'settled_by.dart';
 import 'txn_tile.dart' show docChip;
+
+/// Whether [doc] has anything to do with GST: the business is registered, or
+/// tax was charged when it was made.
+bool _hasGst(WidgetRef ref, TxnWithLines doc) =>
+    (ref.watch(businessProvider).value?.isGstRegistered ?? false) ||
+    doc.lines.any((l) => l.taxRate != 0) ||
+    doc.txn.cgst + doc.txn.sgst + doc.txn.igst != 0;
+
+/// The rows above the total, with the tax split by rate.
+List<(String, String)> _summaryRows(TxnWithLines doc, {required bool gst}) {
+  final byRate = <double, TaxBucket>{};
+  for (final l in doc.lines) {
+    final b = byRate.putIfAbsent(l.taxRate, TaxBucket.new);
+    b.cgst = round2(b.cgst + l.cgst);
+    b.sgst = round2(b.sgst + l.sgst);
+    b.igst = round2(b.igst + l.igst);
+  }
+  final rates = byRate.keys.where((r) => r > 0).toList()..sort();
+  return [
+    for (final row in documentTotalRows(doc, gst: gst))
+      if (row.$1 == 'Taxable amount') ...[
+        row,
+        for (final r in rates)
+          if (doc.txn.interState)
+            ('IGST @ ${rateLabel(r)}', inr(byRate[r]!.igst))
+          else ...[
+            ('CGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.cgst)),
+            ('SGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.sgst)),
+          ],
+      ] else if (!const {'CGST', 'SGST', 'IGST'}.contains(row.$1))
+        row,
+  ];
+}
+
+/// What was received with the document, what came later, and what was more
+/// than its total, so that the rows add up to the balance.
+List<(String, String)> _receivedRows(Txn t, TxnType type, double due) {
+  final later = round2(t.total - t.paid - due);
+  return [
+    if (t.paid > 0) (type.paidLabel, inr(t.paid)),
+    if (hasDue(type) && later > 0.009) ('${type.paidLabel} later', inr(later)),
+    if (hasDue(type) && later < -0.009) ('Extra, kept as advance', inr(-later)),
+  ];
+}
+
+/// Credit and debit notes show theirs too, for the invoice they return.
+bool _hasTimeline(Txn t, TxnType type) =>
+    hasDue(type) || type.isDraftLike || returnSourceType(type) != null || t.linkedTxnId != null || !isActive(t);
 
 /// Detail of any document: a hero with the amount and where it stands,
 /// one-tap actions (WhatsApp, PDF, print, record payment, convert), the
@@ -102,15 +154,7 @@ class _Detail extends ConsumerWidget {
   Txn get t => doc.txn;
   TxnType get type => doc.type;
 
-  Future<void> _delete(BuildContext context, WidgetRef ref) async {
-    final ok = await confirmDialog(context,
-        title: 'Delete ${type.shortLabel.toLowerCase()}?',
-        message: 'This permanently removes ${docNumber(t).isEmpty ? 'this entry' : docNumber(t)} '
-            'and updates balances and stock.');
-    if (!ok) return;
-    await ref.read(txnRepoProvider).delete(t.id);
-    await BillAttachments.clear(t.id);
-    if (!context.mounted) return;
+  void _close(BuildContext context) {
     if (embedded) {
       onClosed?.call();
     } else {
@@ -118,32 +162,24 @@ class _Detail extends ConsumerWidget {
     }
   }
 
-  Future<void> _cancel(BuildContext context, WidgetRef ref) async {
-    final ok = await confirmDialog(context,
-        title: 'Cancel ${type.shortLabel.toLowerCase()}?',
-        message: 'It stays in your records marked cancelled, and no longer counts in balances, '
-            'stock or reports. You can restore it later.',
-        confirm: 'Cancel it');
-    if (ok) await ref.read(txnRepoProvider).setStatus(t.id, 'cancelled');
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (isPhone(context) && !embedded) return _PhoneDetail(doc: doc, snapshot: snapshot);
     final due = snapshot.dueOf(t);
     final number = docNumber(t);
-    final canPay = hasDue(type) && t.status == 'active' && t.partyId != null && due > 0.009;
+    final canPay = canOwe(t) && t.status == 'active' && t.partyId != null && due > 0.009;
     final canConvert = type.convertsTo != null && t.status == 'active';
-    final canEdit = t.status != 'converted';
+    final binned = isDeleted(t);
+    final canEdit = t.status != 'converted' && !binned;
 
     final actions = <_Action>[
-      if (type.hasItems && t.status != 'cancelled')
+      if (type.hasItems && t.status != 'cancelled' && !binned)
         _Action(Icons.chat_rounded, 'WhatsApp', AppColors.accent,
             () => guarded(context, () => whatsAppDoc(context, ref, doc))),
-      if (type.hasItems)
+      if (type.hasItems && !binned)
         _Action(Icons.picture_as_pdf_rounded, shareVerb == 'Save' ? 'Save PDF' : 'PDF', AppColors.negative,
             () => guarded(context, () => shareDocPdf(ref, doc))),
-      if (type.hasItems)
+      if (type.hasItems && !binned)
         _Action(Icons.print_rounded, 'Print', AppColors.sky, () => guarded(context, () => printDoc(ref, doc))),
       if (type.hasItems)
         _Action(Icons.visibility_rounded, 'Preview', AppColors.violet, () => push(context, DocPreviewScreen(doc: doc))),
@@ -162,11 +198,15 @@ class _Detail extends ConsumerWidget {
           case 'return':
             returnDoc(context, doc);
           case 'cancel':
-            await _cancel(context, ref);
+            await cancelDoc(context, ref, t);
           case 'restore':
-            await ref.read(txnRepoProvider).setStatus(t.id, 'active');
+            await uncancelDoc(context, ref, t);
           case 'delete':
-            await _delete(context, ref);
+            if (await deleteDoc(context, ref, t) && context.mounted) _close(context);
+          case 'unbin':
+            await restoreDoc(context, ref, t);
+          case 'erase':
+            if (await eraseDoc(context, ref, t) && context.mounted) _close(context);
         }
       },
       itemBuilder: (_) => [
@@ -176,7 +216,11 @@ class _Detail extends ConsumerWidget {
               child: Text(type == TxnType.saleInvoice ? 'Create credit note' : 'Create debit note')),
         if (t.status == 'active' && !type.isDraftLike) const PopupMenuItem(value: 'cancel', child: Text('Cancel')),
         if (t.status == 'cancelled') const PopupMenuItem(value: 'restore', child: Text('Restore')),
-        const PopupMenuItem(value: 'delete', child: Text('Delete')),
+        if (binned) ...const [
+          PopupMenuItem(value: 'unbin', child: Text('Restore')),
+          PopupMenuItem(value: 'erase', child: Text('Delete for good')),
+        ] else
+          const PopupMenuItem(value: 'delete', child: Text('Delete')),
       ],
     );
 
@@ -201,23 +245,23 @@ class _Detail extends ConsumerWidget {
           if (t.status != 'active') _StatusBanner(txn: t, type: type),
           _Hero(txn: t, type: type, due: due),
           const SizedBox(height: Space.md),
-          _ActionRow(actions: actions),
+          if (actions.isNotEmpty) _ActionRow(actions: actions),
           if (canPay || canConvert) ...[
             const SizedBox(height: Space.md),
             GradientButton(
               expand: true,
               icon: canPay ? Icons.payments_rounded : Icons.transform_rounded,
               label: canPay
-                  ? '${type == TxnType.purchaseBill ? 'Pay' : 'Record payment of'} ${inr(due)}'
+                  ? '${type != TxnType.saleInvoice ? 'Pay' : 'Record payment of'} ${inr(due)}'
                   : 'Convert to ${type.convertsTo!.shortLabel.toLowerCase()}',
               onPressed: canPay ? () => recordPaymentFor(context, doc, due) : () => convertDoc(context, doc),
             ),
           ],
           if (type.hasItems) ...[
             const SizedBox(height: Space.lg),
-            _Lines(doc: doc),
+            _Lines(doc: doc, gst: _hasGst(ref, doc)),
             const SizedBox(height: Space.lg),
-            _TaxSummary(doc: doc, due: due),
+            _TaxSummary(doc: doc, due: due, gst: _hasGst(ref, doc)),
           ] else ...[
             const SizedBox(height: Space.lg),
             _MoneyInfo(txn: t, type: type, snapshot: snapshot),
@@ -225,14 +269,15 @@ class _Detail extends ConsumerWidget {
         ];
         final side = <Widget>[
           if (t.partyId != null || t.partyName.isNotEmpty) ...[
-            _PartyCard(txn: t, snapshot: snapshot, purchase: type.side == TxnSide.purchase),
+            _PartyCard(txn: t, snapshot: snapshot, purchase: type.side == TxnSide.purchase || type == TxnType.expense),
             const SizedBox(height: Space.lg),
           ],
-          if (hasDue(type) || type.isDraftLike || t.linkedTxnId != null) ...[
+          SettledBySection(txn: t, snapshot: snapshot),
+          if (_hasTimeline(t, type)) ...[
             _Timeline(txn: t, type: type, due: due, snapshot: snapshot),
             const SizedBox(height: Space.lg),
           ],
-          if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder) ...[
+          if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder || type == TxnType.expense) ...[
             BillAttachmentsPanel(txnId: t.id),
             const SizedBox(height: Space.lg),
           ] else if (BillAttachments.supported &&
@@ -245,7 +290,7 @@ class _Detail extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.only(top: Space.sm),
               child: Text(
-                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first.',
+                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first, unless you choose others.',
                 style: context.tt.bodySmall,
               ),
             ),
@@ -329,15 +374,16 @@ class _ActionRow extends StatelessWidget {
       );
 }
 
-class _StatusBanner extends StatelessWidget {
+class _StatusBanner extends ConsumerWidget {
   const _StatusBanner({required this.txn, required this.type});
   final Txn txn;
   final TxnType type;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final binned = isDeleted(txn);
     final cancelled = txn.status == 'cancelled';
-    final c = cancelled ? AppColors.negative : AppColors.positive;
+    final c = cancelled || binned ? AppColors.negative : AppColors.positive;
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.md),
       child: Panel(
@@ -345,17 +391,25 @@ class _StatusBanner extends StatelessWidget {
         color: c.withValues(alpha: context.isDark ? 0.14 : 0.07),
         padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
         child: Row(children: [
-          Icon(cancelled ? Icons.block_rounded : Icons.check_circle_rounded, color: c),
+          Icon(binned ? Icons.delete_outline_rounded : cancelled ? Icons.block_rounded : Icons.check_circle_rounded, color: c),
           const SizedBox(width: Space.md),
           Expanded(
             child: Text(
-              cancelled
+              binned
+                  ? 'In the recycle bin. It doesn\'t count in balances, stock or reports.'
+                  : cancelled
                   ? 'Cancelled. It no longer affects balances, stock or reports.'
                   : 'Converted into ${type.convertsTo?.shortLabel.toLowerCase() ?? 'another document'}.',
               style: context.tt.bodyMedium,
             ),
           ),
-          if (txn.linkedTxnId != null)
+          if (binned)
+            TextButton(
+              key: const Key('restore-doc'),
+              onPressed: () => guarded(context, () => restoreDoc(context, ref, txn)),
+              child: const Text('Restore'),
+            )
+          else if (txn.linkedTxnId != null)
             TextButton(
               onPressed: () => push(context, TxnDetailScreen(txnId: txn.linkedTxnId!)),
               child: const Text('Open'),
@@ -380,7 +434,7 @@ class _Hero extends StatelessWidget {
     final number = docNumber(txn);
     final paidShare = txn.total <= 0 ? 1.0 : ((txn.total - due) / txn.total).clamp(0.0, 1.0);
     final gradient = switch (status) {
-      DocStatus.cancelled => const LinearGradient(colors: [AppColors.inkSoft, AppColors.muted]),
+      DocStatus.cancelled || DocStatus.deleted => const LinearGradient(colors: [AppColors.inkSoft, AppColors.muted]),
       DocStatus.overdue => const LinearGradient(
           begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [AppColors.negative, AppColors.pink]),
       DocStatus.paid => const LinearGradient(
@@ -444,7 +498,10 @@ class _Hero extends StatelessWidget {
           if (type.hasItems && txn.placeOfSupply.isNotEmpty)
             _HeroMeta('Place of supply', stateName(txn.placeOfSupply)),
           if (txn.refNo.isNotEmpty) _HeroMeta('Reference', txn.refNo),
-          if (type.hasItems) _HeroMeta('Tax', txn.interState ? 'IGST' : 'CGST + SGST'),
+          if (type.hasItems && txn.cgst + txn.sgst + txn.igst != 0)
+            _HeroMeta('Tax', txn.interState ? 'IGST' : 'CGST + SGST'),
+          if (hasTransport(type))
+            for (final (k, v) in Transport.parse(txn.category).rows) _HeroMeta(k, v),
         ]),
       ]),
     );
@@ -478,7 +535,7 @@ class _PartyCard extends StatelessWidget {
     return Panel(
       onTap: partyId == null ? null : () => openParty(context, partyId),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(purchase ? 'SUPPLIER' : 'BILL TO',
+        Text(purchase ? 'SUPPLIER' : (typeOf(txn).isPayment ? 'CUSTOMER' : 'BILL TO'),
             style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant, letterSpacing: 0.8)),
         const SizedBox(height: Space.md),
         Row(children: [
@@ -515,8 +572,9 @@ class _PartyCard extends StatelessWidget {
 }
 
 class _Lines extends StatelessWidget {
-  const _Lines({required this.doc});
+  const _Lines({required this.doc, required this.gst});
   final TxnWithLines doc;
+  final bool gst;
 
   @override
   Widget build(BuildContext context) => Panel(
@@ -551,7 +609,7 @@ class _Lines extends StatelessWidget {
                     Text(
                       '${qtyFmt(doc.lines[i].qty)} ${doc.lines[i].unit} × ${inr(doc.lines[i].rate)}'
                       '${doc.lines[i].discount > 0 ? ' · ${inr(doc.lines[i].discount)} off' : ''}'
-                      ' · GST ${rateLabel(doc.lines[i].taxRate)}'
+                      '${gst ? ' · GST ${rateLabel(doc.lines[i].taxRate)}' : ''}'
                       '${doc.lines[i].hsn.isEmpty ? '' : ' · HSN ${doc.lines[i].hsn}'}',
                       style: context.tt.bodySmall,
                     ),
@@ -568,41 +626,24 @@ class _Lines extends StatelessWidget {
 }
 
 class _TaxSummary extends StatelessWidget {
-  const _TaxSummary({required this.doc, required this.due});
+  const _TaxSummary({required this.doc, required this.due, required this.gst});
   final TxnWithLines doc;
+  final bool gst;
   final double due;
 
   @override
   Widget build(BuildContext context) {
     final t = doc.txn;
     final type = doc.type;
-    final byRate = <double, TaxBucket>{};
-    for (final l in doc.lines) {
-      final b = byRate.putIfAbsent(l.taxRate, TaxBucket.new);
-      b.cgst = round2(b.cgst + l.cgst);
-      b.sgst = round2(b.sgst + l.sgst);
-      b.igst = round2(b.igst + l.igst);
-    }
-    final rates = byRate.keys.where((r) => r > 0).toList()..sort();
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Summary', style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
         const SizedBox(height: Space.sm),
-        if (t.discount > 0) InfoRow('Discount', '- ${inr(t.discount)}'),
-        InfoRow('Taxable value', inr(t.taxable)),
-        for (final r in rates)
-          if (t.interState)
-            InfoRow('IGST @ ${rateLabel(r)}', inr(byRate[r]!.igst))
-          else ...[
-            InfoRow('CGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.cgst)),
-            InfoRow('SGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.sgst)),
-          ],
-        if (t.additionalCharges != 0) InfoRow('Additional charges', inr(t.additionalCharges)),
-        if (t.roundOff != 0) InfoRow('Round off', inr(t.roundOff)),
+        for (final (k, v) in _summaryRows(doc, gst: gst)) InfoRow(k, v),
         Divider(height: Space.xl, color: context.line),
         InfoRow('Total', inr(t.total), emphasis: true),
         if (!type.isDraftLike && t.status == 'active') ...[
-          if (t.paid > 0) InfoRow(type.paidLabel, inr(t.paid), color: AppColors.positive),
+          for (final (k, v) in _receivedRows(t, type, due)) InfoRow(k, v, color: AppColors.positive),
           if (hasDue(type))
             InfoRow('Balance due', inr(due),
                 emphasis: true, color: due > 0.009 ? AppColors.negative : AppColors.positive),
@@ -625,11 +666,13 @@ class _MoneyInfo extends StatelessWidget {
   Widget build(BuildContext context) => Panel(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (txn.category.isNotEmpty) InfoRow('Category', txn.category),
+          if (type == TxnType.expense && txn.refNo.isNotEmpty) InfoRow('Supplier bill number', txn.refNo),
+          if (isUnpaidExpense(txn)) InfoRow('Still to pay', inr(snapshot.dueOf(txn))),
           if (txn.accountId != null)
             InfoRow(type == TxnType.transfer ? 'From' : (type.cashSign > 0 ? 'Received in' : 'Paid from'),
                 snapshot.accountById[txn.accountId]?.name ?? ''),
           if (type == TxnType.transfer) InfoRow('To', snapshot.accountById[txn.toAccountId]?.name ?? ''),
-          if (type != TxnType.transfer && txn.paymentMode.isNotEmpty) InfoRow('Mode', txn.paymentMode),
+          if (type != TxnType.transfer && !isUnpaidExpense(txn) && txn.paymentMode.isNotEmpty) InfoRow('Mode', txn.paymentMode),
           if (txn.taxable > 0 && txn.taxable != txn.total) InfoRow('Before tax', inr(txn.taxable)),
           if (type.isPayment && txn.discount > 0) ...[
             InfoRow(type == TxnType.paymentIn ? 'Received' : 'Paid', inr(cashAmount(txn))),
@@ -663,7 +706,21 @@ class _Timeline extends ConsumerWidget {
     }
     events.add(_Event(iconFor(type), colorFor(type), '${type.shortLabel} created for ${inr(txn.total)}',
         dateFmt(txn.date)));
+    final linked = returnSourceType(type) == null
+        ? null
+        : snapshot.settlements.where((l) => l.sourceId == txn.id && l.docId != null).firstOrNull;
+    final returned = snapshot.txnById[linked?.docId] ?? returnSourceOf(snapshot.txns, noteType: type, refNo: txn.refNo, partyId: txn.partyId);
+    if (returned != null) {
+      events.add(_Event(Icons.assignment_return_rounded, AppColors.violet,
+          'Return of ${typeOf(returned).shortLabel.toLowerCase()} ${docNumber(returned)}', dateFmt(returned.date),
+          onTap: () => openTxn(context, returned)));
+    }
     if (hasDue(type)) {
+      for (final n in returnsOf(snapshot.txns, txn, snapshot.settlements).reversed) {
+        events.add(_Event(Icons.assignment_return_rounded, AppColors.violet,
+            '${inr(n.total)} returned on ${typeOf(n).shortLabel.toLowerCase()} ${docNumber(n)}', dateFmt(n.date),
+            onTap: () => openTxn(context, n)));
+      }
       if (txn.paid > 0) {
         final acc = snapshot.accountById[txn.accountId]?.name;
         events.add(_Event(Icons.payments_rounded, AppColors.positive, '${inr(txn.paid)} ${type.paidLabel.toLowerCase()}',
@@ -672,7 +729,7 @@ class _Timeline extends ConsumerWidget {
       final later = round2(txn.total - txn.paid - due);
       if (txn.status == 'active' && later > 0.009) {
         events.add(_Event(Icons.task_alt_rounded, AppColors.positive, '${inr(later)} settled later',
-            'By payments or returns, oldest documents first'));
+            'By payments or returns'));
       }
       if (txn.status == 'active') {
         events.add(due > 0.009
@@ -692,7 +749,27 @@ class _Timeline extends ConsumerWidget {
               onTap: () => openTxn(context, target))
           : _Event(Icons.hourglass_top_rounded, AppColors.brand, 'Waiting to be converted', dueSentence(txn, due)));
     }
-    if (txn.status == 'cancelled') {
+    // What people did to it, from the log kept since documents have one.
+    final log = ref.watch(txnHistoryProvider(txn.id)).value ?? const <TxnEvent>[];
+    for (final e in log) {
+      if (e.action == 'created' || e.action == 'converted') continue;
+      final (icon, color, title) = switch (e.action) {
+        'edited' => (Icons.edit_rounded, AppColors.brand, e.detail.isEmpty ? 'Edited' : 'Edited: ${e.detail}'),
+        'cancelled' => (
+            Icons.block_rounded,
+            AppColors.negative,
+            e.detail.isEmpty ? 'Cancelled' : 'Cancelled: ${e.detail}'
+          ),
+        'deleted' => (Icons.delete_outline_rounded, AppColors.negative, 'Moved to the recycle bin'),
+        'restored' => (Icons.restore_rounded, AppColors.positive, 'Restored'),
+        _ => (Icons.history_rounded, AppColors.muted, e.action),
+      };
+      events.add(_Event(icon, color, title, [
+        '${dateFmt(e.at)}, ${TimeOfDay.fromDateTime(e.at).format(context)}',
+        if (e.byUser.isNotEmpty) e.byUser,
+      ].join(' · ')));
+    }
+    if (txn.status == 'cancelled' && !log.any((e) => e.action == 'cancelled')) {
       events.add(_Event(Icons.block_rounded, AppColors.negative, 'Cancelled', dateFmt(txn.updatedAt)));
     }
     return Panel(
@@ -772,34 +849,26 @@ class _PhoneDetail extends ConsumerWidget {
   Txn get t => doc.txn;
   TxnType get type => doc.type;
 
-  Future<void> _cancel(BuildContext context, WidgetRef ref) async {
-    final ok = await confirmDialog(context,
-        title: 'Cancel ${type.shortLabel.toLowerCase()}?',
-        message: 'It stays in your records marked cancelled, and no longer counts in balances, '
-            'stock or reports. You can restore it later.',
-        confirm: 'Cancel it');
-    if (ok) await ref.read(txnRepoProvider).setStatus(t.id, 'cancelled');
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final due = snapshot.dueOf(t);
     final number = docNumber(t);
-    final canPay = hasDue(type) && t.status == 'active' && t.partyId != null && due > 0.009;
+    final canPay = canOwe(t) && t.status == 'active' && t.partyId != null && due > 0.009;
     final canConvert = type.convertsTo != null && t.status == 'active';
-    final canEdit = t.status != 'converted';
-    final canShare = type.hasItems && t.status != 'cancelled';
-    final purchase = type.side == TxnSide.purchase;
+    final binned = isDeleted(t);
+    final canEdit = t.status != 'converted' && !binned;
+    final canShare = type.hasItems && t.status != 'cancelled' && !binned;
+    final purchase = type.side == TxnSide.purchase || type == TxnType.expense;
 
     final strip = <SheetAction>[
       if (canShare)
         SheetAction(Icons.chat_rounded, 'WhatsApp', () => guarded(context, () => whatsAppDoc(context, ref, doc)),
             color: AppColors.accent),
-      if (type.hasItems)
+      if (type.hasItems && !binned)
         SheetAction(Icons.picture_as_pdf_rounded, shareVerb == 'Save' ? 'Save PDF' : 'PDF',
             () => guarded(context, () => shareDocPdf(ref, doc)),
             color: AppColors.negative),
-      if (type.hasItems)
+      if (type.hasItems && !binned)
         SheetAction(Icons.print_rounded, 'Print', () => guarded(context, () => printDoc(ref, doc)),
             color: AppColors.sky),
       if (canPay)
@@ -824,11 +893,17 @@ class _PhoneDetail extends ConsumerWidget {
         SheetAction(Icons.assignment_return_outlined,
             type == TxnType.saleInvoice ? 'Create credit note' : 'Create debit note', () => returnDoc(context, doc)),
       if (t.status == 'active' && !type.isDraftLike)
-        SheetAction(Icons.block_rounded, 'Cancel', () => _cancel(context, ref)),
+        SheetAction(Icons.block_rounded, 'Cancel', () => cancelDoc(context, ref, t)),
       if (t.status == 'cancelled')
         SheetAction(Icons.restore_rounded, 'Restore',
-            () => ref.read(txnRepoProvider).setStatus(t.id, 'active')),
-      SheetAction(Icons.delete_outline_rounded, 'Delete', () async {
+            () => uncancelDoc(context, ref, t)),
+      if (binned) ...[
+        SheetAction(Icons.restore_from_trash_rounded, 'Restore', () => restoreDoc(context, ref, t)),
+        SheetAction(Icons.delete_forever_rounded, 'Delete for good', () async {
+          if (await eraseDoc(context, ref, t) && context.mounted) Navigator.pop(context);
+        }, destructive: true),
+      ] else
+        SheetAction(Icons.delete_outline_rounded, 'Delete', () async {
         if (await deleteDoc(context, ref, t) && context.mounted) Navigator.pop(context);
       }, destructive: true),
     ];
@@ -868,15 +943,15 @@ class _PhoneDetail extends ConsumerWidget {
               title: '${doc.lines.length} ${doc.lines.length == 1 ? 'item' : 'items'}',
               children: [
                 for (final l in doc.lines)
-                  LineItemCard(line: LineDraft.fromLine(l), interState: t.interState),
+                  LineItemCard(line: LineDraft.fromLine(l), interState: t.interState, gst: _hasGst(ref, doc)),
               ],
             ),
-            _PhoneSummary(doc: doc, due: due),
+            _PhoneSummary(doc: doc, due: due, gst: _hasGst(ref, doc)),
           ] else
             _PhoneMoneyInfo(txn: t, type: type, snapshot: snapshot),
           if (t.partyId != null || t.partyName.isNotEmpty)
             FormSection(
-              title: purchase ? 'Supplier' : 'Bill to',
+              title: purchase ? 'Supplier' : (type.isPayment ? 'Customer' : 'Bill to'),
               children: [
                 FieldTile(
                   key: const Key('detail-party'),
@@ -894,12 +969,13 @@ class _PhoneDetail extends ConsumerWidget {
                   AmountLine('Party balance', '', trailing: BalanceText(balance, showLabel: true)),
               ],
             ),
-          if (hasDue(type) || type.isDraftLike || t.linkedTxnId != null)
+          SettledBySection(txn: t, snapshot: snapshot),
+          if (_hasTimeline(t, type))
             Padding(
               padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
               child: _Timeline(txn: t, type: type, due: due, snapshot: snapshot),
             ),
-          if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder)
+          if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder || type == TxnType.expense)
             Padding(
               padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
               child: BillAttachmentsPanel(txnId: t.id),
@@ -929,7 +1005,7 @@ class _PhoneDetail extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: kPhonePad),
               child: Text(
-                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first.',
+                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first, unless you choose others.',
                 style: context.tt.bodySmall,
               ),
             ),
@@ -956,7 +1032,7 @@ class _PhoneHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final status = docStatus(txn, due);
     final number = docNumber(txn);
-    final open = hasDue(type) && txn.status == 'active';
+    final open = canOwe(txn) && txn.status == 'active';
     final muted = context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant, fontSize: 13);
     final meta = [
       if (number.isNotEmpty) number,
@@ -966,6 +1042,8 @@ class _PhoneHeader extends StatelessWidget {
     final extra = [
       if (type.hasItems && txn.placeOfSupply.isNotEmpty) 'Place of supply ${stateName(txn.placeOfSupply)}',
       if (txn.refNo.isNotEmpty) 'Ref ${txn.refNo}',
+      if (hasTransport(type))
+        for (final (k, v) in Transport.parse(txn.category).rows) '$k $v',
     ].join(' · ');
     final chip = docChip(status);
     return Container(
@@ -1024,7 +1102,7 @@ class _PhoneHeader extends StatelessWidget {
         ],
         if (extra.isNotEmpty) ...[
           const SizedBox(height: Space.sm),
-          Text(extra, maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
+          Text(extra, maxLines: 3, overflow: TextOverflow.ellipsis, style: muted),
         ],
       ]),
     );
@@ -1033,42 +1111,25 @@ class _PhoneHeader extends StatelessWidget {
 
 /// Taxable value, the GST split, total, received and balance on phones.
 class _PhoneSummary extends StatelessWidget {
-  const _PhoneSummary({required this.doc, required this.due});
+  const _PhoneSummary({required this.doc, required this.due, required this.gst});
   final TxnWithLines doc;
+  final bool gst;
   final double due;
 
   @override
   Widget build(BuildContext context) {
     final t = doc.txn;
     final type = doc.type;
-    final byRate = <double, TaxBucket>{};
-    for (final l in doc.lines) {
-      final b = byRate.putIfAbsent(l.taxRate, TaxBucket.new);
-      b.cgst = round2(b.cgst + l.cgst);
-      b.sgst = round2(b.sgst + l.sgst);
-      b.igst = round2(b.igst + l.igst);
-    }
-    final rates = byRate.keys.where((r) => r > 0).toList()..sort();
     return FormSection(
       title: 'Summary',
       dividers: false,
       padding: const EdgeInsets.symmetric(vertical: Space.xs),
       children: [
-        if (t.discount > 0) AmountLine('Discount', '- ${inr(t.discount)}'),
-        AmountLine('Taxable value', inr(t.taxable)),
-        for (final r in rates)
-          if (t.interState)
-            AmountLine('IGST @ ${rateLabel(r)}', inr(byRate[r]!.igst))
-          else ...[
-            AmountLine('CGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.cgst)),
-            AmountLine('SGST @ ${rateLabel(r / 2)}', inr(byRate[r]!.sgst)),
-          ],
-        if (t.additionalCharges != 0) AmountLine('Additional charges', inr(t.additionalCharges)),
-        if (t.roundOff != 0) AmountLine('Round off', inr(t.roundOff)),
+        for (final (k, v) in _summaryRows(doc, gst: gst)) AmountLine(k, v),
         Divider(height: 1, indent: kPhonePad, endIndent: kPhonePad, color: context.line),
         AmountLine('Total', inr(t.total), strong: true),
         if (!type.isDraftLike && t.status == 'active') ...[
-          if (t.paid > 0) AmountLine(type.paidLabel, inr(t.paid), color: AppColors.positive),
+          for (final (k, v) in _receivedRows(t, type, due)) AmountLine(k, v, color: AppColors.positive),
           if (hasDue(type))
             AmountLine('Balance due', inr(due),
                 strong: true, color: due > 0.009 ? AppColors.negative : AppColors.positive),
@@ -1096,11 +1157,12 @@ class _PhoneMoneyInfo extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: Space.xs),
         children: [
           if (txn.category.isNotEmpty) AmountLine('Category', txn.category),
+          if (isUnpaidExpense(txn)) AmountLine('Still to pay', inr(snapshot.dueOf(txn))),
           if (txn.accountId != null)
             AmountLine(type == TxnType.transfer ? 'From' : (type.cashSign > 0 ? 'Received in' : 'Paid from'),
                 snapshot.accountById[txn.accountId]?.name ?? ''),
           if (type == TxnType.transfer) AmountLine('To', snapshot.accountById[txn.toAccountId]?.name ?? ''),
-          if (type != TxnType.transfer && txn.paymentMode.isNotEmpty) AmountLine('Mode', txn.paymentMode),
+          if (type != TxnType.transfer && !isUnpaidExpense(txn) && txn.paymentMode.isNotEmpty) AmountLine('Mode', txn.paymentMode),
           if (txn.taxable > 0 && txn.taxable != txn.total) AmountLine('Before tax', inr(txn.taxable)),
           if (type.isPayment && txn.discount > 0) ...[
             AmountLine(type == TxnType.paymentIn ? 'Received' : 'Paid', inr(cashAmount(txn))),

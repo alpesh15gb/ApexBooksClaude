@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/command_palette.dart' show shortcutLabel;
 import '../../../core/format.dart';
 import '../../../data/txn_type.dart';
 import '../../../ui/ui.dart';
@@ -27,7 +28,11 @@ class DocFrame extends StatelessWidget {
     this.tabs,
     this.onSave,
     this.trailing = const [],
+    this.confirmClose,
   });
+
+  /// Whether the form holds unsaved work; closing then asks first.
+  final bool Function()? confirmClose;
 
   /// Short document name, e.g. "Sale" or "Payment-In".
   final String title;
@@ -85,7 +90,8 @@ class DocFrame extends StatelessWidget {
         child: Focus(autofocus: true, child: body),
       );
     }
-    return body;
+    final guard = confirmClose;
+    return guard == null ? body : UnsavedGuard(isDirty: guard, child: body);
   }
 }
 
@@ -138,14 +144,14 @@ class DocHeader extends StatelessWidget {
             ...trailing,
             if (wide)
               Tooltip(
-                message: 'Ctrl S saves',
+                message: '${shortcutLabel('S')} saves',
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 2),
                   decoration: BoxDecoration(
                     border: Border.all(color: context.line),
                     borderRadius: BorderRadius.circular(Radii.sm),
                   ),
-                  child: Text('Ctrl S',
+                  child: Text(shortcutLabel('S'),
                       style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant, fontWeight: FontWeight.w700)),
                 ),
               ),
@@ -380,18 +386,24 @@ class MetaDate extends StatelessWidget {
 /// Document number typed as one value ("INV-12"); split into prefix and
 /// number for saving.
 class DocNumberField extends StatefulWidget {
-  const DocNumberField({super.key, required this.prefix, required this.number, required this.onChanged});
+  const DocNumberField(
+      {super.key, required this.prefix, required this.number, required this.onChanged, this.onValid});
   final String prefix;
   final int number;
   final void Function(String prefix, int number) onChanged;
+
+  /// Told on every change whether what is typed can be used, so the form
+  /// can refuse to save instead of using the last good number.
+  final ValueChanged<bool>? onValid;
 
   @override
   State<DocNumberField> createState() => _DocNumberFieldState();
 }
 
-/// Splits "INV-0012" into ("INV-", 12); null when there is no number at the end.
+/// Splits "INV-0012" into ("INV-00", 12), so the zeros stay on the document;
+/// null when there is no number above zero at the end.
 (String, int)? splitDocNumber(String s) {
-  final m = RegExp(r'^(.*?)(\d+)$').firstMatch(s.trim());
+  final m = RegExp(r'^(.*?)([1-9]\d*)$').firstMatch(s.trim());
   if (m == null) return null;
   final n = int.tryParse(m.group(2)!);
   if (n == null) return null;
@@ -427,6 +439,7 @@ class _DocNumberFieldState extends State<DocNumberField> {
         onChanged: (v) {
           final p = splitDocNumber(v);
           setState(() => _error = p == null ? 'End it with a number' : null);
+          widget.onValid?.call(p != null);
           if (p != null) widget.onChanged(p.$1, p.$2);
         },
       );
@@ -594,6 +607,7 @@ class DocActionBar extends StatelessWidget {
     this.onShare,
     this.shareLabel = 'Share',
     this.onSaveNew,
+    this.onSavePrint,
     this.saveLabel = 'Save',
     this.captionColor,
   });
@@ -606,11 +620,13 @@ class DocActionBar extends StatelessWidget {
   final VoidCallback? onShare;
   final String shareLabel;
   final VoidCallback? onSaveNew;
+  final VoidCallback? onSavePrint;
   final String saveLabel;
 
   @override
   Widget build(BuildContext context) {
-    final narrow = MediaQuery.sizeOf(context).width < 420;
+    final width = MediaQuery.sizeOf(context).width;
+    final narrow = width < 420;
     return StickyActionBar(
       child: Row(
         children: [
@@ -646,11 +662,30 @@ class DocActionBar extends StatelessWidget {
                   ),
             const SizedBox(width: Space.sm),
           ],
+          if (onSavePrint != null && !narrow) ...[
+            // Four buttons don't fit beside the total on a small window.
+            if (width < 1000)
+              IconButton.outlined(
+                key: const Key('save-print'),
+                tooltip: 'Save and print',
+                onPressed: saving ? null : onSavePrint,
+                icon: const Icon(Icons.print_outlined),
+              )
+            else
+              OutlinedButton.icon(
+                key: const Key('save-print'),
+                onPressed: saving ? null : onSavePrint,
+                icon: const Icon(Icons.print_outlined, size: 18),
+                label: const Text('Save and print'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+              ),
+            const SizedBox(width: Space.sm),
+          ],
           if (onSaveNew != null && !narrow) ...[
             OutlinedButton(
               onPressed: saving ? null : onSaveNew,
               style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
-              child: const Text('Save & new'),
+              child: const Text('Save and new'),
             ),
             const SizedBox(width: Space.sm),
           ],

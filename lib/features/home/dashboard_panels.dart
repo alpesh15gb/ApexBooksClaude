@@ -214,7 +214,6 @@ class KeyFigures extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final six = s.last(6);
-    final prev = s.months.length > 1 ? s.months[s.months.length - 2] : null;
     final overdueN = s.overdue.length;
     return AutoGrid(
       minItemWidth: minWidth,
@@ -250,7 +249,7 @@ class KeyFigures extends StatelessWidget {
           icon: Icons.account_balance_wallet_rounded,
           color: AppColors.sky,
           trend: [for (final m in six) m.cashBank],
-          delta: prev == null ? null : pctChange(s.cashBank, prev.cashBank),
+          delta: s.cashBankDelta,
           caption: 'Net ${s.months.last.net >= 0 ? 'in' : 'out'} ${inrRound(s.months.last.net.abs())} this month',
           onTap: () => goSection(context, AppSection.cashBank),
         ),
@@ -262,7 +261,7 @@ class KeyFigures extends StatelessWidget {
           icon: Icons.receipt_rounded,
           color: AppColors.warning,
           trend: [for (final m in six) m.expenses],
-          delta: prev == null ? null : pctChange(s.expensesMonth, prev.expenses),
+          delta: s.expensesDelta,
           goodWhenUp: false,
           caption: s.expenseByCategory.isEmpty ? 'None this month' : 'This month, most on ${s.expenseByCategory.keys.first}',
           onTap: () => push(context, const CategoryReport()),
@@ -414,7 +413,7 @@ class AttentionPanel extends StatelessWidget {
         title: '${s.dueThisWeek.length} due in the next 7 days',
         subtitle: 'Send a reminder before they fall overdue',
         trailing: inrShort(total),
-        onTap: () => push(context, const TxnListScreen(type: TxnType.saleInvoice)),
+        onTap: () => push(context, const TxnListScreen(type: TxnType.saleInvoice, dueSoon: true)),
       ));
     }
     if (s.billsOverdue.isNotEmpty) {
@@ -458,7 +457,7 @@ class AttentionPanel extends StatelessWidget {
           child: Row(children: [
             Text('Needs attention', style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(width: 8),
-            if (rows.isNotEmpty) Badge2('${s.attentionCount + s.dueThisWeek.length}', color: AppColors.negative),
+            if (rows.isNotEmpty) Badge2('${s.attentionCount(withLowStock: showLowStock) + s.dueThisWeek.length}', color: AppColors.negative),
           ]),
         ),
         const SizedBox(height: Space.sm),
@@ -552,11 +551,6 @@ class _DueTile extends StatelessWidget {
         : d.daysLeft <= 7
             ? AppColors.warning
             : AppColors.positive;
-    final when = d.daysLeft == 0
-        ? 'Due today'
-        : d.daysLeft == 1
-            ? 'Due tomorrow'
-            : 'In ${d.daysLeft} days';
     return Container(
       padding: const EdgeInsets.all(Space.md),
       decoration: BoxDecoration(
@@ -570,8 +564,8 @@ class _DueTile extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 6),
           decoration: BoxDecoration(color: context.panel, borderRadius: BorderRadius.circular(Radii.sm)),
           child: Column(children: [
-            Text('${d.date.day}',
-                style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w800, height: 1.0, color: color)),
+            Text(d.either ? '22/24' : '${d.date.day}',
+                style: (d.either ? context.tt.labelMedium : context.tt.titleMedium)?.copyWith(fontWeight: FontWeight.w800, height: 1.0, color: color)),
             Text(_monthShort.format(d.date).toUpperCase(),
                 style: context.tt.labelSmall?.copyWith(fontSize: 9.5, letterSpacing: 0.5)),
           ]),
@@ -585,8 +579,8 @@ class _DueTile extends StatelessWidget {
                 style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
             Text('For ${d.period}', maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
             const SizedBox(height: 2),
-            Text(when,
-                maxLines: 1,
+            Text(d.either ? 'Due on the 22nd or 24th, by state' : d.when,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: context.tt.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w700)),
           ]),

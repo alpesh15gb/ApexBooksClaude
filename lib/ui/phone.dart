@@ -22,6 +22,7 @@ import '../core/theme.dart';
 import '../features/sales/sales_logic.dart' show DocStatus;
 import '../widgets/responsive.dart';
 import 'surfaces.dart';
+import 'unsaved.dart';
 
 /// True below the desktop breakpoint: phones and small tablets in portrait.
 bool isPhone(BuildContext context) => !isWide(context);
@@ -706,36 +707,10 @@ class PhoneFormScaffold extends StatelessWidget {
   /// Colour of the thin line under the app bar, e.g. the document type's.
   final Color? accent;
 
-  Future<bool> _mayClose(BuildContext context) async {
-    if (!(confirmClose?.call() ?? false)) return true;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Discard changes?'),
-        content: const Text('What you entered here has not been saved.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep editing')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.negative),
-            child: const Text('Discard'),
-          ),
-        ],
-      ),
-    );
-    return ok ?? false;
-  }
-
   @override
   Widget build(BuildContext context) {
-    return PopScope(
-      canPop: !(confirmClose?.call() ?? false),
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        final nav = Navigator.of(context);
-        if (await _mayClose(context)) nav.pop();
-      },
-      child: Scaffold(
+    final guard = confirmClose;
+    final page = Scaffold(
         backgroundColor: context.isDark ? AppColors.canvasDark : AppColors.canvasLight,
         appBar: AppBar(
           leading: IconButton(
@@ -790,8 +765,8 @@ class PhoneFormScaffold extends StatelessWidget {
             children: children,
           ),
         ),
-      ),
-    );
+      );
+    return guard == null ? page : UnsavedGuard(isDirty: guard, child: page);
   }
 }
 
@@ -1303,6 +1278,10 @@ class ActionStrip extends StatelessWidget {
                       a.label,
                       maxLines: 2,
                       textAlign: TextAlign.center,
+                      // Five across leaves too little room for larger text.
+                      textScaler: actions.length > 4
+                          ? MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1)
+                          : null,
                       overflow: TextOverflow.ellipsis,
                       style: context.tt.labelMedium?.copyWith(fontWeight: FontWeight.w600),
                     ),
@@ -1324,8 +1303,7 @@ class QtyStepper extends StatelessWidget {
   final VoidCallback onPlus;
 
   @override
-  Widget build(BuildContext context) => Container(
-    height: 36,
+  Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
       border: Border.all(color: context.line),
       borderRadius: BorderRadius.circular(Radii.pill),
@@ -1335,7 +1313,7 @@ class QtyStepper extends StatelessWidget {
       children: [
         _btn(context, Icons.remove_rounded, onMinus, 'Less'),
         ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 28),
+          constraints: const BoxConstraints(minWidth: 20),
           child: Text(
             label,
             textAlign: TextAlign.center,
@@ -1351,10 +1329,10 @@ class QtyStepper extends StatelessWidget {
     message: tip,
     child: InkResponse(
       onTap: onTap,
-      radius: 22,
+      radius: kTapTarget / 2,
       child: SizedBox(
-        width: 36,
-        height: 36,
+        width: kTapTarget,
+        height: kTapTarget,
         child: Icon(icon, size: 18, color: onTap == null ? context.cs.outline : context.cs.primary),
       ),
     ),
@@ -1365,10 +1343,14 @@ class QtyStepper extends StatelessWidget {
 /// table in docs/MOBILE.md). A converted estimate or order is closed, so grey.
 StatusTone toneFor(DocStatus s) => switch (s) {
       DocStatus.paid => StatusTone.success,
-      DocStatus.partial => StatusTone.warning,
-      DocStatus.unpaid || DocStatus.open => StatusTone.info,
+      DocStatus.partial => StatusTone.info,
+      DocStatus.unpaid => StatusTone.warning,
+      DocStatus.open => StatusTone.info,
       DocStatus.overdue => StatusTone.danger,
-      DocStatus.converted || DocStatus.cancelled || DocStatus.done => StatusTone.neutral,
+      DocStatus.converted ||
+      DocStatus.cancelled ||
+      DocStatus.deleted ||
+      DocStatus.done => StatusTone.neutral,
     };
 
 /// A navigation or settings row for phones: icon badge, title, optional

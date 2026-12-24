@@ -11,6 +11,7 @@ import '../data/business.dart';
 import '../data/db.dart';
 import '../data/repos.dart';
 import 'invoice_pdf.dart';
+import 'statement_pdf.dart';
 
 PdfFonts? _fonts;
 
@@ -67,34 +68,35 @@ Future<bool> deliverFile(Uint8List bytes, String filename, String mime) async {
   return result.status != ShareResultStatus.dismissed;
 }
 
-Future<void> shareDocumentPdf(BusinessProfile b, TxnWithLines doc) async {
-  final bytes = await buildDocumentPdf(b, doc, await loadPdfFonts());
-  await deliverFile(bytes, documentFileName(doc), 'application/pdf');
-}
+String statementFileName(String name) => 'Statement_${_safe(name)}.pdf';
 
-Future<void> printDocumentPdf(BusinessProfile b, TxnWithLines doc) async {
-  final fonts = await loadPdfFonts();
-  await Printing.layoutPdf(
-    name: documentFileName(doc),
-    onLayout: (format) => buildDocumentPdf(b, doc, fonts, format: format),
-  );
-}
+Future<Uint8List> partyStatementPdf(BusinessProfile b, Party p, List<LedgerEntry> entries, {String? period}) async =>
+    buildStatementPdf(b, p, entries, await loadPdfFonts(), period: period);
 
-Future<void> sharePartyStatement(BusinessProfile b, Party p, List<LedgerEntry> entries) async {
-  final bytes = await buildStatementPdf(b, p, entries, await loadPdfFonts());
-  await deliverFile(bytes, 'Statement_${_safe(p.name)}.pdf', 'application/pdf');
-}
+Future<void> sharePartyStatement(BusinessProfile b, Party p, List<LedgerEntry> entries, {String? period}) async =>
+    deliverFile(await partyStatementPdf(b, p, entries, period: period), statementFileName(p.name), 'application/pdf');
+
+Future<void> shareAccountStatement(BusinessProfile b, Account a, List<LedgerEntry> entries, {String? period}) async =>
+    deliverFile(await buildAccountStatementPdf(b, a, entries, await loadPdfFonts(), period: period),
+        statementFileName(a.name), 'application/pdf');
+
+final _csvNumber = RegExp(r'^-?\d+(\.\d+)?$');
 
 String _csvCell(Object? v) {
-  final s = v?.toString() ?? '';
-  if (s.contains(',') || s.contains('"') || s.contains('\n')) {
+  var s = v?.toString() ?? '';
+  // Spreadsheets run text that starts like this as a formula. An apostrophe
+  // in front keeps it text; numbers below zero stay numbers.
+  if (s.startsWith(RegExp(r'[=+\-@\t\r]')) && !_csvNumber.hasMatch(s)) s = "'$s";
+  if (s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r')) {
     return '"${s.replaceAll('"', '""')}"';
   }
   return s;
 }
 
+/// Rows as CSV. It starts with a byte-order mark, so Excel reads ₹ and Indian
+/// languages right.
 String toCsv(List<List<Object?>> rows) =>
-    rows.map((r) => r.map(_csvCell).join(',')).join('\n');
+    '\uFEFF${rows.map((r) => r.map(_csvCell).join(',')).join('\n')}';
 
 Future<bool> shareTextFile(String filename, String content, {String mime = 'text/csv'}) =>
     deliverFile(Uint8List.fromList(utf8.encode(content)), filename, mime);

@@ -36,6 +36,9 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
   late double _tax;
   late bool _saleIncl, _purchaseIncl;
   late bool _more;
+
+  /// The day the opening stock was counted.
+  late DateTime _openingDate;
   bool _saving = false;
 
   // Phone layout: the name error (it has no Form to validate) and whether
@@ -44,6 +47,13 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
   bool _dirty = false;
 
   bool get _isEdit => widget.item != null;
+
+  /// A business that isn't registered can't charge GST, so it isn't asked
+  /// for rates or HSN codes.
+  bool get _gst => ref.watch(businessProvider).value?.isGstRegistered ?? true;
+
+  /// HSN code whose usual rate was taken over.
+  String? _rateFrom;
 
   @override
   void initState() {
@@ -57,12 +67,14 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
     _sale = TextEditingController(text: n(i?.salePrice));
     _purchase = TextEditingController(text: n(i?.purchasePrice));
     _mrp = TextEditingController(text: n(i?.mrp));
-    _opening = TextEditingController(text: n(i?.openingStock));
-    _low = TextEditingController(text: n(i?.lowStockAlert));
+    _opening = TextEditingController(text: qtyInput(i?.openingStock ?? 0));
+    _low = TextEditingController(text: qtyInput(i?.lowStockAlert ?? 0));
+    _openingDate = dateOnly(i?.createdAt ?? DateTime.now());
     _desc = TextEditingController(text: i?.description ?? '');
     _type = i?.itemType ?? 'product';
     _unit = i?.unit ?? 'PCS';
-    _tax = i?.taxRate ?? 18;
+    final registered = ref.read(businessProvider).value?.isGstRegistered ?? true;
+    _tax = i?.taxRate ?? (registered ? 18 : 0);
     _saleIncl = i?.salePriceInclTax ?? false;
     _purchaseIncl = i?.purchasePriceInclTax ?? false;
     _more = (i?.mrp ?? 0) > 0 || (i?.code ?? '').isNotEmpty || (i?.category ?? '').isNotEmpty ||
@@ -81,6 +93,32 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
       });
 
   void _refresh() => setState(() {});
+
+  /// A service has no stock, so switching an item that has some says what
+  /// happens to it. The figures are kept for switching back.
+  Future<void> _setType(String type) async {
+    if (type == _type) return;
+    final item = widget.item;
+    if (type == 'service' && item != null && item.itemType == 'product') {
+      final hasStock = item.openingStock != 0 || await ref.read(itemRepoProvider).hasHistory(item.id);
+      if (!mounted) return;
+      if (hasStock) {
+        final ok = await confirmDialog(
+          context,
+          title: 'Change to a service?',
+          message: 'No stock is kept for a service, so the stock of ${item.name} will not show or count in '
+              'your stock value. It comes back if you change it to a product again.',
+          confirm: 'Change to service',
+          destructive: false,
+        );
+        if (!ok || !mounted) return;
+      }
+    }
+    _change(() {
+      _type = type;
+      if (_type == 'service' && _unit == 'PCS') _unit = 'NOS';
+    });
+  }
 
   @override
   void dispose() {
@@ -106,7 +144,9 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
 
   Future<void> _persist() async {
     setState(() => _saving = true);
-    final isService = _type == 'service';
+    // An existing item keeps its stock figures when it becomes a service.
+    final noStock = _type == 'service' && !_isEdit;
+    final dateChanged = _openingDate != dateOnly(widget.item?.createdAt ?? DateTime.now());
     final c = ItemsCompanion(
       id: widget.item == null ? const Value.absent() : Value(widget.item!.id),
       name: Value(_name.text.trim()),
@@ -121,11 +161,20 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
       purchasePriceInclTax: Value(_purchaseIncl),
       mrp: Value(parseAmount(_mrp.text)),
       taxRate: Value(_tax),
-      openingStock: Value(isService ? 0 : parseAmount(_opening.text)),
-      lowStockAlert: Value(isService ? 0 : parseAmount(_low.text)),
+      openingStock: Value(noStock ? 0 : parseAmount(_opening.text)),
+      lowStockAlert: Value(noStock ? 0 : parseAmount(_low.text)),
+      createdAt: dateChanged ? Value(_openingDate) : const Value.absent(),
       description: Value(_desc.text.trim()),
     );
-    final id = await ref.read(itemRepoProvider).save(c);
+    final int id;
+    try {
+      id = await ref.read(itemRepoProvider).save(c);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showSnack(context, 'Could not save. Nothing was changed: $e');
+      return;
+    }
     if (!mounted) return;
     HapticFeedback.lightImpact();
     Navigator.pop(context, id);
@@ -149,6 +198,15 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
     return out.take(4).toList();
   }
 
+  String _hsnHint(double rate) =>
+      _tax == rate ? 'Usual GST ${rateLabel(rate)}, same as now' : 'Usual GST ${rateLabel(rate)}, now ${rateLabel(_tax)}';
+
+  void _useHsn((String, String, double) h) => _change(() {
+        _hsn.text = h.$1;
+        _tax = h.$3;
+        _rateFrom = h.$1;
+      });
+
   Widget _inclToggle(bool value, ValueChanged<bool> onChanged) => SegmentedButton<bool>(
         showSelectedIcon: false,
         style: const ButtonStyle(visualDensity: VisualDensity.compact),
@@ -168,7 +226,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
             .where((c) => c.isNotEmpty)
             .toSet()
             .toList() ??
-        const <String>[];
+        <String>[];
     categories.sort();
     final m = marginOf(
       salePrice: parseAmount(_sale.text),
@@ -188,7 +246,9 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
       },
       child: Focus(
         autofocus: true,
-        child: Scaffold(
+        child: UnsavedGuard(
+          isDirty: () => _dirty && !_saving,
+          child: Scaffold(
           appBar: AppBar(title: Text(_isEdit ? 'Edit item' : 'New item')),
           bottomNavigationBar: StickyActionBar(
             child: Row(children: [
@@ -232,10 +292,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                     ButtonSegment(value: 'service', label: Text('Service'), icon: Icon(Icons.handyman_outlined)),
                   ],
                   selected: {_type},
-                  onSelectionChanged: (s) => setState(() {
-                    _type = s.first;
-                    if (_type == 'service' && _unit == 'PCS') _unit = 'NOS';
-                  }),
+                  onSelectionChanged: (s) => _setType(s.first),
                 ),
                 const SizedBox(height: Space.lg),
                 _panel(context, 'Essentials', Icons.edit_note_rounded, [
@@ -263,13 +320,14 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                         onTap: () async {
                           final u = await showSearchPicker<String>(context,
                               title: 'Select unit', options: units, labelOf: (u) => u, selected: _unit);
-                          if (u != null) setState(() => _unit = u);
+                          if (u != null) _change(() => _unit = u);
                         },
                       ),
                     ),
                   ]),
+                  if (_gst) ...[
                   const SizedBox(height: Space.sm),
-                  _inclToggle(_saleIncl, (v) => setState(() => _saleIncl = v)),
+                  _inclToggle(_saleIncl, (v) => _change(() => _saleIncl = v)),
                   const SizedBox(height: Space.lg),
                   Text('GST rate', style: context.tt.labelLarge),
                   const SizedBox(height: Space.sm),
@@ -278,10 +336,12 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                       ChoiceChip(
                         label: Text(rateLabel(r)),
                         selected: _tax == r,
-                        onSelected: (_) => setState(() => _tax = r),
+                        onSelected: (_) => _change(() => _tax = r),
                       ),
                   ]),
+                  ],
                 ]),
+                if (_gst) ...[
                 const SizedBox(height: Space.lg),
                 _panel(context, isService ? 'SAC code' : 'HSN code', Icons.qr_code_2_rounded, [
                   TextFormField(
@@ -302,22 +362,21 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                         dense: true,
                         leading: IconBadge(Icons.auto_awesome_rounded, color: AppColors.violet, size: 30),
                         title: '${h.$1} · ${h.$2}',
-                        subtitle: 'Usual GST ${rateLabel(h.$3)}',
-                        trailing: Icon(Icons.add_circle_outline_rounded, color: context.cs.primary),
-                        onTap: () => setState(() {
-                          _hsn.text = h.$1;
-                          _tax = h.$3;
-                        }),
+                        subtitle: _hsnHint(h.$3),
+                        trailing: Text('Use ${rateLabel(h.$3)}',
+                            style: context.tt.labelLarge?.copyWith(color: context.cs.primary)),
+                        onTap: () => _useHsn(h),
                       ),
                     Text('Check the rate with your accountant; rates depend on the exact product.',
                         style: context.tt.bodySmall),
                   ],
                 ]),
+                ],
                 const SizedBox(height: Space.lg),
                 _panel(context, isService ? 'Cost' : 'Stock', isService ? Icons.payments_rounded : Icons.inventory_rounded, [
                   AmountField(controller: _purchase, label: 'Purchase price'),
-                  const SizedBox(height: Space.sm),
-                  _inclToggle(_purchaseIncl, (v) => setState(() => _purchaseIncl = v)),
+                  if (_gst) const SizedBox(height: Space.sm),
+                  if (_gst) _inclToggle(_purchaseIncl, (v) => _change(() => _purchaseIncl = v)),
                   if (!isService) ...[
                     const SizedBox(height: Space.md),
                     Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -327,6 +386,15 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                           label: 'Opening stock ($_unit)',
                           prefix: null,
                           helper: _isEdit ? 'Use Adjust stock for later changes' : null,
+                        ),
+                      ),
+                      const SizedBox(width: Space.md),
+                      Expanded(
+                        child: DateField(
+                          key: const Key('item-opening-date'),
+                          label: 'As of',
+                          value: _openingDate,
+                          onChanged: (d) => _change(() => _openingDate = dateOnly(d ?? _openingDate)),
                         ),
                       ),
                       const SizedBox(width: Space.md),
@@ -395,7 +463,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                                         ChoiceChip(
                                           label: Text(c),
                                           selected: _category.text == c,
-                                          onSelected: (_) => setState(() => _category.text = c),
+                                          onSelected: (_) => _change(() => _category.text = c),
                                         ),
                                     ]),
                                   ),
@@ -419,6 +487,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
               ],
             ),
           ),
+        ),
         ),
       ),
     );
@@ -485,15 +554,11 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                     ChoiceOption('product', 'Product', subtitle: 'Goods you keep in stock', icon: Icons.inventory_2_outlined),
                     ChoiceOption('service', 'Service', subtitle: 'Work you charge for', icon: Icons.handyman_outlined),
                   ]);
-              if (v == null) return;
-              _change(() {
-                _type = v;
-                if (_type == 'service' && _unit == 'PCS') _unit = 'NOS';
-              });
+              if (v != null) await _setType(v);
             },
           ),
         ]),
-        FormSection(title: 'Price and tax', children: [
+        FormSection(title: _gst ? 'Price and tax' : 'Price', children: [
           PhoneTextField(
             label: 'Sale price',
             controller: _sale,
@@ -502,7 +567,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
             hint: '0',
             keyboardType: money,
             inputFormatters: amountFormatters,
-            suffix: _inclButton(_saleIncl, (v) => _saleIncl = v, const Key('sale-incl')),
+            suffix: !_gst ? null : _inclButton(_saleIncl, (v) => _saleIncl = v, const Key('sale-incl')),
           ),
           PhoneTextField(
             label: 'Purchase price',
@@ -512,12 +577,13 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
             hint: '0',
             keyboardType: money,
             inputFormatters: amountFormatters,
-            suffix: _inclButton(_purchaseIncl, (v) => _purchaseIncl = v, const Key('purchase-incl')),
+            suffix: !_gst ? null : _inclButton(_purchaseIncl, (v) => _purchaseIncl = v, const Key('purchase-incl')),
           ),
-          FieldTile(
+          if (_gst) FieldTile(
             key: const Key('item-gst'),
             label: 'GST rate',
             value: rateLabel(_tax),
+            caption: _rateFrom != null && _rateFrom == _hsn.text.trim() ? 'Usual rate for $_rateFrom. Check with your accountant.' : null,
             onTap: () async {
               final v = await showChoiceSheet<double>(context,
                   title: 'GST rate', selected: _tax, options: [for (final r in gstRates) ChoiceOption(r, rateLabel(r))]);
@@ -534,25 +600,23 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
               if (u != null) _change(() => _unit = u);
             },
           ),
-          PhoneTextField(
+          if (_gst) PhoneTextField(
             label: isService ? 'SAC code' : 'HSN code',
             controller: _hsn,
             fieldKey: const Key('item-hsn'),
             hint: 'Needed on GST invoices',
             keyboardType: TextInputType.number,
           ),
-          for (final h in suggestions)
+          if (_gst) for (final h in suggestions)
             ListTile(
               minTileHeight: kTapTarget + 8,
               contentPadding: const EdgeInsets.symmetric(horizontal: kPhonePad),
               leading: Icon(Icons.auto_awesome_rounded, color: AppColors.violet, size: 20),
               title: Text('${h.$1} · ${h.$2}', maxLines: 2, overflow: TextOverflow.ellipsis),
-              subtitle: Text('Usual GST ${rateLabel(h.$3)}. Check with your accountant.'),
-              trailing: Icon(Icons.add_circle_outline_rounded, color: context.cs.primary),
-              onTap: () => _change(() {
-                _hsn.text = h.$1;
-                _tax = h.$3;
-              }),
+              subtitle: Text(_hsnHint(h.$3)),
+              trailing: Text('Use ${rateLabel(h.$3)}',
+                  style: context.tt.labelLarge?.copyWith(color: context.cs.primary)),
+              onTap: () => _useHsn(h),
             ),
         ]),
         if (!isService)
@@ -568,6 +632,16 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                 padding: const EdgeInsets.only(right: kPhonePad),
                 child: Text(_unit, style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant)),
               ),
+            ),
+            FieldTile(
+              key: const Key('item-opening-date'),
+              label: 'Opening stock as of',
+              value: dateFmt(_openingDate),
+              onTap: () async {
+                final d = await showDatePicker(
+                    context: context, initialDate: _openingDate, firstDate: DateTime(2015), lastDate: DateTime(2100));
+                if (d != null) _change(() => _openingDate = dateOnly(d));
+              },
             ),
             PhoneTextField(
               label: 'Low stock alert',

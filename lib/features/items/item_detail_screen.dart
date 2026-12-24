@@ -11,6 +11,7 @@ import '../../data/txn_type.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../nav.dart';
+import 'item_actions.dart';
 import 'item_form_screen.dart';
 import 'item_list_screen.dart' show ItemAvatar, itemStockChip, stockBadge;
 import 'item_logic.dart';
@@ -61,6 +62,8 @@ class ItemDetailScreen extends ConsumerStatefulWidget {
 class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
   _HistFilter _filter = _HistFilter.all;
 
+  bool get _gst => ref.watch(businessProvider).value?.isGstRegistered ?? true;
+
   @override
   Widget build(BuildContext context) {
     final snap = ref.watch(snapshotProvider);
@@ -97,15 +100,25 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
         PopupMenuButton<String>(
           tooltip: 'More',
           onSelected: (v) async {
-            if (v != 'delete') return;
-            final ok = await confirmDialog(context,
-                title: 'Delete item?',
-                message: 'Items used on documents are hidden instead of deleted, so old invoices stay intact.');
-            if (!ok) return;
-            await ref.read(itemRepoProvider).delete(item.id);
-            if (context.mounted) Navigator.pop(context);
+            switch (v) {
+              case 'sale':
+                await openNewTxn(context, TxnType.saleInvoice, itemId: item.id);
+              case 'purchase':
+                await openNewTxn(context, TxnType.purchaseBill, itemId: item.id);
+              case 'show':
+                await showItemAgain(context, ref, item);
+              case 'delete':
+                await _delete(item);
+            }
           },
-          itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('Delete item'))],
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'sale', child: Text('New sale')),
+            if (!isService) const PopupMenuItem(value: 'purchase', child: Text('New purchase')),
+            if (item.isActive)
+              const PopupMenuItem(value: 'delete', child: Text('Delete item'))
+            else
+              const PopupMenuItem(value: 'show', child: Text('Show again')),
+          ],
         ),
       ],
       floatingActionButton: isService
@@ -147,17 +160,32 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
   // ------------------------------------------------------------ phone
 
   Future<void> _delete(Item item) async {
-    final ok = await confirmDialog(context,
-        title: 'Delete item?',
-        message: 'Items used on documents are hidden instead of deleted, so old invoices stay intact.');
-    if (!ok) return;
-    await ref.read(itemRepoProvider).delete(item.id);
-    if (mounted) Navigator.pop(context);
+    if (await deleteItem(context, ref, item) && mounted) Navigator.pop(context);
   }
+
+  Future<void> _deleteAdjustment(StockAdjustment a) async {
+    final ok = await confirmDialog(context,
+        title: 'Delete this adjustment?', message: 'Stock goes back to what it was before this change.');
+    if (ok) await ref.read(itemRepoProvider).deleteAdjustment(a.id);
+  }
+
+  /// [row] with a delete button when it is an adjustment. Documents are
+  /// deleted from their own screen.
+  Widget _withDelete(_Entry e, Widget row) => e.adjustment == null
+      ? row
+      : Row(children: [
+          Expanded(child: row),
+          IconButton(
+            key: Key('delete-adjustment-${e.adjustment!.id}'),
+            tooltip: 'Delete this adjustment',
+            icon: const Icon(Icons.delete_outline_rounded),
+            onPressed: () => _deleteAdjustment(e.adjustment!),
+          ),
+        ]);
 
   Widget _phone(BuildContext context, Item item, double stock, List<_Entry> entries) {
     final isService = item.itemType == 'service';
-    final value = stockValue([item], {item.id: stock});
+    final value = stockValue([item], {item.id: stock}, registered: ref.watch(businessProvider).value?.isGstRegistered ?? true);
     final chip = itemStockChip(item, stock);
     final m = margin(item);
     final muted = context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant, fontSize: 13);
@@ -186,8 +214,11 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
               SheetAction(Icons.edit_outlined, 'Edit item', () => push(context, ItemFormScreen(item: item))),
               if (!isService)
                 SheetAction(Icons.shopping_bag_outlined, 'New purchase',
-                    () => openNewTxn(context, TxnType.purchaseBill)),
-              SheetAction(Icons.delete_outline_rounded, 'Delete item', () => _delete(item), destructive: true),
+                    () => openNewTxn(context, TxnType.purchaseBill, itemId: item.id)),
+              if (item.isActive)
+                SheetAction(Icons.delete_outline_rounded, 'Delete item', () => _delete(item), destructive: true)
+              else
+                SheetAction(Icons.visibility_outlined, 'Show again', () => showItemAgain(context, ref, item)),
             ]),
           ),
           const SizedBox(width: Space.xs),
@@ -228,21 +259,22 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
             if (!isService)
               SheetAction(Icons.tune_rounded, 'Adjust stock', () => showAdjustStockSheet(context, ref, item, stock)),
             SheetAction(Icons.edit_outlined, 'Edit', () => push(context, ItemFormScreen(item: item))),
-            SheetAction(Icons.receipt_long_rounded, 'New sale', () => openNewTxn(context, TxnType.saleInvoice),
+            SheetAction(Icons.receipt_long_rounded, 'New sale', () => openNewTxn(context, TxnType.saleInvoice, itemId: item.id),
                 color: AppColors.positive),
           ]),
           const SizedBox(height: Space.sm),
           FormSection(title: 'Details', dividers: false, children: [
             const SizedBox(height: Space.xs),
             AmountLine('Sale price',
-                '${inr(item.salePrice)} ${item.salePriceInclTax ? 'incl.' : '+'} GST'),
+                item.taxRate <= 0 ? inr(item.salePrice) : '${inr(item.salePrice)} ${item.salePriceInclTax ? 'incl.' : '+'} GST'),
             AmountLine('Purchase price', item.purchasePrice <= 0 ? 'Not set' : inr(item.purchasePrice)),
             if (item.purchasePrice > 0)
               AmountLine('Margin',
                   '${inr(m.amount)}${m.percent == null ? '' : ' · ${m.percent!.toStringAsFixed(1)}%'}',
                   color: m.amount < 0 ? AppColors.negative : null),
-            AmountLine('GST rate', gstLabel(item.taxRate)),
-            AmountLine(isService ? 'SAC code' : 'HSN code', item.hsn.ifEmpty('Not set')),
+            if (_gst || item.taxRate > 0) AmountLine('GST rate', gstLabel(item.taxRate)),
+            if (_gst || item.hsn.isNotEmpty)
+              AmountLine(isService ? 'SAC code' : 'HSN code', item.hsn.ifEmpty('Not set')),
             if (item.unit.isNotEmpty) AmountLine('Unit', item.unit),
             if (item.mrp > 0) AmountLine('MRP', inr(item.mrp)),
             if (item.code.isNotEmpty) AmountLine('Item code', item.code),
@@ -289,7 +321,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
 
   Widget _phoneEntry(BuildContext context, _Entry e) {
     final q = e.qty;
-    return PhoneListRow(
+    return _withDelete(e, PhoneListRow(
       divider: false,
       leading: IconBadge(e.icon, color: e.color, size: 36),
       title: e.title,
@@ -297,23 +329,13 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
       amount: q == null ? '—' : '${q > 0 ? '+' : '−'}${qtyFmt(q.abs())}',
       amountColor: q == null ? context.cs.onSurfaceVariant : (q > 0 ? AppColors.positive : AppColors.negative),
       onTap: e.txn != null ? () => openTxn(context, e.txn!) : null,
-      onLongPress: e.adjustment == null
-          ? null
-          : () => showActionSheet(context, title: e.title, actions: [
-                SheetAction(Icons.delete_outline_rounded, 'Delete this adjustment', () async {
-                  final ok = await confirmDialog(context,
-                      title: 'Delete this adjustment?',
-                      message: 'Stock goes back to what it was before this change.');
-                  if (ok) await ref.read(itemRepoProvider).deleteAdjustment(e.adjustment!.id);
-                }, destructive: true),
-              ]),
-    );
+    ));
   }
 
   Widget _hero(BuildContext context, Item item, double stock) {
     final st = stockState(item, stock);
     final isService = st == StockState.service;
-    final value = stockValue([item], {item.id: stock});
+    final value = stockValue([item], {item.id: stock}, registered: ref.watch(businessProvider).value?.isGstRegistered ?? true);
     return HeroCard(
       gradient: switch (st) {
         StockState.out => AppGradients.tint(AppColors.negative),
@@ -356,7 +378,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
         const SizedBox(height: Space.sm),
         Text(
           isService
-              ? 'Sale price ${item.salePriceInclTax ? 'with' : 'before'} GST'
+              ? (item.taxRate <= 0 ? 'Sale price' : 'Sale price ${item.salePriceInclTax ? 'with' : 'before'} GST')
               : [
                   'Worth ${inr(value)} at cost',
                   if (item.lowStockAlert > 0) 'alert at ${qtyFmt(item.lowStockAlert)}',
@@ -387,14 +409,14 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
         value: inr(item.salePrice),
         icon: Icons.sell_rounded,
         color: AppColors.positive,
-        caption: item.salePriceInclTax ? 'With GST ${gstLabel(item.taxRate)}' : '+ GST ${gstLabel(item.taxRate)}',
+        caption: item.taxRate <= 0 ? null : item.salePriceInclTax ? 'With GST ${gstLabel(item.taxRate)}' : '+ GST ${gstLabel(item.taxRate)}',
       ),
       StatCard(
         label: 'Cost',
         value: inr(item.purchasePrice),
         icon: Icons.shopping_bag_rounded,
         color: AppColors.sky,
-        caption: item.purchasePrice <= 0 ? 'Not set' : (item.purchasePriceInclTax ? 'With GST' : 'Before GST'),
+        caption: item.purchasePrice <= 0 ? 'Not set' : (item.taxRate <= 0 ? null : item.purchasePriceInclTax ? 'With GST' : 'Before GST'),
       ),
       StatCard(
         label: 'Margin',
@@ -417,7 +439,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
       ],
     ];
     final series = sampleSeries(stockSeries(item.openingStock, item.createdAt, moves));
-    final fmt = DateFormat('dd MMM');
+    final fmt = DateFormat('d MMM');
     final points = [for (final e in series) ChartPoint(fmt.format(e.key), e.value)];
     if (points.length == 1) points.add(ChartPoint('Now', points.first.value));
     return Panel(
@@ -441,8 +463,8 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
   Widget _details(BuildContext context, Item item) => Panel(
         padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
         child: Column(children: [
-          InfoRow('GST rate', gstLabel(item.taxRate)),
-          InfoRow(item.itemType == 'service' ? 'SAC code' : 'HSN code', item.hsn.ifEmpty('Not set')),
+          if (_gst || item.taxRate > 0) InfoRow('GST rate', gstLabel(item.taxRate)),
+          if (_gst || item.hsn.isNotEmpty) InfoRow(item.itemType == 'service' ? 'SAC code' : 'HSN code', item.hsn.ifEmpty('Not set')),
           InfoRow('Unit', item.unit),
           if (item.mrp > 0) InfoRow('MRP', inr(item.mrp)),
           if (item.code.isNotEmpty) InfoRow('Item code', item.code),
@@ -554,17 +576,9 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
   Widget _entryRow(BuildContext context, _Entry e) {
     final q = e.qty;
     final qtyText = q == null ? '—' : '${q > 0 ? '+' : '−'}${qtyFmt(q.abs())}';
-    return ListRow(
+    return _withDelete(e, ListRow(
       dense: true,
       onTap: e.txn != null ? () => openTxn(context, e.txn!) : null,
-      onLongPress: e.adjustment == null
-          ? null
-          : () async {
-              final ok = await confirmDialog(context,
-                  title: 'Delete this adjustment?',
-                  message: 'Stock goes back to what it was before this change.');
-              if (ok) await ref.read(itemRepoProvider).deleteAdjustment(e.adjustment!.id);
-            },
       leading: IconBadge(e.icon, color: e.color, size: 34),
       title: e.title,
       subtitle: e.txn != null ? '${dateFmt(e.date)} · ${e.subtitle}' : e.subtitle,
@@ -574,12 +588,12 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
             fontFeatures: tabular,
             color: q == null ? context.cs.onSurfaceVariant : (q > 0 ? AppColors.positive : AppColors.negative),
           )),
-    );
+    ));
   }
 }
 
-/// Bottom sheet to add or remove stock with a reason; shows the new level
-/// as you type.
+/// Bottom sheet to add or remove stock with a reason, or to set it to a
+/// counted quantity; shows the new level as you type.
 Future<void> showAdjustStockSheet(BuildContext context, WidgetRef ref, Item item, double stock) =>
     showModalBottomSheet<void>(
       context: context,
@@ -588,6 +602,8 @@ Future<void> showAdjustStockSheet(BuildContext context, WidgetRef ref, Item item
       useRootNavigator: true,
       builder: (_) => _AdjustSheet(item: item, stock: stock),
     );
+
+enum _Adjust { add, remove, count }
 
 class _AdjustSheet extends ConsumerStatefulWidget {
   const _AdjustSheet({required this.item, required this.stock});
@@ -601,7 +617,8 @@ class _AdjustSheet extends ConsumerStatefulWidget {
 class _AdjustSheetState extends ConsumerState<_AdjustSheet> {
   final _qty = TextEditingController();
   final _note = TextEditingController();
-  bool _add = true;
+  _Adjust _mode = _Adjust.add;
+  bool _saving = false;
   DateTime _date = dateOnly(DateTime.now());
 
   static const _reasonsIn = ['Stock count', 'Returned by customer', 'Found', 'Production'];
@@ -620,10 +637,34 @@ class _AdjustSheetState extends ConsumerState<_AdjustSheet> {
     super.dispose();
   }
 
-  Future<void> _save() async {
+  double get _stock => ref.read(snapshotProvider).value?.stock[widget.item.id] ?? widget.stock;
+
+  /// The change to stock: what was typed, or what a count differs by.
+  double get _change {
     final q = parseAmount(_qty.text);
-    if (q <= 0) return;
-    await ref.read(itemRepoProvider).adjustStock(widget.item.id, _add ? q : -q, _date, _note.text.trim());
+    final d = switch (_mode) {
+      _Adjust.add => q,
+      _Adjust.remove => -q,
+      _Adjust.count => _qty.text.trim().isEmpty ? 0.0 : q - _stock,
+    };
+    return (d * 1000).roundToDouble() / 1000;
+  }
+
+  Future<void> _save() async {
+    final change = _change;
+    if (_saving || change == 0) return;
+    setState(() => _saving = true);
+    final count = _mode == _Adjust.count;
+    final note = _note.text.trim();
+    try {
+      await ref.read(itemRepoProvider).adjustStock(widget.item.id, change,
+          count ? dateOnly(DateTime.now()) : _date, count && note.isEmpty ? 'Stock count' : note);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showSnack(context, 'Could not save. Stock was not changed: $e');
+      return;
+    }
     if (!mounted) return;
     HapticFeedback.lightImpact();
     Navigator.pop(context);
@@ -632,22 +673,35 @@ class _AdjustSheetState extends ConsumerState<_AdjustSheet> {
   @override
   Widget build(BuildContext context) {
     final q = parseAmount(_qty.text);
-    final after = widget.stock + (_add ? q : -q);
+    ref.watch(snapshotProvider);
+    final stock = _stock, change = _change;
+    final after = stock + change;
     final unit = widget.item.unit;
-    return Padding(
+    final count = _mode == _Adjust.count;
+    final label = switch (_mode) {
+      _Adjust.count when _qty.text.trim().isEmpty => 'Enter the counted quantity',
+      _Adjust.count when change == 0 => 'Same as now, nothing to change',
+      _Adjust.count => 'Set to ${qtyFmt(q)} $unit',
+      _ when q <= 0 => 'Enter a quantity',
+      _Adjust.add => 'Add ${qtyFmt(q)} $unit',
+      _Adjust.remove => 'Remove ${qtyFmt(q)} $unit',
+    };
+    return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, MediaQuery.viewInsetsOf(context).bottom + Space.lg),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Adjust stock', style: context.tt.titleLarge),
-        Text('${widget.item.name} · now ${qtyFmt(widget.stock)} $unit', style: context.tt.bodySmall),
+        Text('${widget.item.name} · now ${qtyFmt(stock)} $unit', style: context.tt.bodySmall),
         const SizedBox(height: Space.lg),
-        SegmentedButton<bool>(
+        SegmentedButton<_Adjust>(
+          showSelectedIcon: false,
           segments: const [
-            ButtonSegment(value: true, label: Text('Add stock'), icon: Icon(Icons.add_rounded)),
-            ButtonSegment(value: false, label: Text('Remove stock'), icon: Icon(Icons.remove_rounded)),
+            ButtonSegment(value: _Adjust.add, label: Text('Add')),
+            ButtonSegment(value: _Adjust.remove, label: Text('Remove')),
+            ButtonSegment(value: _Adjust.count, label: Text('Set count')),
           ],
-          selected: {_add},
+          selected: {_mode},
           onSelectionChanged: (s) => setState(() {
-            _add = s.first;
+            _mode = s.first;
             _note.clear();
           }),
         ),
@@ -661,26 +715,26 @@ class _AdjustSheetState extends ConsumerState<_AdjustSheet> {
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
               style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, fontFeatures: tabular),
-              decoration: InputDecoration(labelText: 'Quantity', suffixText: unit),
+              decoration: InputDecoration(labelText: count ? 'Set to counted quantity' : 'Quantity', suffixText: unit),
               onSubmitted: (_) => _save(),
             ),
           ),
-          const SizedBox(width: Space.md),
-          for (final n in const [1, 5, 10])
+          if (!count) const SizedBox(width: Space.md),
+          if (!count) for (final n in const [1, 5, 10])
             Padding(
               padding: const EdgeInsets.only(left: Space.xs),
               child: ActionPill(
                 label: '+$n',
                 onPressed: () {
-                  _qty.text = numInput(q + n);
+                  _qty.text = qtyInput(q + n);
                   _qty.selection = TextSelection.collapsed(offset: _qty.text.length);
                 },
               ),
             ),
         ]),
         const SizedBox(height: Space.md),
-        Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
-          for (final r in _add ? _reasonsIn : _reasonsOut)
+        if (!count) Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
+          for (final r in _mode == _Adjust.add ? _reasonsIn : _reasonsOut)
             ChoiceChip(
               label: Text(r),
               selected: _note.text == r,
@@ -696,15 +750,21 @@ class _AdjustSheetState extends ConsumerState<_AdjustSheet> {
               decoration: const InputDecoration(labelText: 'Reason (optional)'),
             ),
           ),
-          const SizedBox(width: Space.md),
-          Expanded(child: DateField(label: 'Date', value: _date, onChanged: (d) => setState(() => _date = d ?? _date))),
+          if (!count) const SizedBox(width: Space.md),
+          if (!count) Expanded(child: DateField(label: 'Date', value: _date, onChanged: (d) => setState(() => _date = d ?? _date))),
         ]),
         const SizedBox(height: Space.lg),
         Panel(
           elevated: false,
           padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
           child: Row(children: [
-            Expanded(child: Text('New stock', style: context.tt.bodyMedium)),
+            Expanded(
+              child: Text(
+                  count && change != 0
+                      ? 'New stock (${change > 0 ? '+' : '−'}${qtyFmt(change.abs())})'
+                      : 'New stock',
+                  style: context.tt.bodyMedium),
+            ),
             Text('${qtyFmt(after)} $unit',
                 style: context.tt.titleMedium?.copyWith(
                     fontWeight: FontWeight.w800,
@@ -714,10 +774,10 @@ class _AdjustSheetState extends ConsumerState<_AdjustSheet> {
         ),
         const SizedBox(height: Space.lg),
         GradientButton(
-          label: q <= 0 ? 'Enter a quantity' : (_add ? 'Add ${qtyFmt(q)} $unit' : 'Remove ${qtyFmt(q)} $unit'),
+          label: label,
           icon: Icons.check_rounded,
           expand: true,
-          onPressed: q <= 0 ? null : _save,
+          onPressed: change == 0 || _saving ? null : _save,
         ),
       ]),
     );

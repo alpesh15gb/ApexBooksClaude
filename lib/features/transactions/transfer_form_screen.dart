@@ -79,7 +79,7 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
       _notes.text = t.notes;
     } else {
       _prefix = prefs.prefixFor(TxnType.transfer);
-      _number = await repo.nextNumber(TxnType.transfer);
+      _number = await repo.nextNumber(TxnType.transfer, prefix: _prefix);
       final s = await ref.read(snapshotProvider.future);
       _from = widget.fromId ?? await ref.read(databaseProvider).cashAccountId();
       _to = widget.toId ?? s.accounts.where((a) => a.id != _from).firstOrNull?.id;
@@ -107,6 +107,16 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
       showSnack(context, 'Enter an amount');
       return;
     }
+    if (await ref.read(txnRepoProvider).numberTaken(TxnType.transfer, _prefix, _number, exceptId: widget.editId)) {
+      if (!mounted) return;
+      final go = await confirmDialog(context,
+          title: 'Number already used',
+          message: '$_prefix$_number is already used by another transfer. Save anyway?',
+          confirm: 'Save anyway',
+          destructive: false);
+      if (!go) return;
+    }
+    if (!mounted) return;
     setState(() => _saving = true);
     try {
       await ref.read(txnRepoProvider).save(
@@ -165,8 +175,12 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
         final available = from == null
             ? 0.0
             : (s.accountBalance[from.id] ?? 0) + (from.id == _originalFrom ? _originalAmount : 0);
-        final short = from != null && amount > available + 0.009;
-        final fromName = from?.name ?? '';
+        // Nothing to warn about until an amount is typed.
+        final short = from == null || amount <= 0 || amount <= available + 0.009
+            ? null
+            : available < -0.009
+                ? '${from.name} is already ${inr(-available)} below zero'
+                : '${from.name} has only ${inr(available)}';
         final verb = from?.kind == 'cash' && to?.kind != 'cash'
             ? 'Deposit'
             : from?.kind != 'cash' && to?.kind == 'cash'
@@ -181,7 +195,10 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
                 SmallDropdown<int>(
                   key: key,
                   value: a?.id ?? s.accounts.first.id,
-                  items: [for (final x in s.accounts) x.id],
+                  items: [
+                    for (final x in s.accounts) x.id,
+                    if (a != null && !a.isActive) a.id,
+                  ],
                   labelOf: (id) => s.accountById[id]?.name ?? '',
                   onChanged: (id) => setState(() {
                     if (isFrom) {
@@ -233,6 +250,7 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
           title: formTitle(TxnType.transfer),
           type: TxnType.transfer,
           onSave: _save,
+          confirmClose: () => _dirty,
           trailing: [
             if (widget.editId != null) ...[
               Badge2('Editing $_prefix$_number', color: colorFor(TxnType.transfer)),
@@ -309,13 +327,13 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
                     ),
                   ),
                 ],
-                if (short) ...[
+                if (short != null) ...[
                   const SizedBox(height: Space.md),
                   Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                     const Icon(Icons.warning_amber_rounded, size: 18, color: AppColors.warning),
                     const SizedBox(width: 6),
                     Flexible(
-                      child: Text('$fromName has only ${inr(available)}',
+                      child: Text(short,
                           style: context.tt.bodyMedium?.copyWith(color: AppColors.warning)),
                     ),
                   ]),
@@ -357,43 +375,16 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
   }
 
   Future<void> _phoneEditNumber() async {
-    final prefix = TextEditingController(text: _prefix);
-    final number = TextEditingController(text: '$_number');
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Transfer No'),
-        content: Row(children: [
-          Expanded(child: TextField(controller: prefix, decoration: const InputDecoration(labelText: 'Prefix'))),
-          const SizedBox(width: Space.md),
-          Expanded(
-            child: TextField(
-              controller: number,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Number'),
-            ),
-          ),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Done')),
-        ],
-      ),
-    );
-    final n = int.tryParse(number.text.trim());
-    if (ok == true && n != null && n > 0 && mounted) {
-      setState(() {
-        _prefix = prefix.text.trim();
-        _number = n;
-      });
-    }
-    prefix.dispose();
-    number.dispose();
+    final v = await askDocNumber(context, title: 'Transfer No', prefix: _prefix, number: _number);
+    if (v == null || !mounted) return;
+    setState(() {
+      _prefix = v.prefix;
+      _number = v.number;
+    });
   }
 
   Widget _phone(BuildContext context, BooksSnapshot s, Account? from, Account? to, double amount, double available,
-      bool short, String verb) {
+      String? short, String verb) {
     Widget accountTile(String label, Account? a, bool isFrom, Key key) => FieldTile(
           key: key,
           label: label,
@@ -447,7 +438,7 @@ class _TransferFormScreenState extends ConsumerState<TransferFormScreen> {
             autofocus: widget.editId == null,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             inputFormatters: amountFormatters,
-            error: short && amount > 0 ? '${from?.name ?? ''} has only ${inr(available)}' : null,
+            error: short,
             onChanged: (_) => setState(() {}),
           ),
           if (available > 0.009)

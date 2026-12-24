@@ -1,5 +1,7 @@
 import 'package:apexbooks/data/db.dart';
+import 'package:apexbooks/data/gst_filing.dart';
 import 'package:apexbooks/data/insights.dart';
+import 'package:apexbooks/data/txn_type.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final _now = DateTime(2026, 12, 10);
@@ -17,6 +19,7 @@ Txn _txn(
   int? accountId,
   String category = '',
   String status = 'active',
+  int? toAccountId,
 }) =>
     Txn(
       id: id,
@@ -45,7 +48,7 @@ Txn _txn(
       total: total,
       paid: paid,
       accountId: accountId,
-      toAccountId: null,
+      toAccountId: toAccountId,
       paymentMode: 'Cash',
       category: category,
       notes: '',
@@ -56,7 +59,7 @@ Txn _txn(
       updatedAt: date,
     );
 
-Party _party(int id, String name, {double creditLimit = 0}) => Party(
+Party _party(int id, String name, {double creditLimit = 0, double opening = 0}) => Party(
       id: id,
       name: name,
       partyType: 'customer',
@@ -66,7 +69,7 @@ Party _party(int id, String name, {double creditLimit = 0}) => Party(
       stateCode: '27',
       billingAddress: '',
       shippingAddress: '',
-      openingBalance: 0,
+      openingBalance: opening,
       openingDate: DateTime(2026, 1, 1),
       creditLimit: creditLimit,
       creditDays: 0,
@@ -135,14 +138,20 @@ void main() {
   });
 
   test('nextReturnDue rolls to next month after the due day', () {
-    final early = nextReturnDue('GSTR-1', 11, DateTime(2026, 12, 5));
+    final early = nextReturnDue(GstReturn.gstr1, DateTime(2026, 12, 5));
     expect(early.date, DateTime(2026, 12, 11));
     expect(early.daysLeft, 6);
     expect(early.period, 'Nov 2026');
 
-    final late = nextReturnDue('GSTR-3B', 20, DateTime(2026, 12, 21));
+    final late = nextReturnDue(GstReturn.gstr3b, DateTime(2026, 12, 21));
     expect(late.date, DateTime(2027, 1, 20));
     expect(late.period, 'Dec 2026');
+
+    // A month marked as filed is no longer due.
+    final filed = nextReturnDue(GstReturn.gstr1, DateTime(2026, 12, 5),
+        settings: {GstReturn.gstr1.key(DateTime(2026, 11)): '2026-12-04'});
+    expect(filed.date, DateTime(2027, 1, 11));
+    expect(filed.period, 'Dec 2026');
   });
 
   test('monthly sales net credit notes and skip cancelled documents', () {
@@ -194,7 +203,8 @@ void main() {
     expect(s.lowStock.map((l) => l.item.name), ['Steel bottle']);
     expect(s.overLimit.single.over, 1000);
     expect(s.toCollect, 2500);
-    expect(s.attentionCount, 3);
+    expect(s.attentionCount(), 3);
+    expect(s.attentionCount(withLowStock: false), 2);
     expect(s.tips.any((t) => t.kind == TipKind.overdue), isTrue);
   });
 
@@ -215,6 +225,70 @@ void main() {
     expect(due.first.date, DateTime(2026, 12, 11));
   });
 
+  test('a missed return with documents is overdue until it is marked as filed', () {
+    final nov = _txn(1, date: DateTime(2026, 11, 5)), sep = _txn(2, date: DateTime(2026, 9, 5));
+    final today = DateTime(2026, 12, 14);
+    final d = nextReturnDue(GstReturn.gstr1, today, txns: [nov, sep]);
+    // Nothing was ever marked as filed, so September is left alone.
+    expect((d.period, d.date, d.daysLeft, d.when), ('Nov 2026', DateTime(2026, 12, 11), -3, 'Overdue by 3 days'));
+    // Once August is marked, September was missed too. October had no sales.
+    String key(int month) => GstReturn.gstr1.key(DateTime(2026, month));
+    final aug = {key(8): '2026-09-10'};
+    expect(nextReturnDue(GstReturn.gstr1, today, txns: [nov, sep], settings: aug).period, 'Sep 2026');
+    expect(nextReturnDue(GstReturn.gstr1, today, txns: [nov, sep], settings: {...aug, key(9): '2026-12-14'}).period,
+        'Nov 2026');
+    // An expense is in GSTR-3B but not in GSTR-1.
+    final expense = _txn(3, type: 'expense', date: DateTime(2026, 11, 5));
+    expect(nextReturnDue(GstReturn.gstr1, today, txns: [expense]).isOverdue, isFalse);
+    expect(nextReturnDue(GstReturn.gstr3b, DateTime(2026, 12, 21), txns: [expense]).when, 'Overdue by 1 day');
+  });
+
+  test('a quarterly filer has one return for three months', () {
+    final t = _txn(1, date: DateTime(2026, 11, 5));
+    DueDate due(GstReturn r, DateTime today, String state) => nextReturnDue(r, today,
+        txns: [t], settings: {quarterlyKey: '1', 'business.stateCode': state});
+    final g1 = due(GstReturn.gstr1, DateTime(2027, 1, 5), '27');
+    expect((g1.period, g1.date), ('Oct to Dec 2026', DateTime(2027, 1, 13)));
+    // Maharashtra files by the 22nd, Delhi by the 24th; without a state it stays open.
+    expect(due(GstReturn.gstr3b, DateTime(2027, 1, 5), '27').date, DateTime(2027, 1, 22));
+    expect(due(GstReturn.gstr3b, DateTime(2027, 1, 5), '07').date, DateTime(2027, 1, 24));
+    final open = due(GstReturn.gstr3b, DateTime(2027, 1, 5), '');
+    expect((open.either, dueDateText(open.date, either: open.either)), (true, '22 or 24 Jan 2027'));
+  });
+
+  test('expenses and cash compare with the same day last month', () {
+    final s = _build([
+      _txn(1, type: 'expense', partyId: null, date: DateTime(2026, 11, 4), total: 200, accountId: 1),
+      _txn(2, type: 'expense', partyId: null, date: DateTime(2026, 11, 25), total: 700, accountId: 1),
+      _txn(3, type: 'expense', partyId: null, date: DateTime(2026, 12, 4), total: 300, accountId: 1),
+    ]);
+    expect(s.expensesSameDaysLastMonth, 200);
+    expect(s.expensesDelta, 50);
+    // 5000 - 200 on 10 November, 5000 - 200 - 700 - 300 now.
+    expect((s.cashBankSameDayLastMonth, s.cashBank), (4800, 3800));
+  });
+
+  test('ageing of both sides adds up to the party balances', () {
+    final parties = [_party(1, 'Mehta Stores', opening: 500), _party(2, 'Shah Traders'), _party(3, 'Rao Supply', opening: -250)];
+    final txns = [
+      _txn(1, date: DateTime(2026, 12, 1), total: 100, taxable: 100),
+      _txn(2, partyId: 2, date: DateTime(2026, 7, 1), total: 300, taxable: 300),
+      _txn(3, partyId: 2, date: DateTime(2026, 12, 2), total: 200, taxable: 200),
+      _txn(4, type: 'purchaseBill', partyId: 3, date: DateTime(2026, 11, 20), total: 400, taxable: 400),
+    ];
+    final dues = {1: 100.0, 2: 300.0, 3: 200.0, 4: 400.0};
+    // Shah has 80 with us that no invoice took up, so 420 of 500 is left.
+    final balances = {1: 600.0, 2: 420.0, 3: -650.0};
+    final collect = partyAgeing(parties, txns, dues, balances, side: TxnSide.sale);
+    expect(collect.fold(0.0, (a, r) => a + r.amount), 1020);
+    expect([for (final r in collect.where((r) => r.txn == null)) (r.label, r.amount)],
+        [('Opening balance', 500.0), ('Less: advances and other credit', -80.0)]);
+    // The 80 comes off Shah's oldest invoice: 220 is left of 300.
+    expect(ageingBuckets(collect, now: _now).map((b) => b.amount), [300, 0, 0, 720]);
+    final pay = partyAgeing(parties, txns, dues, balances, side: TxnSide.purchase);
+    expect(ageingBuckets(pay, now: _now).map((b) => b.amount), [400, 0, 0, 250]);
+  });
+
   test('receivable ageing buckets unpaid invoices by invoice age', () {
     final txns = [
       _txn(1, date: DateTime(2026, 12, 1), total: 100, taxable: 100),
@@ -222,7 +296,9 @@ void main() {
       _txn(3, date: DateTime(2026, 7, 1), total: 300, taxable: 300),
       _txn(4, date: DateTime(2026, 7, 1), total: 400, taxable: 400, paid: 400),
     ];
-    final b = receivableAgeing(txns, {1: 100, 2: 200, 3: 300, 4: 0}, now: _now);
+    final b = ageingBuckets(
+        partyAgeing([_party(1, 'Mehta Stores')], txns, {1: 100, 2: 200, 3: 300, 4: 0}, {1: 600}, side: TxnSide.sale),
+        now: _now);
     expect(b.map((x) => x.amount), [100, 200, 0, 300]);
     expect(b.map((x) => x.count), [1, 1, 0, 1]);
   });

@@ -7,6 +7,7 @@ import '../../data/insights.dart';
 import '../../data/providers.dart';
 import '../../ui/ui.dart';
 import '../nav.dart';
+import '../transactions/unsaved_docs.dart';
 import 'dashboard_panels.dart';
 import 'home_data.dart';
 import 'phone_home.dart';
@@ -105,6 +106,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: spaced([
+                            const UnsavedDocs(),
                             const QuickActions(),
                             if (fresh) getStarted,
                             attention,
@@ -120,6 +122,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       header,
+                      const UnsavedDocs(padding: EdgeInsets.only(bottom: Space.lg)),
                       ...spaced([
                         hero,
                         const QuickActions(),
@@ -183,6 +186,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             business: (name?.isNotEmpty ?? false) ? name! : 'ApexBooks',
             today: s.today,
           )),
+          const UnsavedDocs(padding: EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md)),
           pad(FadeSlideIn(child: blocks.first)),
           // The strip carries its own side padding.
           FadeSlideIn(index: 1, child: PhoneMoneyStrip(s: s)),

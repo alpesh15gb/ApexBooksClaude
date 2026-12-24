@@ -2,6 +2,7 @@
 // revamp): list screens, the expense form and the item screens.
 import 'package:apexbooks/core/theme.dart';
 import 'package:apexbooks/data/db.dart';
+import 'package:apexbooks/data/business.dart';
 import 'package:apexbooks/data/providers.dart';
 import 'package:apexbooks/data/repos.dart';
 import 'package:apexbooks/data/txn_type.dart';
@@ -62,6 +63,7 @@ Future<void> seed(AppDatabase db) async {
   await db.batch((b) => b.insertAll(db.appSettings, [
         AppSettingsCompanion.insert(key: 'business.name', value: 'Shree Traders'),
         AppSettingsCompanion.insert(key: 'business.stateCode', value: '27'),
+        AppSettingsCompanion.insert(key: 'business.gstin', value: '27AAPFU0939F1ZV'),
       ]));
   final supplier = await PartyRepo(db)
       .save(PartiesCompanion.insert(name: 'Gupta Wholesale', partyType: const Value('supplier')));
@@ -214,6 +216,7 @@ void main() {
 
   testWidgets('items on a phone: empty, add, listed, low stock filter', (tester) async {
     final db = memoryDb();
+    await SettingsRepo(db).set('business.gstin', '27AAPFU0939F1ZV');
     await pumpPhone(tester, db, const ItemListScreen());
     expect(find.text('Add your first item'), findsOneWidget);
     expect(find.text('New item'), findsOneWidget);

@@ -460,7 +460,8 @@ class _Builder {
     }
     final skipped = <String, int>{};
     final pendingLinks = <int, String>{}; // plan.txns index -> target record id
-    var allocated = 0, advances = 0, taxedAdvances = 0, adjustments = 0;
+    final links = <(int, String, double)>[]; // payment, record it settles, amount
+    var advances = 0, taxedAdvances = 0, adjustments = 0;
     final rows = _records.sortedBy<String>((r) => '${_str(r['date'])} ${_str(_map(r['data'])['created_at'])}');
 
     for (final r in rows) {
@@ -568,7 +569,9 @@ class _Builder {
         // Payments, and expenses or income without lines.
         final money = _moneyLines(rid);
         final account = money.isNotEmpty ? money.sortedBy<num>((m) => -m.$2.abs()).first.$1 : _accountFor(data);
-        if (_list(data['allocations']).isNotEmpty) allocated++;
+        for (final a in _list(data['allocations'])) {
+          links.add((txnId, _str(a['document_id']), _num(a['amount'])));
+        }
         if (_bool(data['is_advance'])) notes.add('Advance');
         if (_bool(data['advance_tax_event'])) taxedAdvances++;
         var category = '';
@@ -748,10 +751,15 @@ class _Builder {
         '(ApexBooks has no matching document).',
       );
     }
-    if (allocated > 0) {
+    var unlinked = 0;
+    for (final (payment, record, amount) in links) {
+      final doc = _txnId[record];
+      if (doc == null || !plan.settle(payment, doc, amount)) unlinked++;
+    }
+    if (unlinked > 0) {
       plan.notes.add(
-        'The old ApexBooks linked payments to particular invoices. ApexBooks settles payments against the '
-        'oldest unpaid invoices instead, so party balances match but an invoice may show a different due.',
+        '$unlinked link${unlinked == 1 ? '' : 's'} between payments and invoices could not be brought in. '
+        'Those payments settle the oldest unpaid invoices instead. Party balances are not affected.',
       );
     }
     if (advances > 0) {

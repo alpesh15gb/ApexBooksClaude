@@ -6,6 +6,7 @@ import 'package:apexbooks/data/business.dart';
 import 'package:apexbooks/data/db.dart';
 import 'package:apexbooks/data/repos.dart';
 import 'package:apexbooks/pdf/invoice_pdf.dart';
+import 'package:apexbooks/pdf/statement_pdf.dart';
 import 'package:apexbooks/pdf/sample_document.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf/pdf.dart';
@@ -139,8 +140,24 @@ void main() {
       createdAt: now,
     );
     final entries = partyLedger(party, [txn()]);
-    final bytes = await buildStatementPdf(business, party, entries, fonts);
-    expect(String.fromCharCodes(bytes.sublist(0, 5)), '%PDF-');
+    final account = Account(
+      id: 1,
+      name: 'HDFC Current',
+      kind: 'bank',
+      bankName: 'HDFC',
+      accountNumber: '',
+      ifsc: '',
+      upiId: '',
+      openingBalance: -2500,
+      isActive: true,
+    );
+    for (final bytes in [
+      await buildStatementPdf(business, party, entries, fonts),
+      await buildStatementPdf(business, party, const [], fonts, period: '01 Jul 2026 to 31 Jul 2026'),
+      await buildAccountStatementPdf(business, account, entries, fonts, period: 'Up to 31 Jul 2026'),
+    ]) {
+      expect(String.fromCharCodes(bytes.sublist(0, 5)), '%PDF-');
+    }
   });
 
   group('InvoiceTemplate.parse', () {
@@ -169,6 +186,8 @@ void main() {
         'GST detailed',
         'Modern',
         'Minimal',
+        'Ruled',
+        'Ruled colour',
         'Thermal 80 mm',
         'Thermal 58 mm',
       ]);
@@ -304,6 +323,42 @@ void main() {
         template: InvoiceTemplate.thermal58,
       );
       expect(firstPageWidth(bytes), closeTo(PdfPageFormat.roll80.width, 0.5));
+    });
+  });
+
+  group('what is left to pay', () {
+    TxnWithLines invoice({double paid = 0, String status = 'active', String type = 'saleInvoice'}) =>
+        TxnWithLines(txn(paid: paid, type: type).copyWith(status: status), const []);
+    const upi = BusinessProfile(name: 'Shree', upiId: 'shree@upi');
+
+    test('later payments count, in the balance and in the UPI amount', () {
+      final doc = invoice(paid: 180);
+      expect(settlementRows(doc, due: 400), [('Received', '₹780.00'), ('Balance', '₹400.00')]);
+      expect(documentUpiLink(upi, doc, due: 400), contains('am=400.00'));
+      // Without the books only the amount paid with the invoice is known.
+      expect(settlementRows(doc), [('Received', '₹180.00'), ('Balance', '₹1,000.00')]);
+    });
+
+    test('nothing due means no QR, and nothing received means no rows', () {
+      expect(documentUpiLink(upi, invoice(paid: 1180), due: 0), isNull);
+      expect(settlementRows(invoice(paid: 1180), due: 0), [('Received', '₹1,180.00'), ('Balance', '₹0.00')]);
+      expect(settlementRows(invoice(), due: 1180), isEmpty);
+    });
+
+    test('money above the total is shown as an advance', () {
+      expect(settlementRows(invoice(paid: 1200), due: 0),
+          [('Received', '₹1,200.00'), ('Extra, kept as advance', '₹20.00'), ('Balance', '₹0.00')]);
+    });
+
+    test('a cancelled or deleted invoice asks for no money, and prints in every format', () async {
+      for (final status in ['cancelled', 'deleted:active']) {
+        final doc = invoice(status: status);
+        expect(documentUpiLink(upi, doc), isNull);
+        expect(settlementRows(doc), isEmpty);
+        for (final t in InvoiceTemplate.values) {
+          expect((await buildDocumentPdf(upi, doc, fonts, template: t)).length, greaterThan(1000));
+        }
+      }
     });
   });
 

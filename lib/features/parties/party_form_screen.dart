@@ -12,15 +12,21 @@ import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/pickers.dart';
 import 'money_kit.dart';
+import 'party_detail_screen.dart';
+import 'party_insights.dart';
 
 /// Add or edit a customer or supplier. Pops with the saved party id.
 /// Essentials first; balance, credit and addresses below. Ctrl S saves.
 class PartyFormScreen extends ConsumerStatefulWidget {
-  const PartyFormScreen({super.key, this.party, this.defaultType = 'customer', this.initialName});
+  const PartyFormScreen({super.key, this.party, this.defaultType = 'customer', this.initialName, this.picking = false});
 
   final Party? party;
   final String defaultType;
   final String? initialName;
+
+  /// Opened to pick a party for a document. An existing one that turns out to
+  /// be the same is then picked rather than opened.
+  final bool picking;
 
   @override
   ConsumerState<PartyFormScreen> createState() => _PartyFormScreenState();
@@ -40,7 +46,19 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
   bool _saving = false;
   late bool _moreOpen;
 
-  static const _dayPresets = [0, 7, 15, 30, 45, 60];
+  /// 0 follows the shop's usual term in Settings.
+  static const _dayPresets = [0, dueOnReceipt, 7, 15, 30, 45, 60];
+  late bool _onReceipt;
+
+  int get _days {
+    final days = int.tryParse(_creditDays.text.trim()) ?? 0;
+    return days > 0 ? days : (_onReceipt ? dueOnReceipt : 0);
+  }
+
+  void _setDays(int d) {
+    _onReceipt = d == dueOnReceipt;
+    _creditDays.text = d > 0 ? '$d' : '';
+  }
 
   bool get _editing => widget.party != null;
 
@@ -54,7 +72,7 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
   /// Everything the form holds, to tell whether anything changed.
   String _signature() => [
         _name.text, _phone.text, _email.text, _gstin.text, _billing.text, _shipping.text, _opening.text,
-        _creditLimit.text, _creditDays.text, _type, _stateCode, _toReceive, _openingDate, _sameShipping,
+        _creditLimit.text, _days, _type, _stateCode, _toReceive, _openingDate, _sameShipping,
       ].join('|');
 
   bool get _dirty => !_saving && _signature() != _baseline;
@@ -82,14 +100,15 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
     final ob = p?.openingBalance ?? 0;
     _opening = TextEditingController(text: ob == 0 ? '' : numInput(ob.abs()));
     _creditLimit = TextEditingController(text: (p?.creditLimit ?? 0) == 0 ? '' : numInput(p!.creditLimit));
-    _creditDays = TextEditingController(text: (p?.creditDays ?? 0) == 0 ? '' : '${p!.creditDays}');
+    _creditDays = TextEditingController(text: (p?.creditDays ?? 0) <= 0 ? '' : '${p!.creditDays}');
+    _onReceipt = (p?.creditDays ?? 0) < 0;
     _type = p?.partyType ?? widget.defaultType;
     _stateCode = p?.stateCode ?? '';
     _toReceive = ob > 0 || (ob == 0 && _type != 'supplier');
     _openingDate = p?.openingDate ?? DateTime.now();
     _sameShipping = (p?.shippingAddress ?? '').isEmpty;
     _moreOpen = p != null && (p.email.isNotEmpty || p.billingAddress.isNotEmpty || p.shippingAddress.isNotEmpty);
-    _customDays = (p?.creditDays ?? 0) != 0 && !_dayPresets.contains(p!.creditDays);
+    _customDays = (p?.creditDays ?? 0) > 0 && !_dayPresets.contains(p!.creditDays);
     _baseline = _signature();
   }
 
@@ -102,16 +121,81 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
     super.dispose();
   }
 
+  /// Landlines and foreign numbers are fine, but a digit too few is mostly a
+  /// typing mistake.
+  Future<bool> _checkPhone() async {
+    final problem = phoneProblem(_phone.text);
+    if (problem == null || _phone.text.trim() == widget.party?.phone) return true;
+    return confirmDialog(context,
+        title: 'Check the phone number',
+        message: '$problem Save anyway if it is a landline. WhatsApp messages may not reach it.',
+        confirm: 'Save anyway',
+        cancel: 'Fix it',
+        destructive: false);
+  }
+
+  /// Looks for a party with the same name, phone or GSTIN. True to save.
+  Future<bool> _checkSame() async {
+    String name(String v) => v.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final own = widget.party;
+    final n = name(_name.text), phone = phoneDigits(_phone.text), gstin = Gstin.normalize(_gstin.text);
+    if (own != null && n == name(own.name) && phone == phoneDigits(own.phone) && gstin == own.gstin) return true;
+    final repo = ref.read(partyRepoProvider);
+    Party? found;
+    var same = const <String>[];
+    for (final p in await repo.all(includeInactive: true)) {
+      if (p.id == own?.id) continue;
+      final matches = [
+        if (name(p.name) == n) 'name',
+        if (phone.isNotEmpty && phoneDigits(p.phone) == phone) 'phone number',
+        if (gstin.isNotEmpty && p.gstin == gstin) 'GSTIN',
+      ];
+      if (matches.length > same.length) {
+        found = p;
+        same = matches;
+      }
+    }
+    final other = found;
+    if (other == null || !mounted) return true;
+    final what = same.length < 3 ? same.join(' and ') : 'name, phone number and GSTIN';
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('You may already have this party'),
+        content: Text('${other.name}${other.isActive ? '' : ' (hidden)'} has the same $what.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Save anyway')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(widget.picking ? 'Use existing' : 'Open existing'),
+          ),
+        ],
+      ),
+    );
+    if (open != true || !mounted) return open == false;
+    if (widget.picking) {
+      if (!other.isActive) await repo.unhide(other.id);
+      if (mounted) Navigator.pop(context, other.id);
+    } else {
+      Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+        builder: (_) => PartyDetailScreen(partyId: other.id),
+      ));
+    }
+    return false;
+  }
+
   Future<int?> _persist() async {
     if (_saving) return null;
     if (_phoneLayout ? !_validatePhone() : !_form.currentState!.validate()) return null;
+    if (!await _checkPhone() || !mounted || !await _checkSame() || !mounted) return null;
     setState(() => _saving = true);
     final ob = parseAmount(_opening.text);
     final c = PartiesCompanion(
       id: widget.party == null ? const Value.absent() : Value(widget.party!.id),
       name: Value(_name.text.trim()),
       partyType: Value(_type),
-      phone: Value(_phone.text.trim()),
+      phone: Value(phoneProblem(_phone.text) == null ? phoneDigits(_phone.text) : _phone.text.trim()),
       email: Value(_email.text.trim()),
       gstin: Value(Gstin.normalize(_gstin.text)),
       stateCode: Value(_stateCode),
@@ -120,7 +204,7 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
       openingBalance: Value(_toReceive ? ob : -ob),
       openingDate: Value(_openingDate),
       creditLimit: Value(parseAmount(_creditLimit.text)),
-      creditDays: Value(int.tryParse(_creditDays.text.trim()) ?? 0),
+      creditDays: Value(_days),
     );
     try {
       return await ref.read(partyRepoProvider).save(c);
@@ -150,6 +234,7 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
     });
     _form.currentState?.reset();
     _customDays = false;
+    _onReceipt = false;
     _nameError = null;
     _gstinError = null;
     _baseline = _signature();
@@ -182,7 +267,9 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _save,
       },
-      child: Scaffold(
+      child: UnsavedGuard(
+        isDirty: () => _dirty,
+        child: Scaffold(
         appBar: AppBar(title: Text(_editing ? 'Edit party' : 'New party')),
         body: wide
             ? Align(
@@ -217,6 +304,7 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
               ]),
             ),
           ),
+        ),
         ),
       ),
     );
@@ -287,7 +375,7 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
           controller: _phone,
           keyboardType: TextInputType.phone,
           textInputAction: TextInputAction.next,
-          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9+ ]'))],
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9+ -]'))],
           decoration: const InputDecoration(
             labelText: 'Phone number',
             prefixIcon: Icon(Icons.phone_outlined),
@@ -340,7 +428,7 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
   }
 
   Widget _balance() {
-    final days = int.tryParse(_creditDays.text.trim()) ?? 0;
+    final days = _days;
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
@@ -371,14 +459,14 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
         const SizedBox(height: Space.xl),
         Text('Credit terms', style: context.tt.titleMedium),
         const SizedBox(height: Space.xs),
-        Text('Sets the due date on new invoices', style: context.tt.bodySmall),
+        Text('Sets the due date on new invoices. Shop default follows the usual term in Settings.', style: context.tt.bodySmall),
         const SizedBox(height: Space.md),
         Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
           for (final d in _dayPresets)
             ChoiceChip(
-              label: Text(d == 0 ? 'On receipt' : '$d days'),
+              label: Text(creditPeriodLabel(d)),
               selected: days == d,
-              onSelected: (_) => setState(() => _creditDays.text = d == 0 ? '' : '$d'),
+              onSelected: (_) => setState(() => _setDays(d)),
             ),
           SizedBox(
             width: 120,
@@ -458,7 +546,7 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
   Widget _phoneForm(BuildContext context) {
     final g = Gstin.normalize(_gstin.text);
     final gValid = g.length == 15 && Gstin.validate(g) == null;
-    final days = int.tryParse(_creditDays.text.trim()) ?? 0;
+    final days = _days;
     final typeLabel = _typeOptions.firstWhere((o) => o.value == _type, orElse: () => _typeOptions.first).label;
     final stateLabel = stateByCode(_stateCode)?.label;
     return PhoneFormScaffold(
@@ -488,7 +576,7 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
             prefixText: '+91 ',
             hint: 'For WhatsApp reminders and receipts',
             keyboardType: TextInputType.phone,
-            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9+ ]'))],
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9+ -]'))],
             onChanged: (_) => _change(() {}),
           ),
           FieldTile(
@@ -617,20 +705,21 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
           FieldTile(
             key: const Key('party-credit-days'),
             label: 'Credit period',
-            value: _customDays ? 'Custom' : (days == 0 ? 'Due on receipt' : '$days days'),
+            value: _customDays ? 'Custom' : creditPeriodLabel(days),
             caption: 'Sets the due date on new invoices',
             onTap: () async {
               final v = await showChoiceSheet<int>(context,
                   title: 'Credit period',
-                  selected: _customDays ? -1 : days,
+                  selected: _customDays ? -2 : days,
                   options: [
-                    for (final d in _dayPresets) ChoiceOption(d, d == 0 ? 'Due on receipt' : '$d days'),
-                    const ChoiceOption(-1, 'Custom number of days', icon: Icons.edit_outlined),
+                    for (final d in _dayPresets) 
+                      ChoiceOption(d, creditPeriodLabel(d), subtitle: d == 0 ? 'The usual term in Settings' : null),
+                    const ChoiceOption(-2, 'Custom number of days', icon: Icons.edit_outlined),
                   ]);
               if (v == null) return;
               _change(() {
-                _customDays = v < 0;
-                if (v >= 0) _creditDays.text = v == 0 ? '' : '$v';
+                _customDays = v == -2;
+                if (!_customDays) _setDays(v);
               });
             },
           ),

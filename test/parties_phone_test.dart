@@ -174,6 +174,10 @@ void main() {
     expect(find.textContaining('Maharashtra'), findsOneWidget);
     await enter(tester, 'party-opening', '250');
     await tapKey(tester, 'party-save');
+    // Deccan Supplies already has this GSTIN.
+    expect(find.text('Deccan Supplies has the same GSTIN.'), findsOneWidget);
+    await tester.tap(find.text('Save anyway'));
+    await tester.pumpAndSettle();
 
     final p = (await db.select(db.parties).get()).firstWhere((p) => p.name == 'Malnad Traders');
     expect(p.phone, '9988776655');
@@ -183,7 +187,7 @@ void main() {
     await done(tester, db);
   });
 
-  testWidgets('payment in on a phone: switches settle invoices oldest first', (tester) async {
+  testWidgets('payment in on a phone: switches pay the chosen invoices in full', (tester) async {
     final db = memoryDb();
     final ids = await seed(db);
     await pumpPhone(tester, db, PaymentFormScreen(type: TxnType.paymentIn, partyId: ids.customer));
@@ -200,27 +204,32 @@ void main() {
     }
     Future<void> tapRow(int i) async {
       final f = find.byKey(ValueKey('settle-row-$i'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(f);
       await tester.pumpAndSettle();
       await tester.tap(f);
       await tester.pumpAndSettle();
     }
 
-    // Turning on the second invoice pays the first two in full.
-    await tapRow(1);
+    // Turning on the second invoice pays only that one; the first adds to it.
     Finder barAmount(String v) => find.descendant(of: find.byType(PhoneActionBar), matching: find.text(v));
+    await tapRow(1);
+    expect(barAmount('₹500.00'), findsOneWidget);
+    expect(sw(0).value, isFalse);
+    await tapRow(0);
     expect(barAmount('₹1,500.00'), findsOneWidget);
     expect(sw(0).value, isTrue);
     expect(sw(1).value, isTrue);
     expect(sw(2).value, isFalse);
 
-    // Turning the first one off leaves nothing to pay; on again pays only it.
+    // Turning them off leaves nothing to pay.
     await tapRow(0);
-    expect(sw(0).value, isFalse);
-    expect(sw(1).value, isFalse);
+    expect(barAmount('₹500.00'), findsOneWidget);
+    expect(sw(1).value, isTrue);
     await tapRow(1);
+    expect(sw(1).value, isFalse);
 
-    // A part payment shows how far it reaches.
+    // A typed amount goes to the oldest first and shows how far it reaches.
     await enter(tester, 'payment-amount', '1200', up: true);
     await tester.scrollUntilVisible(find.byKey(const ValueKey('settle-row-2')), 200,
         scrollable: find.byType(Scrollable).first);

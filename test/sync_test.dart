@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:apexbooks/data/backup.dart';
@@ -6,6 +7,7 @@ import 'package:apexbooks/data/companies.dart';
 import 'package:apexbooks/data/db.dart';
 import 'package:apexbooks/data/sync/sync_api.dart';
 import 'package:apexbooks/data/sync/sync_service.dart';
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +21,12 @@ class FakeServer implements SyncApi {
   final companiesById = <String, ({String owner, RemoteCompany info, Uint8List? data})>{};
   final conflictCopies = <String, List<Uint8List>>{};
   bool offline = false;
+
+  /// Runs once while the next download is on its way.
+  Future<void> Function()? duringDownload;
+
+  /// Runs before a company is created or uploaded, to refuse it.
+  void Function()? refuse;
 
   /// A server from before companies could be deleted.
   bool oldServer = false;
@@ -126,6 +134,7 @@ class FakeServer implements SyncApi {
   @override
   Future<RemoteCompany> createCompany(String token, {required String name, required String gstin}) async {
     _check();
+    refuse?.call();
     final id = 'r${++_n}';
     final info = RemoteCompany(id: id, name: name, gstin: gstin, version: 0);
     companiesById[id] = (owner: _user(token), info: info, data: null);
@@ -135,6 +144,9 @@ class FakeServer implements SyncApi {
   @override
   Future<(int, Uint8List)?> download(String token, String id) async {
     final c = companiesById[(await company(token, id)).id]!;
+    final during = duringDownload;
+    duringDownload = null;
+    await during?.call();
     return c.data == null ? null : (c.info.version, c.data!);
   }
 
@@ -146,28 +158,44 @@ class FakeServer implements SyncApi {
     required Uint8List data,
     required String name,
     required String gstin,
-    bool force = false,
+    required int format,
   }) async {
     final c = companiesById[(await company(token, id)).id]!;
-    if (c.info.version != base && !force) return UploadResult.clash(c.info.version);
+    refuse?.call();
+    if (format < c.info.format) throw ApiException(409, 'update_app', 'Update ApexBooks on this device.');
+    if (c.info.version != base) return UploadResult.clash(c.info.version);
     final info = RemoteCompany(
       id: id,
       name: name.isEmpty ? c.info.name : name,
       gstin: gstin,
       version: c.info.version + 1,
+      format: format,
     );
     companiesById[id] = (owner: c.owner, info: info, data: data);
     return UploadResult.ok(info);
   }
 
   @override
-  Future<void> uploadConflictCopy(String token, String id, Uint8List data) async {
+  Future<void> uploadConflictCopy(String token, String id, Uint8List data, {required int format}) async {
     await company(token, id);
     conflictCopies.putIfAbsent(id, () => []).add(data);
   }
 
+  @override
+  Future<List<ServerCopy>> history(String token, String id) async {
+    await company(token, id);
+    final copies = conflictCopies[id] ?? const [];
+    return [
+      for (var i = copies.length - 1; i >= 0; i--)
+        ServerCopy(id: i, version: 1, at: DateTime(2026, 12, 20, 9, i), device: 'Android', replaced: true),
+    ];
+  }
+
+  @override
+  Future<Uint8List> oldCopy(String token, String id, int copyId) async => conflictCopies[id]![copyId];
+
   /// Books as another device would upload them.
-  Future<void> putBooks(String id, AppDatabase from) async {
+  Future<void> putBooks(String id, AppDatabase from, {int format = 1}) async {
     final c = companiesById[id]!;
     final p = await booksPayload(from);
     companiesById[id] = (
@@ -178,6 +206,7 @@ class FakeServer implements SyncApi {
         gstin: c.info.gstin,
         version: c.info.version + 1,
         updatedBy: 'Phone',
+        format: format,
       ),
       data: p.data,
     );
@@ -396,6 +425,7 @@ void main() {
     await phone.sync.syncNow();
     expect(phone.manager.companies.map((c) => c.name), ['First Co']);
     expect(phone.manager.current.name, 'First Co');
+    expect(phone.sync.notice, 'Second Co was deleted on another device, so it was removed from this one too.');
     expect(phone.sync.state, SyncState.synced);
   });
 
@@ -504,6 +534,276 @@ void main() {
     await a.settle();
     expect(a.sync.state, SyncState.synced);
     expect(server.companiesById[remoteId]!.info.version, 2);
+  });
+
+  /// A device whose company is in the account, and its id there.
+  Future<(Device, String)> synced() async {
+    final a = await device('a');
+    await a.setUpBusiness('Shree Traders');
+    await a.sync.signUp(email: 'a@example.com', password: 'password123');
+    await a.sync.upload(a.sync.uploadOffer);
+    await a.settle();
+    return (a, a.sync.linkFor(a.manager.current.id)!.remoteId!);
+  }
+
+  /// The same company, changed on another device, uploaded.
+  Future<void> otherDeviceAdds(String remoteId, String party, {int format = 1}) async {
+    final other = AppDatabase(NativeDatabase.memory());
+    await restoreFromPayload(other, server.companiesById[remoteId]!.data!);
+    await other.into(other.parties).insert(PartiesCompanion.insert(name: party));
+    await server.putBooks(remoteId, other, format: format);
+    await other.close();
+  }
+
+  test('something saved while newer books download is not lost', () async {
+    final (a, remoteId) = await synced();
+    await otherDeviceAdds(remoteId, 'From the phone');
+    server.duringDownload = () => a.addParty('Typed meanwhile');
+    await a.sync.syncNow();
+    expect(await a.parties(), ['Typed meanwhile'], reason: 'the download must not replace it');
+    expect(a.sync.state, SyncState.conflict);
+    final diff = a.sync.conflict!.diff;
+    expect((diff.here.ownParties, diff.there.ownParties), (1, 1));
+
+    // The same while the user is settling a clash.
+    server.duringDownload = () => a.addParty('And this');
+    await a.sync.useServerBooks();
+    expect(a.sync.state, SyncState.conflict);
+    expect(await a.parties(), ['Typed meanwhile', 'And this']);
+    await a.sync.useServerBooks();
+    expect(a.sync.state, SyncState.synced);
+    expect(await a.parties(), ['From the phone']);
+  });
+
+  test('keeping this device\'s books sets the other copy aside, and it can be read again', () async {
+    final (a, remoteId) = await synced();
+    await otherDeviceAdds(remoteId, 'From the phone');
+    await a.addParty('From the laptop');
+    await a.settle();
+    expect(a.sync.state, SyncState.conflict);
+    await a.sync.keepThisDevice();
+    expect(a.sync.state, SyncState.synced);
+    final copy = (await a.sync.olderCopies()).single;
+    expect(copy.replaced, isTrue);
+    expect(inspectBackup(await a.sync.readOlderCopy(copy)).parties, 1);
+    expect(await a.sync.readOlderCopy(copy), contains('From the phone'));
+  });
+
+  test('the same books on both sides are not a clash', () async {
+    final (a, remoteId) = await synced();
+    // Another device already uploaded the change this one also has.
+    server.offline = true;
+    await a.addParty('Ravi');
+    await a.settle();
+    server.offline = false;
+    await server.putBooks(remoteId, a.db);
+    await a.sync.syncNow();
+    expect(a.sync.state, SyncState.synced);
+    expect(a.sync.linkFor(a.manager.current.id)!.version, 2);
+    expect(server.companiesById[remoteId]!.info.version, 2);
+  });
+
+  test('another window that synced already is not a clash', () async {
+    final (a, remoteId) = await synced();
+    await otherDeviceAdds(remoteId, 'Meena');
+    // The other window restored version 2 into the same database.
+    final id = a.manager.current.id;
+    await restoreFromPayload(a.db, server.companiesById[remoteId]!.data!);
+    final link = a.sync.linkFor(id)!.copyWith(version: 2, hash: (await booksPayload(a.db)).hash);
+    a.store.meta[SyncService.linksKey] = jsonEncode({id: link.toJson()});
+    server.duringDownload = () async => fail('nothing to download');
+    await a.sync.syncNow();
+    expect(a.sync.state, SyncState.synced);
+    server.duringDownload = null;
+  });
+
+  test('the theme and the last backup of a device never count as a change', () async {
+    final (a, remoteId) = await synced();
+    await SettingsRepo(a.db).setMany({themeKey: 'dark', lastBackupKey: '2026-12-01T10:00:00.000'});
+    await a.settle();
+    expect(server.companiesById[remoteId]!.info.version, 1);
+    expect(utf8.decode(utf8.encode(await exportBackup(a.db))), isNot(contains(themeKey)));
+
+    // Newer books don't touch them either, whatever they carry.
+    final other = AppDatabase(NativeDatabase.memory());
+    await SettingsRepo(other).setMany({'business.name': 'Shree Traders', themeKey: 'light'});
+    final raw = utf8.encode(jsonEncode(await backupData(other, deviceSettings: true)));
+    final c = server.companiesById[remoteId]!;
+    server.companiesById[remoteId] = (
+      owner: c.owner,
+      info: RemoteCompany(id: remoteId, name: c.info.name, gstin: '', version: 2),
+      data: Uint8List.fromList(gzip.encode(raw)),
+    );
+    await other.close();
+    await a.sync.syncNow();
+    expect(a.sync.state, SyncState.synced);
+    expect((await SettingsRepo(a.db).all())[themeKey], 'dark');
+  });
+
+  test('updating the app does not look like a change to the books', () async {
+    final (a, remoteId) = await synced();
+    await SettingsRepo(a.db).set(themeKey, 'dark');
+    // The fingerprint an earlier version kept: over the raw backup data.
+    final old = sha256.convert(utf8.encode(jsonEncode(await backupData(a.db, deviceSettings: true)))).toString();
+    final id = a.manager.current.id;
+    a.store.meta[SyncService.linksKey] = jsonEncode({
+      id: {'userId': a.sync.linkFor(id)!.userId, 'remoteId': remoteId, 'version': 1, 'hash': old},
+    });
+    a.sync.dispose();
+    a.sync = SyncService(manager: a.manager, store: a.store, api: server, openDb: a.opener);
+    await a.sync.init();
+    await a.sync.syncNow();
+    expect(a.sync.state, SyncState.synced);
+    expect(server.companiesById[remoteId]!.info.version, 1);
+
+    // So newer books still come down without a question.
+    await otherDeviceAdds(remoteId, 'Meena');
+    await a.sync.syncNow();
+    expect(await a.parties(), ['Meena']);
+  });
+
+  test('changes made just before switching company still go up', () async {
+    final (pc, _) = await twoCompanies();
+    int version(String name) =>
+        server.companiesById.values.firstWhere((c) => c.info.name == name).info.version;
+    final second = named(pc, 'Second Co'), first = named(pc, 'First Co');
+    final before = version('Second Co');
+
+    server.offline = true;
+    await pc.addParty('Just before leaving');
+    await pc.manager.switchTo(first.id);
+    await pc.sync.syncNow();
+    expect(pc.sync.statusOf(second), CompanySync.waiting);
+    expect(version('Second Co'), before);
+
+    // It survives a restart, and goes up without opening the company.
+    pc.sync.dispose();
+    server.offline = false;
+    pc.sync = SyncService(manager: pc.manager, store: pc.store, api: server, openDb: pc.opener);
+    await pc.sync.init();
+    await pc.sync.syncNow();
+    expect(pc.manager.current.id, first.id);
+    expect(version('Second Co'), before + 1);
+    expect(pc.sync.statusOf(second), CompanySync.synced);
+
+    // Left without changes: nothing to upload.
+    await pc.manager.switchTo(second.id);
+    await pc.sync.syncNow();
+    await pc.manager.switchTo(first.id);
+    await pc.sync.syncNow();
+    expect(version('Second Co'), before + 1);
+  });
+
+  test('a refused upload is told, and a created company is not made twice', () async {
+    final a = await device('a');
+    await a.setUpBusiness('First Co');
+    final first = a.manager.current;
+    await a.manager.add();
+    await a.setUpBusiness('Second Co');
+    await a.sync.signUp(email: 'a@example.com', password: 'password123');
+
+    server.refuse = () => throw ApiException(403, 'too_many_companies', 'This account already has the most companies.');
+    await a.sync.upload([first]);
+    expect(a.sync.notice, contains('First Co'));
+    expect(a.sync.notice, contains('the most companies'));
+    expect(a.sync.statusOf(first), CompanySync.notKept);
+    await a.sync.dismissNotice();
+    expect(a.sync.notice, isNull);
+
+    // Created, but the books didn't get through.
+    var calls = 0;
+    server.refuse = () {
+      if (++calls == 2) throw OfflineException('test');
+    };
+    await a.sync.upload([first]);
+    expect(a.sync.statusOf(first), CompanySync.waiting, reason: 'not "Synced" while nothing is uploaded');
+    expect(server.companiesById, hasLength(1));
+    server.refuse = null;
+    await a.sync.syncNow();
+    expect(a.sync.statusOf(first), CompanySync.synced);
+    expect(server.companiesById, hasLength(1));
+
+    // The open one says so in its state.
+    server.refuse = () => throw ApiException(403, 'too_many_companies', 'This account already has the most companies.');
+    await a.sync.upload([a.manager.current]);
+    expect(a.sync.refused, isTrue);
+    expect(a.sync.message, contains('the most companies'));
+  });
+
+  test('an app older than the books on the server is told to update', () async {
+    final (a, remoteId) = await synced();
+    expect(server.companiesById[remoteId]!.info.format, booksFormat);
+    expect(booksFormat, a.db.schemaVersion);
+    await otherDeviceAdds(remoteId, 'From a newer app', format: booksFormat + 1);
+    await a.sync.syncNow();
+    expect(a.sync.refused, isTrue);
+    expect(a.sync.message, contains('Update ApexBooks'));
+    expect(await a.parties(), isEmpty, reason: 'books it may not understand are not taken');
+  });
+
+  test('a company listed on another device before its books arrive never uploads empty ones', () async {
+    final (a, _) = await synced();
+    await a.manager.add();
+    server.refuse = null;
+    var calls = 0;
+    server.refuse = () {
+      if (++calls == 2) throw OfflineException('test');
+    };
+    await a.setUpBusiness('Second Co');
+    await a.addParty('Second Co customer');
+    await a.settle();
+    server.refuse = null;
+    final phone = await device('phone');
+    await phone.sync.signIn(email: 'a@example.com', password: 'password123');
+    final second = named(phone, 'Second Co');
+    expect(phone.sync.statusOf(second), CompanySync.inAccount);
+    await phone.manager.switchTo(second.id);
+    await phone.sync.syncNow();
+    await a.sync.syncNow();
+    await phone.sync.syncNow();
+    expect(await a.parties(), ['Second Co customer']);
+    expect(await phone.parties(), ['Second Co customer']);
+  });
+
+  test('a company deleted elsewhere stays here when it has changes of its own', () async {
+    final (pc, phone) = await twoCompanies();
+    await phone.manager.switchTo(named(phone, 'Second Co').id);
+    await phone.sync.syncNow();
+    server.offline = true;
+    await phone.addParty('Typed on the phone');
+    await phone.settle();
+    server.offline = false;
+    await pc.sync.deleteCompany(named(pc, 'Second Co').id);
+    await phone.sync.syncNow(refreshList: true);
+    expect(phone.manager.current.name, 'Second Co');
+    expect(await phone.parties(), contains('Typed on the phone'));
+    expect(phone.sync.statusOf(phone.manager.current), CompanySync.notKept);
+    expect(phone.sync.notice, contains('on this device only'));
+    expect(server.companiesById, hasLength(1));
+  });
+
+  test('books that can\'t be opened come back from the account', () async {
+    final (a, _) = await synced();
+    await a.addParty('Ravi');
+    await a.settle();
+    final before = a.manager.current.dbName;
+    await a.sync.fetchBooks();
+    expect(a.manager.current.dbName, isNot(before));
+    expect(a.store.companies.single.dbName, a.manager.current.dbName);
+    expect(await a.parties(), ['Ravi']);
+    expect(a.sync.state, SyncState.synced);
+  });
+
+  test('signing in again vouches only for the account of these books', () async {
+    final (a, _) = await synced();
+    expect(a.sync.canConfirmAccount, isTrue);
+    await expectLater(a.sync.confirmAccount('nope'), throwsA(isA<ApiException>()));
+    await a.sync.confirmAccount('password123');
+    await a.sync.signOut();
+    // Somebody else's account on the same server doesn't open these books.
+    server.users['a@example.com'] = (id: 'stranger', password: 'password123');
+    await expectLater(a.sync.confirmAccount('password123'), throwsA(isA<ApiException>()));
+    expect(a.sync.signedIn, isFalse);
   });
 
   test('offline changes wait and upload when the server is back', () async {

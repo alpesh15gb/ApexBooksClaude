@@ -42,7 +42,7 @@ Status colours (always with a text label; never colour alone)
 | `StatusTone.neutral` (grey) | draft, estimate, cancelled, closed |
 | `StatusTone.info` (blue) | open, sent, not yet due |
 | `StatusTone.success` (green) | paid, received, in stock |
-| `StatusTone.warning` (amber) | partly paid, due soon, low stock |
+| `StatusTone.warning` (amber) | unpaid, due soon, low stock |
 | `StatusTone.danger` (red) | overdue, out of stock, failed |
 
 Forms

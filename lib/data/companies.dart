@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'backup.dart';
 import 'business.dart';
 import 'db.dart';
+import 'safety_copies.dart';
 
 /// One set of books. Each company has its own database, so its parties,
 /// items, documents, settings, invoice numbering and backups never mix with
@@ -28,8 +29,8 @@ class Company {
 
   String get displayName => name.trim().isEmpty ? 'New company' : name.trim();
 
-  Company copyWith({String? name, String? gstin}) =>
-      Company(id: id, dbName: dbName, name: name ?? this.name, gstin: gstin ?? this.gstin, createdAt: createdAt);
+  Company copyWith({String? dbName, String? name, String? gstin}) =>
+      Company(id: id, dbName: dbName ?? this.dbName, name: name ?? this.name, gstin: gstin ?? this.gstin, createdAt: createdAt);
 
   @override
   bool operator ==(Object other) =>
@@ -216,6 +217,46 @@ class CompanyManager extends ChangeNotifier {
   Future<String?> devicePref(String key) => _store.getMeta(key);
   Future<void> setDevicePref(String key, String? value) => _store.setMeta(key, value);
 
+  /// Copies of a company's books made before something replaced them.
+  SafetyCopies safetyCopies([String? companyId]) =>
+      SafetyCopies(devicePref, setDevicePref, companyId ?? _current.id);
+
+  /// Called with the books being left, before their database closes, and
+  /// once it is closed. Sync uses them to send the last changes.
+  Future<void> Function(Company company, AppDatabase db)? leaving;
+  VoidCallback? left;
+
+  /// Opens the current books again, after they failed to open.
+  Future<void> reopen() => _swap(_current);
+
+  /// Puts the books from a backup in place of ones that can't be opened. They
+  /// go into a new database, so the damaged file stays as it is.
+  Future<void> replaceUnreadable(String backup) async {
+    final target = _current.copyWith(dbName: '${_current.dbName}_${_newId(DateTime.now())}');
+    final db = _open(target);
+    try {
+      await restoreBackup(db, backup);
+    } finally {
+      await db.close();
+    }
+    await _swap(target);
+  }
+
+  Future<void> _swap(Company target) async {
+    final old = _db;
+    _current = target;
+    _companies = [for (final c in _companies) c.id == target.id ? target : c];
+    _db = _open(target);
+    await _store.save(_companies, target.id);
+    notifyListeners();
+    await Future<void>.delayed(Duration.zero);
+    try {
+      await old.close();
+    } catch (e) {
+      debugPrint('Closing books that did not open: $e');
+    }
+  }
+
   /// Opens another company's books.
   Future<void> switchTo(String id) async {
     if (id == _current.id) return;
@@ -224,15 +265,19 @@ class CompanyManager extends ChangeNotifier {
   }
 
   /// Starts a new, empty company and opens it. The app then asks for its
-  /// business details. The theme carries over so the app looks the same.
+  /// business details.
   Future<Company> add({DateTime? now}) async {
     final at = now ?? DateTime.now();
-    final theme = (await SettingsRepo(_db).all())['app.theme'];
+    // The theme used to be kept with the books: it stays the same for the
+    // new company.
+    if (await devicePref(themeKey) == null) {
+      final theme = (await SettingsRepo(_db).all())[themeKey];
+      if (theme != null) await setDevicePref(themeKey, theme);
+    }
     final id = _newId(at);
     final company = Company(id: id, dbName: '${defaultCompanyDb}_$id', createdAt: at);
     _companies = [..._companies, company];
     await _activate(company);
-    if (theme != null) await SettingsRepo(_db).set('app.theme', theme);
     return company;
   }
 
@@ -301,6 +346,7 @@ class CompanyManager extends ChangeNotifier {
     } finally {
       await db.close();
     }
+    await safetyCopies(id).clear();
   }
 
   /// Takes a company that was never set up off the list and goes back to
@@ -333,6 +379,7 @@ class CompanyManager extends ChangeNotifier {
 
   Future<void> _activate(Company target) async {
     final old = _db;
+    final from = _current;
     _previousId = _current.id;
     _current = target;
     _db = _open(target);
@@ -340,7 +387,13 @@ class CompanyManager extends ChangeNotifier {
     notifyListeners();
     // Let the app rebuild around the new database before closing the old one.
     await Future<void>.delayed(Duration.zero);
+    try {
+      if (_companies.any((c) => c.id == from.id)) await leaving?.call(from, old);
+    } catch (e) {
+      debugPrint('Leaving ${from.id}: $e');
+    }
     await old.close();
+    left?.call();
   }
 
   String _newId(DateTime at) {

@@ -5,6 +5,9 @@ import 'package:path_provider/path_provider.dart';
 
 part 'db.g.dart';
 
+/// [Parties.creditDays] of a party that pays on receipt.
+const dueOnReceipt = -1;
+
 class Parties extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get name => text()();
@@ -22,6 +25,10 @@ class Parties extends Table {
   RealColumn get openingBalance => real().withDefault(const Constant(0))();
   DateTimeColumn get openingDate => dateTime().withDefault(currentDateAndTime)();
   RealColumn get creditLimit => real().withDefault(const Constant(0))();
+
+  /// Days to pay. 0 uses the usual term from Settings, and [dueOnReceipt]
+  /// means due the same day. 0 has always worked that way, so books from
+  /// before the choice existed keep their due dates.
   IntColumn get creditDays => integer().withDefault(const Constant(0))();
   BoolColumn get isActive => boolean().withDefault(const Constant(true))();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
@@ -104,7 +111,8 @@ class Txns extends Table {
   TextColumn get notes => text().withDefault(const Constant(''))();
   TextColumn get terms => text().withDefault(const Constant(''))();
 
-  /// active, converted or cancelled
+  /// active, converted or cancelled; with `deleted:` in front while the
+  /// document is in the recycle bin (see `isDeleted` in books.dart).
   TextColumn get status => text().withDefault(const Constant('active'))();
   IntColumn get linkedTxnId => integer().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
@@ -132,6 +140,46 @@ class TxnLines extends Table {
   RealColumn get sgst => real().withDefault(const Constant(0))();
   RealColumn get igst => real().withDefault(const Constant(0))();
   RealColumn get total => real().withDefault(const Constant(0))();
+
+  /// What one unit of the item cost when this line was saved, so a later
+  /// price change doesn't alter past profit. Null on lines saved before
+  /// this was kept; those use the item's current purchase price.
+  RealColumn get unitCost => real().nullable()();
+}
+
+/// What happened to a document and when: created, edited, cancelled,
+/// deleted and so on.
+@DataClassName('TxnEvent')
+class TxnHistory extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get txnId => integer().references(Txns, #id, onDelete: KeyAction.cascade)();
+  DateTimeColumn get at => dateTime()();
+  TextColumn get action => text()();
+
+  /// What changed, in words. Empty when the action says it all.
+  TextColumn get detail => text().withDefault(const Constant(''))();
+
+  /// Signed-in account that did it; empty when nobody was signed in.
+  TextColumn get byUser => text().withDefault(const Constant(''))();
+}
+
+/// Which document settles which: a payment or credit note against an
+/// invoice, a payment out or debit note against a bill, or a bill against an
+/// invoice of the same party (a set-off).
+///
+/// What is not linked here settles the oldest dues first (see `settleBooks`
+/// in books.dart). An [amount] of 0 is kept: it only records which invoice a
+/// return belongs to.
+@DataClassName('Settlement')
+class Settlements extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  @ReferenceName('settledBySource')
+  IntColumn get sourceId => integer().references(Txns, #id, onDelete: KeyAction.cascade)();
+
+  /// Null for the party's opening balance.
+  @ReferenceName('settledByDoc')
+  IntColumn get docId => integer().nullable().references(Txns, #id, onDelete: KeyAction.cascade)();
+  RealColumn get amount => real().withDefault(const Constant(0))();
 }
 
 class StockAdjustments extends Table {
@@ -165,6 +213,8 @@ bool get isDesktopPlatform =>
   Accounts,
   Txns,
   TxnLines,
+  TxnHistory,
+  Settlements,
   StockAdjustments,
   AppSettings,
 ])
@@ -189,8 +239,14 @@ class AppDatabase extends _$AppDatabase {
         ),
       );
 
+  /// Where [open] keeps the books on this device (not on the web).
+  static Future<String> filePath(String name) async {
+    final dir = await (isDesktopPlatform ? getApplicationSupportDirectory() : getApplicationDocumentsDirectory());
+    return '${dir.path}/$name.sqlite';
+  }
+
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -199,10 +255,25 @@ class AppDatabase extends _$AppDatabase {
           await into(accounts).insert(
               AccountsCompanion.insert(name: 'Cash in Hand', kind: const Value('cash')));
         },
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await _addColumn(m, txnLines, txnLines.unitCost);
+            await m.createTable(txnHistory);
+            await m.createTable(settlements);
+          }
+        },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
         },
       );
+
+  /// Adds a column unless it is there already, so an upgrade that was cut
+  /// short can simply run again. (Tables are only created when missing.)
+  Future<void> _addColumn(Migrator m, TableInfo<Table, dynamic> table, GeneratedColumn<Object> column) async {
+    final columns = await customSelect('PRAGMA table_info(${table.actualTableName})').get();
+    if (columns.any((c) => c.read<String>('name') == column.name)) return;
+    await m.addColumn(table, column);
+  }
 
   /// Id of the default cash account (created on first run).
   Future<int> cashAccountId() async {

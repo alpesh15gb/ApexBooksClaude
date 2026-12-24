@@ -10,6 +10,7 @@ import '../nav.dart';
 import '../transactions/txn_list_screen.dart';
 import 'business_reports.dart';
 import 'gst_report_screens.dart';
+import 'profit_stock_reports.dart';
 
 /// One entry in the reports hub.
 class ReportDef {
@@ -55,6 +56,26 @@ final List<ReportDef> reportCatalog = [
     color: AppColors.brand,
     keywords: 'profit loss income statement margin p&l',
     open: (c) => _push(c, const ProfitLossReport()),
+  ),
+  ReportDef(
+    id: 'billprofit',
+    group: 'Business health',
+    title: 'Profit by bill',
+    description: 'What each sale brought in, cost and left you',
+    icon: Icons.receipt_long_rounded,
+    color: AppColors.positive,
+    keywords: 'bill wise profit invoice margin',
+    open: (c) => _push(c, const BillProfitReport()),
+  ),
+  ReportDef(
+    id: 'itemprofit',
+    group: 'Business health',
+    title: 'Profit by item',
+    description: 'Which items earn you the most',
+    icon: Icons.sell_rounded,
+    color: AppColors.violet,
+    keywords: 'item wise profit product margin',
+    open: (c) => _push(c, const ItemProfitReport()),
   ),
   ReportDef(
     id: 'cashflow',
@@ -119,6 +140,27 @@ final List<ReportDef> reportCatalog = [
     open: (c) => _push(c, const Gstr3bScreen()),
   ),
 
+  ReportDef(
+    id: 'gstrates',
+    group: 'GST returns',
+    title: 'GST by rate',
+    description: 'Sales and purchases at each GST rate',
+    icon: Icons.percent_rounded,
+    color: AppColors.accent,
+    keywords: 'gst tax rate slab summary 5 12 18 28',
+    open: (c) => _push(c, const GstByRateReport()),
+  ),
+  ReportDef(
+    id: 'gst2b',
+    group: 'GST returns',
+    title: 'Purchase GST by supplier',
+    description: 'Bills to compare with GSTR-2B on the portal',
+    icon: Icons.fact_check_rounded,
+    color: AppColors.sky,
+    keywords: 'gstr-2b 2a input credit itc match supplier purchase',
+    open: (c) => _push(c, const PurchaseGstReport()),
+  ),
+
   // Transactions
   ReportDef(
     id: 'sales',
@@ -176,11 +218,21 @@ final List<ReportDef> reportCatalog = [
     id: 'ageing',
     group: 'Parties',
     title: 'Receivable ageing',
-    description: 'Unpaid invoices by how long they have been open',
+    description: 'What customers owe, by how old it is',
     icon: Icons.hourglass_bottom_rounded,
     color: AppColors.negative,
     keywords: 'ageing aging overdue receivable outstanding',
-    open: (c) => _push(c, const ReceivableAgeingReport()),
+    open: (c) => _push(c, const AgeingReport()),
+  ),
+  ReportDef(
+    id: 'payageing',
+    group: 'Parties',
+    title: 'Supplier dues ageing',
+    description: 'What you owe suppliers, by how old it is',
+    icon: Icons.hourglass_top_rounded,
+    color: AppColors.warning,
+    keywords: 'ageing aging payable supplier outstanding bills',
+    open: (c) => _push(c, const AgeingReport(side: TxnSide.purchase)),
   ),
   ReportDef(
     id: 'statement',
@@ -203,6 +255,16 @@ final List<ReportDef> reportCatalog = [
     color: AppColors.brand,
     keywords: 'stock inventory value',
     open: (c) => _push(c, const StockSummaryReport()),
+  ),
+  ReportDef(
+    id: 'stockdate',
+    group: 'Items and stock',
+    title: 'Stock on a date',
+    description: 'Quantity and value of stock on any past day',
+    icon: Icons.event_note_rounded,
+    color: AppColors.sky,
+    keywords: 'stock closing opening year end date inventory',
+    open: (c) => _push(c, const StockOnDateReport()),
   ),
   ReportDef(
     id: 'lowstock',
@@ -236,6 +298,15 @@ final List<ReportDef> reportCatalog = [
   ),
 ];
 
+/// Fits beside a report's name: "Overdue 4d", "Due today", "Due in 3d".
+String _dueShort(DueDate d) => d.isOverdue
+    ? 'Overdue ${-d.daysLeft}d'
+    : d.either
+        ? 'Due 22 or 24'
+        : d.daysLeft == 0
+            ? 'Due today'
+            : 'Due in ${d.daysLeft}d';
+
 const _pinKey = 'reports.pinned';
 
 /// Reports hub: search, pinned favourites and grouped report cards.
@@ -258,10 +329,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(settingsMapProvider).value ?? const {};
+    final settings = ref.watch(settingsMapProvider).value ?? const <String, String>{};
     final pinned = (settings[_pinKey] ?? '').split(',').where((s) => s.isNotEmpty).toList();
     final gstRegistered = ref.watch(businessProvider).value?.isGstRegistered ?? false;
-    final dues = {for (final d in gstDueDates()) d.title: d};
+    final txns = gstRegistered ? ref.watch(snapshotProvider).value?.txns : null;
+    final dues = {if (txns != null) for (final d in gstDueDates(settings, txns)) d.title: d};
 
     final shown = reportCatalog.where((r) => r.matches(_query)).toList();
     final groups = <String, List<ReportDef>>{};
@@ -301,7 +373,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               () => _togglePin(pinned, r.id)),
         ]),
         trailing: due != null
-            ? StatusChip(due.daysLeft == 0 ? 'Due today' : 'Due in ${due.daysLeft}d',
+            ? StatusChip(_dueShort(due),
                 tone: due.daysLeft <= 3
                     ? StatusTone.danger
                     : due.daysLeft <= 7
@@ -371,7 +443,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
     return AppPage(
       title: 'Reports',
-      subtitle: phone ? null : '${reportCatalog.length} reports · export any of them as PDF or CSV',
+      subtitle: phone ? null : 'Profit, GST, dues and stock. Save most of them as PDF or CSV',
       toolbar: SearchPill(hint: 'Search reports', onChanged: (v) => setState(() => _query = v.trim())),
       children: children,
     );
@@ -408,7 +480,7 @@ class _ReportCard extends StatelessWidget {
               if (b != null) ...[
                 const SizedBox(width: Space.sm),
                 Badge2(
-                  b.daysLeft == 0 ? 'Due today' : 'Due in ${b.daysLeft}d',
+                  _dueShort(b),
                   color: b.daysLeft <= 3 ? AppColors.negative : b.daysLeft <= 7 ? AppColors.warning : AppColors.positive,
                 ),
               ],

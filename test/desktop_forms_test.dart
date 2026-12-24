@@ -142,6 +142,8 @@ void main() {
     expect(find.byType(TxnFormScreen), findsOneWidget);
     expect(find.byKey(const Key('sidebar')), findsNothing);
     expect(find.byKey(const Key('bottom-bar')), findsNothing);
+    // On a phone it waits under More details, below the items.
+    await tester.dragUntilVisible(find.text('PO-778'), find.byType(ListView).first, const Offset(0, -200));
     expect(find.text('PO-778'), findsOneWidget);
     await resize(tester, const Size(1280, 900));
     expect(find.text('PO-778'), findsOneWidget);
@@ -173,7 +175,8 @@ void main() {
     expect(tester.takeException(), isNull);
     handle.dispose();
     await close(tester, db);
-  });
+    // Rows are taller where they are tapped with a finger, and scroll there.
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('a new sale from Settings opens in Sales', (tester) async {
     final db = memoryDb();

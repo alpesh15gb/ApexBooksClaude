@@ -156,6 +156,7 @@ class AppPrefs {
     this.prefixes = const {},
     this.roundOff = true,
     this.lowStockWarning = true,
+    this.creditDays = 0,
   });
 
   final String themeMode;
@@ -163,18 +164,28 @@ class AppPrefs {
   final bool roundOff;
   final bool lowStockWarning;
 
+  /// Days customers get to pay when they have no term of their own; 0 for
+  /// no due date.
+  final int creditDays;
+
   String prefixFor(TxnType t) => prefixes[t] ?? t.defaultPrefix;
 
   factory AppPrefs.fromMap(Map<String, String> m) => AppPrefs(
         themeMode: m['app.theme'] ?? 'system',
         roundOff: (m['app.roundOff'] ?? '1') == '1',
         lowStockWarning: (m['app.lowStockWarning'] ?? '1') == '1',
+        creditDays: int.tryParse(m['app.creditDays'] ?? '') ?? 0,
         prefixes: {
           for (final t in TxnType.values)
             if (m['prefix.${t.name}'] != null) t: m['prefix.${t.name}']!,
         },
       );
 }
+
+/// Usual times customers get to pay, in days.
+const creditDayChoices = [0, 7, 15, 30, 45, 60];
+
+String creditDaysLabel(int days) => days <= 0 ? 'No due date' : 'Due $days days after the invoice date';
 
 class SettingsRepo {
   SettingsRepo(this.db);

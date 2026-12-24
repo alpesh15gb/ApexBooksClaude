@@ -135,6 +135,7 @@ void main() {
     await tester.runAsync(() async {
       await server.signUp(email: 'alpesh@example.com', password: 'password123');
       manager = await CompanyManager.load(store, (_) => AppDatabase(NativeDatabase.memory()));
+      await SettingsRepo(manager.db).saveBusiness(const BusinessProfile(name: 'Ace', stateCode: '27'));
       sync = SyncService(manager: manager, store: store, api: server, openDb: (_) => AppDatabase(NativeDatabase.memory()));
       await sync.init();
       await sync.signIn(email: 'alpesh@example.com', password: 'password123');

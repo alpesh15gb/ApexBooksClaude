@@ -1,9 +1,22 @@
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show Constant;
+
 import 'db.dart';
 
 const backupFormat = 'apexbooks-backup';
 const backupVersion = 1;
+
+/// The format of the books this app writes: the version of the database. It
+/// goes with every upload, so the server can stop an older app from replacing
+/// books it doesn't fully understand.
+const booksFormat = 2;
+
+const themeKey = 'app.theme';
+
+/// Settings that belong to a device, not to the books. They are kept beside
+/// the list of companies now; books from before that may still hold them.
+const deviceSettingKeys = {themeKey, lastBackupKey};
 
 /// Serialises every table to a JSON string.
 Future<String> exportBackup(AppDatabase db) async {
@@ -12,20 +25,52 @@ Future<String> exportBackup(AppDatabase db) async {
 }
 
 /// Every table, as a backup holds it, without the time it was made, so the
-/// same books always give the same data (sync compares them).
-Future<Map<String, dynamic>> backupData(AppDatabase db) async {
+/// same books always give the same data (sync compares them). The settings
+/// that belong to a device are left out, unless [deviceSettings] is set.
+Future<Map<String, dynamic>> backupData(AppDatabase db, {bool deviceSettings = false}) async {
+  final history = await db.select(db.txnHistory).get();
+  final settlements = await db.select(db.settlements).get();
   return {
     'format': backupFormat,
     'version': backupVersion,
-    'schemaVersion': db.schemaVersion,
+    // Not the database's own version: a book that hasn't changed must give
+    // the same data before and after an app update, or two synced devices
+    // would each think the other had changed it. What version 2 added is
+    // left out below while it is empty, for the same reason.
+    'schemaVersion': 1,
     'parties': [for (final r in await db.select(db.parties).get()) r.toJson()],
     'items': [for (final r in await db.select(db.items).get()) r.toJson()],
     'accounts': [for (final r in await db.select(db.accounts).get()) r.toJson()],
     'txns': [for (final r in await db.select(db.txns).get()) r.toJson()],
-    'txnLines': [for (final r in await db.select(db.txnLines).get()) r.toJson()],
+    'txnLines': [
+      for (final r in await db.select(db.txnLines).get()) r.toJson()..removeWhere((k, v) => k == 'unitCost' && v == null),
+    ],
+    if (history.isNotEmpty) 'txnHistory': [for (final r in history) r.toJson()],
+    if (settlements.isNotEmpty) 'settlements': [for (final r in settlements) r.toJson()],
     'stockAdjustments': [for (final r in await db.select(db.stockAdjustments).get()) r.toJson()],
-    'settings': [for (final r in await db.select(db.appSettings).get()) r.toJson()],
+    'settings': [
+      for (final r in await db.select(db.appSettings).get())
+        if (deviceSettings || !deviceSettingKeys.contains(r.key)) r.toJson(),
+    ],
   };
+}
+
+/// [books] written the same way whichever device or app version packed them:
+/// without device settings, with settings in order, and with whole numbers as
+/// whole numbers (a browser writes 5, a phone 5.0). Changes [books].
+Map<String, dynamic> canonicalBooks(Map<String, dynamic> books) {
+  books.remove('exportedAt');
+  books['settings'] = [
+    for (final s in _rows(books, 'settings'))
+      if (!deviceSettingKeys.contains(s['key'])) s,
+  ]..sort((a, b) => '${a['key']}'.compareTo('${b['key']}'));
+  for (final table in books.values.whereType<List<dynamic>>()) {
+    for (final row in table.cast<Map<String, dynamic>>()) {
+      row.updateAll((_, v) =>
+          v is double && v.isFinite && v.abs() < 1e15 && v == v.truncateToDouble() ? (v + 0.0).toInt() : v);
+    }
+  }
+  return books;
 }
 
 class BackupSummary {
@@ -67,19 +112,30 @@ Map<String, dynamic> _decode(String json) {
 List<Map<String, dynamic>> _rows(Map<String, dynamic> m, String key) =>
     (m[key] as List).cast<Map<String, dynamic>>();
 
-/// Replaces all data with the backup contents, in one transaction.
+/// Replaces all data with the backup contents, in one transaction. This
+/// device's own settings stay as they are.
 Future<void> restoreBackup(AppDatabase db, String json) async {
   final m = _decode(json);
   await db.transaction(() async {
-    await _clear(db);
+    await _clear(db, keepDeviceSettings: true);
     await db.batch((b) {
       b.insertAll(db.parties, [for (final r in _rows(m, 'parties')) Party.fromJson(r)]);
       b.insertAll(db.items, [for (final r in _rows(m, 'items')) Item.fromJson(r)]);
       b.insertAll(db.accounts, [for (final r in _rows(m, 'accounts')) Account.fromJson(r)]);
       b.insertAll(db.txns, [for (final r in _rows(m, 'txns')) Txn.fromJson(r)]);
       b.insertAll(db.txnLines, [for (final r in _rows(m, 'txnLines')) TxnLine.fromJson(r)]);
+      // Backups made before edit history was kept don't have it.
+      if (m['txnHistory'] is List) {
+        b.insertAll(db.txnHistory, [for (final r in _rows(m, 'txnHistory')) TxnEvent.fromJson(r)]);
+      }
+      if (m['settlements'] is List) {
+        b.insertAll(db.settlements, [for (final r in _rows(m, 'settlements')) Settlement.fromJson(r)]);
+      }
       b.insertAll(db.stockAdjustments, [for (final r in _rows(m, 'stockAdjustments')) StockAdjustment.fromJson(r)]);
-      b.insertAll(db.appSettings, [for (final r in _rows(m, 'settings')) AppSetting.fromJson(r)]);
+      b.insertAll(db.appSettings, [
+        for (final r in _rows(m, 'settings'))
+          if (!deviceSettingKeys.contains(r['key'])) AppSetting.fromJson(r),
+      ]);
     });
   });
 }
@@ -88,14 +144,18 @@ Future<void> restoreBackup(AppDatabase db, String json) async {
 /// (used when a company is deleted).
 Future<void> eraseBooks(AppDatabase db) => db.transaction(() => _clear(db));
 
-Future<void> _clear(AppDatabase db) async {
+Future<void> _clear(AppDatabase db, {bool keepDeviceSettings = false}) async {
+  await db.delete(db.settlements).go();
+  await db.delete(db.txnHistory).go();
   await db.delete(db.txnLines).go();
   await db.delete(db.stockAdjustments).go();
   await db.delete(db.txns).go();
   await db.delete(db.items).go();
   await db.delete(db.parties).go();
   await db.delete(db.accounts).go();
-  await db.delete(db.appSettings).go();
+  await (db.delete(db.appSettings)
+        ..where((s) => keepDeviceSettings ? s.key.isNotIn(deviceSettingKeys) : const Constant(true)))
+      .go();
 }
 
 /// Setting key holding when the last backup was made (ISO 8601).

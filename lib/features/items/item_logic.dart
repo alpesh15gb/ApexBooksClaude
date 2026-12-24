@@ -3,6 +3,7 @@ import 'package:collection/collection.dart';
 import '../../core/format.dart';
 import '../../core/gst.dart';
 import '../../data/db.dart';
+import '../../data/gst_reports.dart' show stockValueAtCost;
 
 /// Pure helpers behind the items screens (no Flutter, no database).
 
@@ -13,6 +14,22 @@ StockState stockState(Item i, double stock) {
   if (stock <= 0) return StockState.out;
   if (i.lowStockAlert > 0 && stock <= i.lowStockAlert) return StockState.low;
   return StockState.inStock;
+}
+
+/// The item a barcode scanner or typed code means: the only one whose code
+/// is exactly [typed]. Null when none or several have it.
+Item? itemByCode(Iterable<Item> items, String typed) {
+  final code = typed.trim().toLowerCase();
+  if (code.isEmpty) return null;
+  final hits = items.where((i) => i.code.trim().toLowerCase() == code).take(2).toList();
+  return hits.length == 1 ? hits.single : null;
+}
+
+/// [price] changed by [by], a percentage or rupees, negative to lower it.
+double changedPrice(double price, double by, {required bool percent, bool wholeRupees = false}) {
+  if (by == 0) return price;
+  final v = percent ? price * (100 + by) / 100 : price + by;
+  return wholeRupees ? v.roundToDouble() : round2(v);
 }
 
 /// Price without GST, whichever way the item stores it.
@@ -42,13 +59,9 @@ double exTax(double price, bool inclTax, double rate) =>
   return (amount: amount, percent: s <= 0 ? null : amount / s * 100);
 }
 
-/// Stock value of [items] at purchase price without GST.
-double stockValue(Iterable<Item> items, Map<int, double> stock) => round2(items
-    .where((i) => i.itemType == 'product')
-    .fold(0.0, (a, i) {
-      final q = stock[i.id] ?? 0;
-      return q <= 0 ? a : a + q * exTax(i.purchasePrice, i.purchasePriceInclTax, i.taxRate);
-    }));
+/// Stock value of [items] at cost, the same figure as the stock report.
+double stockValue(Iterable<Item> items, Map<int, double> stock, {bool registered = true}) =>
+    stockValueAtCost(items, stock, registered: registered);
 
 /// One change to an item's stock, for the movement chart and history.
 class StockMove {
@@ -117,39 +130,49 @@ String gstLabel(double rate) => rateLabel(rate);
 const List<(String, String, double)> hsnHints = [
   ('0401', 'Milk and cream', 0),
   ('0402', 'Milk powder, condensed milk', 5),
-  ('0713', 'Pulses (dal), dried', 0),
+  ('0713', 'Pulses (dal), sold loose', 0),
+  ('0713', 'Pulses (dal), packed and labelled', 5),
   ('0902', 'Tea', 5),
   ('0901', 'Coffee', 5),
-  ('1001', 'Wheat', 0),
-  ('1006', 'Rice', 0),
-  ('1101', 'Wheat flour (atta, maida)', 0),
+  ('1001', 'Wheat, sold loose', 0),
+  ('1006', 'Rice, sold loose', 0),
+  ('1006', 'Rice, packed and labelled', 5),
+  ('1101', 'Wheat flour (atta, maida), sold loose', 0),
+  ('1101', 'Wheat flour (atta, maida), packed and labelled', 5),
   ('1507', 'Soya bean oil', 5),
   ('1701', 'Sugar', 5),
-  ('1704', 'Sugar confectionery, sweets', 18),
-  ('1905', 'Biscuits, bread, cakes', 18),
-  ('2106', 'Namkeen, food preparations', 12),
-  ('2201', 'Packaged drinking water', 18),
-  ('2202', 'Soft drinks, juices', 28),
-  ('3004', 'Medicines', 12),
+  ('1704', 'Sugar confectionery, sweets', 5),
+  ('1905', 'Biscuits, cakes, pastry', 5),
+  ('1905', 'Bread', 0),
+  ('2106', 'Namkeen, food preparations', 5),
+  ('2201', 'Packaged drinking water', 5),
+  ('2202', 'Soft drinks, aerated or sweetened', 40),
+  ('2202', 'Fruit juice drinks (not carbonated)', 5),
+  ('3004', 'Medicines', 5),
   ('3304', 'Cosmetics, skin care', 18),
-  ('3305', 'Hair oil, shampoo', 18),
-  ('3401', 'Soap', 18),
+  ('3304', 'Talcum powder, face powder', 5),
+  ('3305', 'Hair oil, shampoo', 5),
+  ('3401', 'Bath soap', 5),
   ('3402', 'Detergents', 18),
+  ('2523', 'Cement', 18),
   ('3923', 'Plastic boxes, bags, bottles', 18),
-  ('4011', 'Tyres', 28),
-  ('4802', 'Paper', 12),
-  ('4820', 'Notebooks, registers', 12),
+  ('4011', 'Tyres', 18),
+  ('4802', 'Writing and printing paper', 18),
+  ('4820', 'Notebooks, exercise books', 0),
+  ('4820', 'Registers, account books, diaries', 18),
   ('4901', 'Printed books', 0),
   ('5208', 'Cotton fabric', 5),
-  ('6109', 'T-shirts, vests', 5),
-  ('6203', 'Men\'s suits, trousers', 12),
-  ('6403', 'Footwear (leather)', 18),
+  ('6109', 'T-shirts, vests up to ₹2,500 each', 5),
+  ('6203', 'Men\'s suits, trousers up to ₹2,500 each', 5),
+  ('6203', 'Men\'s suits, trousers above ₹2,500 each', 18),
+  ('6403', 'Footwear up to ₹2,500 a pair', 5),
+  ('6403', 'Footwear above ₹2,500 a pair', 18),
   ('6910', 'Sanitary ware', 18),
   ('7113', 'Jewellery', 3),
   ('7308', 'Steel structures', 18),
-  ('7323', 'Steel utensils', 12),
+  ('7323', 'Steel utensils', 5),
   ('8414', 'Fans, pumps, compressors', 18),
-  ('8415', 'Air conditioners', 28),
+  ('8415', 'Air conditioners', 18),
   ('8418', 'Refrigerators', 18),
   ('8471', 'Computers, laptops', 18),
   ('8504', 'Transformers, chargers, UPS', 18),
@@ -158,8 +181,9 @@ const List<(String, String, double)> hsnHints = [
   ('8536', 'Switches, plugs, sockets', 18),
   ('8544', 'Wires and cables', 18),
   ('9403', 'Furniture', 18),
-  ('9405', 'Lamps, LED lights', 12),
+  ('9405', 'Lamps, LED lights', 18),
   ('9608', 'Pens', 18),
+  ('9609', 'Pencils, crayons, chalk', 0),
   ('9983', 'Professional services (SAC)', 18),
   ('9954', 'Construction services (SAC)', 18),
   ('9963', 'Restaurant, accommodation (SAC)', 5),

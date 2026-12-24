@@ -9,6 +9,19 @@ import 'txn_type.dart';
 
 bool isActive(Txn t) => t.status == 'active';
 
+/// Put in front of a document's status while it is in the recycle bin. The
+/// old status stays behind it, so Restore brings the document back as it
+/// was. Nothing counts a document whose status isn't `active`, so it drops
+/// out of balances, stock and reports at once.
+const deletedPrefix = 'deleted:';
+
+bool isDeleted(Txn t) => t.status.startsWith(deletedPrefix);
+
+/// An expense still owed to a supplier: it has a party and no money has left
+/// an account for it.
+bool isUnpaidExpense(Txn t) =>
+    t.type == TxnType.expense.name && t.partyId != null && t.accountId == null && t.paid < t.total - 0.009;
+
 TxnType typeOf(Txn t) => TxnType.parse(t.type);
 
 String docNumber(Txn t) =>
@@ -16,8 +29,10 @@ String docNumber(Txn t) =>
 
 /// Change to the party's receivable balance caused by [t].
 double partyDelta(Txn t) {
+  if (!isActive(t)) return 0;
+  if (isUnpaidExpense(t)) return -round2(t.total - t.paid);
   final type = typeOf(t);
-  if (!isActive(t) || type.partySign == 0) return 0;
+  if (type.partySign == 0) return 0;
   final amount = type.hasItems ? t.total - t.paid : t.total;
   return type.partySign * amount;
 }
@@ -26,6 +41,7 @@ double partyDelta(Txn t) {
 /// payment can settle more than the money received when a discount was
 /// allowed on it (kept in [Txn.discount]).
 double cashAmount(Txn t) {
+  if (isUnpaidExpense(t)) return t.paid;
   final type = typeOf(t);
   if (type.hasItems) return t.paid;
   if (type.isPayment) return round2(t.total - t.discount);
@@ -81,52 +97,172 @@ Map<int, double> stockLevels(
             : (i.openingStock + (movements[i.id] ?? 0) + (adjustments[i.id] ?? 0)),
     };
 
-/// Outstanding amount per invoice / bill, settling payments and credit notes
-/// against the oldest open documents first (FIFO), per party and side.
-Map<int, double> documentDues(List<Party> parties, List<Txn> txns) {
-  final dues = <int, double>{};
-  final byParty = groupBy(txns.where((t) => t.partyId != null && isActive(t)),
-      (Txn t) => t.partyId!);
-  final opening = {for (final p in parties) p.id: p.openingBalance};
+/// [amount] of one document, settled by another.
+class SettledLink {
+  const SettledLink(this.sourceId, this.docId, this.amount, {this.chosen = false});
 
-  void settle(int partyId, TxnType debitType, Set<TxnType> creditTypes,
-      double openingDebit) {
-    final list = (byParty[partyId] ?? const <Txn>[])
-        .sorted((a, b) {
-          final c = a.date.compareTo(b.date);
-          return c != 0 ? c : a.id.compareTo(b.id);
-        });
-    var pool = 0.0;
-    for (final t in list) {
-      final type = typeOf(t);
-      if (creditTypes.contains(type)) {
-        pool += type.hasItems ? t.total - t.paid : t.total;
-      }
-    }
-    // Opening balance is the oldest debt.
-    pool -= openingDebit;
-    for (final t in list) {
-      if (typeOf(t) != debitType) continue;
-      final amount = round2(t.total - t.paid);
-      if (amount <= 0) {
-        dues[t.id] = 0;
-        continue;
-      }
-      final used = pool <= 0 ? 0.0 : (pool >= amount ? amount : pool);
-      pool -= used;
-      dues[t.id] = round2(amount - used);
+  /// The payment, note or bill that settles; null for an opening balance.
+  final int? sourceId;
+
+  /// The invoice or bill that is settled; null for an opening balance.
+  final int? docId;
+  final double amount;
+
+  /// Chosen by the user rather than oldest first.
+  final bool chosen;
+}
+
+/// What is still open after every payment, note and opening balance is
+/// matched. For each party:
+/// open invoices - open bills + [opening] - [unused] = party balance.
+class BooksDues {
+  /// Amount still due per invoice and bill.
+  final docs = <int, double>{};
+
+  /// Part of each party's opening balance still open, signed like
+  /// [Party.openingBalance].
+  final opening = <int, double>{};
+
+  /// Money not matched to anything per party: positive when they paid ahead,
+  /// negative when you did.
+  final unused = <int, double>{};
+
+  final links = <SettledLink>[];
+}
+
+/// A document (or, without an id, an opening balance) while it is being
+/// matched. [left] is signed: positive raises what the party owes you.
+class _Open {
+  _Open(this.id, this.left);
+  final int? id;
+  double left;
+}
+
+/// Matches what settles with what is owed, party by party: first the links
+/// in [settlements], then the oldest dues first.
+BooksDues settleBooks(List<Party> parties, List<Txn> txns, [List<Settlement> settlements = const []]) {
+  final out = BooksDues();
+  final byParty = <int, List<Txn>>{};
+  final partyOf = <int, int>{};
+  for (final t in txns) {
+    final pid = t.partyId;
+    if (pid == null || !isActive(t) || (typeOf(t).partySign == 0 && !isUnpaidExpense(t))) continue;
+    (byParty[pid] ??= []).add(t);
+    if (settlements.isNotEmpty) partyOf[t.id] = pid;
+  }
+  final chosen = <int, List<Settlement>>{};
+  for (final s in settlements.sortedBy<num>((s) => s.id)) {
+    final pid = partyOf[s.sourceId];
+    if (pid != null && s.amount > 0) (chosen[pid] ??= []).add(s);
+  }
+  final partyById = {for (final p in parties) p.id: p};
+  for (final pid in {...partyById.keys, ...byParty.keys}) {
+    _settleParty(out, pid, partyById[pid], byParty[pid] ?? const [], chosen[pid] ?? const []);
+  }
+  return out;
+}
+
+void _settleParty(BooksDues out, int pid, Party? party, List<Txn> txns, List<Settlement> chosen) {
+  final opening = _Open(null, round2(party?.openingBalance ?? 0));
+  final invoices = <_Open>[], bills = <_Open>[];
+  // Payments, notes and anything paid over the total, by direction.
+  final fromThem = <_Open>[], toThem = <_Open>[];
+  final byId = <int?, _Open>{null: opening};
+  final rows = txns.sorted((a, b) {
+    final c = a.date.compareTo(b.date);
+    return c != 0 ? c : a.id.compareTo(b.id);
+  });
+  for (final t in rows) {
+    final o = byId[t.id] = _Open(t.id, round2(partyDelta(t)));
+    final type = typeOf(t);
+    final isInvoice = type == TxnType.saleInvoice;
+    final isBill = type == TxnType.purchaseBill || type == TxnType.expense;
+    if (isInvoice || isBill) out.docs[t.id] = 0;
+    if (isInvoice && o.left > 0) {
+      invoices.add(o);
+    } else if (isBill && o.left < 0) {
+      bills.add(o);
+    } else {
+      (o.left < 0 ? fromThem : toThem).add(o);
     }
   }
 
-  final partyIds = {...byParty.keys};
-  for (final pid in partyIds) {
-    final ob = opening[pid] ?? 0;
-    settle(pid, TxnType.saleInvoice, {TxnType.paymentIn, TxnType.saleReturn},
-        ob > 0 ? ob : 0);
-    settle(pid, TxnType.purchaseBill, {TxnType.paymentOut, TxnType.purchaseReturn},
-        ob < 0 ? -ob : 0);
+  void settle(_Open source, _Open doc, double most, {bool chosen = false, bool link = true}) {
+    if (source.left * doc.left >= 0) return;
+    final v = [most, source.left.abs(), doc.left.abs()].min;
+    if (v < 0.005) return;
+    source.left = round2(source.left - v * source.left.sign);
+    doc.left = round2(doc.left - v * doc.left.sign);
+    if (link) out.links.add(SettledLink(source.id, doc.id, round2(v), chosen: chosen));
   }
-  return dues;
+
+  void match(Iterable<_Open> sources, Iterable<_Open> docs, {bool link = true}) {
+    final open = docs.where((d) => d.left != 0).toList();
+    var i = 0;
+    for (final s in sources) {
+      while (i < open.length && s.left != 0) {
+        settle(s, open[i], double.infinity, link: link);
+        if (open[i].left != 0) break;
+        i++;
+      }
+    }
+  }
+
+  for (final s in chosen) {
+    final source = byId[s.sourceId], doc = byId[s.docId];
+    if (source != null && doc != null) settle(source, doc, s.amount, chosen: true);
+  }
+
+  // Each side settles its own dues, the opening balance being the oldest.
+  // Money going the other way is a refund: it uses up the newest credit
+  // before what is left settles anything.
+  final theyOwe = opening.left > 0 ? [opening] : const <_Open>[];
+  final youOwe = opening.left < 0 ? [opening] : const <_Open>[];
+  if (party?.partyType == 'supplier') {
+    match(fromThem, [...theyOwe, ...invoices]);
+    match(fromThem, toThem.reversed, link: false);
+    match([...theyOwe, ...toThem], [...youOwe, ...bills]);
+    match(youOwe, invoices);
+  } else {
+    match(toThem, [...youOwe, ...bills]);
+    if (party?.partyType != 'both') match(toThem, fromThem.reversed, link: false);
+    match([...youOwe, ...fromThem], [...theyOwe, ...invoices]);
+    match(theyOwe, bills);
+  }
+
+  for (final d in [...invoices, ...bills]) {
+    out.docs[d.id!] = d.left.abs();
+  }
+  out.opening[pid] = opening.left;
+  out.unused[pid] = round2(-[...fromThem, ...toThem].fold<double>(0, (a, o) => a + o.left));
+}
+
+/// Amount still due per invoice and bill (see [settleBooks]).
+Map<int, double> documentDues(List<Party> parties, List<Txn> txns, [List<Settlement> settlements = const []]) =>
+    settleBooks(parties, txns, settlements).docs;
+
+/// Pairs open bills with open invoices of the same party, oldest first, to
+/// set one off against the other. Both lists hold id and amount due.
+List<({int billId, int invoiceId, double amount})> planSetOff(
+    List<(int, double)> bills, List<(int, double)> invoices) {
+  final out = <({int billId, int invoiceId, double amount})>[];
+  var i = 0, b = 0, billUsed = 0.0, invoiceUsed = 0.0;
+  while (i < invoices.length && b < bills.length) {
+    final bill = round2(bills[b].$2 - billUsed), invoice = round2(invoices[i].$2 - invoiceUsed);
+    final v = bill < invoice ? bill : invoice;
+    if (v > 0.009) out.add((billId: bills[b].$1, invoiceId: invoices[i].$1, amount: v));
+    billUsed += v;
+    invoiceUsed += v;
+    if (bill - v < 0.009) {
+      b++;
+      billUsed = 0;
+    }
+    if (invoice - v < 0.009) {
+      i++;
+      invoiceUsed = 0;
+    }
+  }
+  return out;
 }
 
 enum PayStatus { paid, partial, unpaid, overdue }
@@ -163,7 +299,7 @@ List<LedgerEntry> partyLedger(Party party, List<Txn> txns,
     {DateTime? from, DateTime? to}) {
   final entries = <LedgerEntry>[];
   final rows = txns
-      .where((t) => t.partyId == party.id && isActive(t) && typeOf(t).partySign != 0)
+      .where((t) => t.partyId == party.id && isActive(t) && (typeOf(t).partySign != 0 || isUnpaidExpense(t)))
       .sorted((a, b) {
     final c = a.date.compareTo(b.date);
     return c != 0 ? c : a.id.compareTo(b.id);
@@ -173,8 +309,11 @@ List<LedgerEntry> partyLedger(Party party, List<Txn> txns,
   for (final t in rows) {
     final type = typeOf(t);
     final gen = <LedgerEntry>[];
-    final label = '${type.shortLabel} ${docNumber(t)}'.trim();
-    if (type.hasItems) {
+    final allowed = type.isPayment && t.discount > 0 ? ' (with ${inr(t.discount)} discount)' : '';
+    final label = '${type.shortLabel} ${docNumber(t)}'.trim() + allowed;
+    if (isUnpaidExpense(t)) {
+      gen.add(LedgerEntry(date: t.date, label: label, txn: t, credit: round2(t.total - t.paid)));
+    } else if (type.hasItems) {
       gen.add(LedgerEntry(
           date: t.date,
           label: label,
@@ -200,7 +339,7 @@ List<LedgerEntry> partyLedger(Party party, List<Txn> txns,
     for (final e in gen) {
       if (from != null && e.date.isBefore(dateOnly(from))) {
         opening += e.debit - e.credit;
-      } else if (to == null || !e.date.isAfter(to)) {
+      } else if (to == null || !dateOnly(e.date).isAfter(to)) {
         body.add(e);
       }
     }
@@ -243,7 +382,7 @@ List<LedgerEntry> accountStatement(Account account, List<Txn> txns,
         credit: d < 0 ? -d : 0);
     if (from != null && t.date.isBefore(dateOnly(from))) {
       opening += d;
-    } else if (to == null || !t.date.isAfter(to)) {
+    } else if (to == null || !dateOnly(t.date).isAfter(to)) {
       body.add(e);
     }
   }
@@ -263,8 +402,20 @@ List<LedgerEntry> accountStatement(Account account, List<Txn> txns,
   return entries;
 }
 
-bool inRange(DateTime d, DateTime from, DateTime to) =>
-    !d.isBefore(dateOnly(from)) && !d.isAfter(DateTime(to.year, to.month, to.day, 23, 59, 59));
+bool inRange(DateTime d, DateTime from, DateTime to) {
+  // Asked for every line of the books with the same two days, and working
+  // out the ends of a day is slow, so the last answer is kept.
+  if (!identical(from, _from) || !identical(to, _to)) {
+    _from = from;
+    _to = to;
+    _start = dateOnly(from);
+    _end = DateTime(to.year, to.month, to.day, 23, 59, 59);
+  }
+  return !d.isBefore(_start) && !d.isAfter(_end);
+}
+
+DateTime? _from, _to;
+late DateTime _start, _end;
 
 class DashboardSummary {
   DashboardSummary({

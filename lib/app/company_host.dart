@@ -1,12 +1,15 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app.dart';
+import '../data/app_lock.dart';
 import '../data/companies.dart';
 import '../data/db.dart';
 import '../data/providers.dart';
 import '../data/sync/sync_api.dart';
 import '../data/sync/sync_service.dart';
+import '../features/purchases/bill_attachments.dart';
 
 /// Loads the list of companies, opens the current company's books and runs
 /// the app on them.
@@ -30,14 +33,38 @@ class CompanyHost extends StatefulWidget {
   State<CompanyHost> createState() => _CompanyHostState();
 }
 
-class _CompanyHostState extends State<CompanyHost> {
+class _CompanyHostState extends State<CompanyHost> with WidgetsBindingObserver {
   CompanyManager? _manager;
   SyncService? _sync;
+  AppLock? _lock;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.hidden || AppLifecycleState.paused:
+        _lock?.hidden();
+        _sync?.pausing();
+      case AppLifecycleState.resumed:
+        _lock?.shown();
+        _sync?.resumed();
+      case AppLifecycleState.inactive || AppLifecycleState.detached:
+    }
+  }
+
+  /// Back leaves the app while it is locked, instead of closing screens
+  /// nobody can see.
+  @override
+  Future<bool> didPopRoute() async {
+    if (!(_lock?.locked ?? false)) return false;
+    await SystemNavigator.pop();
+    return true;
   }
 
   Future<void> _load() async {
@@ -57,6 +84,7 @@ class _CompanyHostState extends State<CompanyHost> {
       manager.dispose();
       return;
     }
+    BillFiles.sortByCompany(manager, open);
     final sync = SyncService(manager: manager, store: store, api: widget.api ?? HttpSyncApi(defaultServerUrl()), openDb: open);
     try {
       await sync.init();
@@ -68,7 +96,15 @@ class _CompanyHostState extends State<CompanyHost> {
       manager.dispose();
       return;
     }
+    final lock = AppLock(store);
+    await lock.load();
+    if (!mounted) {
+      sync.dispose();
+      manager.dispose();
+      return;
+    }
     setState(() {
+      _lock = lock;
       _manager = manager;
       _sync = sync;
     });
@@ -76,6 +112,8 @@ class _CompanyHostState extends State<CompanyHost> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _lock?.dispose();
     _sync?.dispose();
     _manager?.dispose();
     super.dispose();
@@ -93,6 +131,7 @@ class _CompanyHostState extends State<CompanyHost> {
           databaseProvider.overrideWithValue(manager.db),
           companyManagerProvider.overrideWithValue(manager),
           syncServiceProvider.overrideWithValue(_sync),
+          appLockProvider.overrideWithValue(_lock),
         ],
         child: const ApexBooksApp(),
       ),

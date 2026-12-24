@@ -6,18 +6,22 @@ import '../../data/providers.dart';
 /// Dashboard insights, recomputed whenever the books change.
 final insightsProvider = FutureProvider<Insights>((ref) async {
   final s = await ref.watch(snapshotProvider.future);
-  final lines = await ref.watch(allLinesProvider.future);
+  // Only this month's lines are used, so years of older ones stay on disk.
+  final now = DateTime.now();
+  final lines = await ref.watch(txnRepoProvider).linesSince(DateTime(now.year, now.month));
   final business = await ref.watch(businessProvider.future);
   return buildInsights(
     txns: s.txns,
     lines: lines,
     parties: s.allParties,
-    items: s.items,
-    accounts: s.accounts,
+    items: s.allItems,
+    accounts: s.allAccounts,
     stock: s.stock,
     partyBalance: s.partyBalance,
     dues: s.dues,
+    adjustments: await ref.watch(stockAdjustmentsProvider.future),
     gstRegistered: business.isGstRegistered,
+    settings: await ref.watch(settingsMapProvider.future),
   );
 });
 
