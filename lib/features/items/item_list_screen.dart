@@ -9,12 +9,22 @@ import '../../data/txn_type.dart';
 import '../../ui/ui.dart';
 import '../../widgets/responsive.dart';
 import '../nav.dart';
+import 'bulk_price_screen.dart';
+import 'item_actions.dart';
 import 'item_form_screen.dart';
+import 'item_import_screen.dart';
 import 'item_logic.dart';
 
-enum _StockFilter { all, products, low, out, services }
+enum _StockFilter { all, products, low, out, services, hidden }
 
-enum _Sort { name, stockLow, value }
+enum _Sort {
+  name('Name'),
+  stockLow('Lowest stock first'),
+  value('Highest stock value first');
+
+  const _Sort(this.label);
+  final String label;
+}
 
 /// Entry screen of the Items section (area 2): stock value at a glance,
 /// low and out-of-stock counts, list or grid, category and stock chips,
@@ -42,11 +52,42 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
   }
 
   void _add() => push(context, const ItemFormScreen());
+  void _import() => push(context, const ItemImportScreen());
+  void _prices() => push(context, BulkPriceScreen(category: _category));
+
+  /// Every category in use. A filter on one that is gone is dropped.
+  List<String> _categories(BooksSnapshot s) {
+    final out = {for (final i in s.items) if (i.category.isNotEmpty) i.category}.toList()..sort();
+    if (!out.contains(_category)) _category = null;
+    return out;
+  }
+
+  int _hiddenCount(BooksSnapshot s) => s.allItems.length - s.items.length;
+
+  /// The items to list, filtered and sorted.
+  List<Item> _visible(BooksSnapshot s) {
+    if (_stock == _StockFilter.hidden && _hiddenCount(s) == 0) _stock = _StockFilter.all;
+    final from = _stock == _StockFilter.hidden ? s.allItems.where((i) => !i.isActive) : s.items;
+    final list = from.where((i) => _passes(i, s.stock[i.id] ?? 0)).toList();
+    switch (_sort) {
+      case _Sort.name:
+        list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      case _Sort.stockLow:
+        list.sort((a, b) {
+          int rank(Item i) => i.itemType == 'service' ? 1 : 0;
+          final r = rank(a).compareTo(rank(b));
+          return r != 0 ? r : (s.stock[a.id] ?? 0).compareTo(s.stock[b.id] ?? 0);
+        });
+      case _Sort.value:
+        list.sort((a, b) => stockValue([b], s.stock).compareTo(stockValue([a], s.stock)));
+    }
+    return list;
+  }
 
   bool _passes(Item i, double stock) {
     final st = stockState(i, stock);
     switch (_stock) {
-      case _StockFilter.all:
+      case _StockFilter.all || _StockFilter.hidden:
         break;
       case _StockFilter.products:
         if (st == StockState.service) return false;
@@ -85,10 +126,15 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
           icon: const Icon(Icons.sort_rounded),
           initialValue: _sort,
           onSelected: (v) => setState(() => _sort = v),
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: _Sort.name, child: Text('Name')),
-            PopupMenuItem(value: _Sort.stockLow, child: Text('Lowest stock first')),
-            PopupMenuItem(value: _Sort.value, child: Text('Highest stock value first')),
+          itemBuilder: (_) => [for (final v in _Sort.values) PopupMenuItem(value: v, child: Text(v.label))],
+        ),
+        PopupMenuButton<VoidCallback>(
+          key: const Key('items-more'),
+          tooltip: 'More',
+          onSelected: (f) => f(),
+          itemBuilder: (_) => [
+            if (s != null && s.items.isNotEmpty) PopupMenuItem(value: _prices, child: const Text('Change prices')),
+            PopupMenuItem(value: _import, child: const Text('Import from CSV')),
           ],
         ),
         if (wide)
@@ -129,6 +175,15 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
 
   Widget _phone(BuildContext context, BooksSnapshot? s) {
     final fab = PhoneFab(key: const Key('items-fab'), label: 'New item', onPressed: _add);
+    final menu = IconButton(
+      key: const Key('items-more'),
+      tooltip: 'More',
+      icon: const Icon(Icons.more_vert_rounded),
+      onPressed: () => showActionSheet(context, title: 'Items', actions: [
+        if (s != null && s.items.isNotEmpty) SheetAction(Icons.price_change_outlined, 'Change prices', _prices),
+        SheetAction(Icons.upload_file_rounded, 'Import from CSV', _import),
+      ]),
+    );
     if (s == null) {
       return PhoneListScaffold(
         title: 'Items',
@@ -136,9 +191,10 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
         empty: const SizedBox(height: 520, child: SkeletonList(count: 6)),
       );
     }
-    if (s.items.isEmpty) {
+    if (s.allItems.isEmpty) {
       return PhoneListScaffold(
         title: 'Items',
+        actions: [menu],
         fab: fab,
         empty: SizedBox(
           height: 460,
@@ -160,11 +216,24 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
     final low = products.where((i) => stockState(i, s.stock[i.id] ?? 0) == StockState.low).length;
     final out = products.where((i) => stockState(i, s.stock[i.id] ?? 0) == StockState.out).length;
     final services = s.items.length - products.length;
-    final list = s.items.where((i) => _passes(i, s.stock[i.id] ?? 0)).toList()
-      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    final filter = _stock == _StockFilter.out ? _StockFilter.low : _stock;
+    final categories = _categories(s);
+    final list = _visible(s);
+    final hidden = _hiddenCount(s);
     return PhoneListScaffold(
       title: 'Items',
+      actions: [
+        IconButton(
+          key: const Key('items-sort'),
+          tooltip: 'Sort',
+          icon: const Icon(Icons.sort_rounded),
+          onPressed: () async {
+            final v = await showChoiceSheet<_Sort>(context,
+                title: 'Sort by', selected: _sort, options: [for (final v in _Sort.values) ChoiceOption(v, v.label)]);
+            if (v != null) setState(() => _sort = v);
+          },
+        ),
+        menu,
+      ],
       searchHint: 'Search name, code or HSN',
       onSearch: (q) => setState(() => _q = q),
       fab: fab,
@@ -186,18 +255,43 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
           ),
         ],
       ),
-      filterBar: FilterDropdownButton<_StockFilter>(
-        key: const Key('items-filter'),
-        title: 'Show items',
-        value: filter,
-        onChanged: (v) => setState(() => _stock = v),
-        options: [
-          ChoiceOption(_StockFilter.all, 'All items', count: s.items.length),
-          ChoiceOption(_StockFilter.products, 'Products', count: products.length),
-          ChoiceOption(_StockFilter.services, 'Services', count: services),
-          ChoiceOption(_StockFilter.low, 'Low stock', subtitle: 'Running low or out of stock', count: low + out),
+      filterBar: Row(children: [
+        Flexible(
+          child: FilterDropdownButton<_StockFilter>(
+            key: const Key('items-filter'),
+            title: 'Show items',
+            value: _stock,
+            onChanged: (v) => setState(() => _stock = v),
+            options: [
+              ChoiceOption(_StockFilter.all, 'All items', count: s.items.length),
+              ChoiceOption(_StockFilter.products, 'Products', count: products.length),
+              ChoiceOption(_StockFilter.services, 'Services', count: services),
+              ChoiceOption(_StockFilter.low, 'Low stock', subtitle: 'Running low or out of stock', count: low + out),
+              ChoiceOption(_StockFilter.out, 'Out of stock', count: out),
+              if (hidden > 0) ChoiceOption(_StockFilter.hidden, 'Hidden', subtitle: 'Deleted, but on old documents', count: hidden),
+            ],
+          ),
+        ),
+        if (categories.isNotEmpty) ...[
+          const SizedBox(width: Space.md),
+          Flexible(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: FilterDropdownButton<String>(
+                key: const Key('items-category'),
+                title: 'Category',
+                value: _category ?? '',
+                onChanged: (c) => setState(() => _category = c.isEmpty ? null : c),
+                options: [
+                  const ChoiceOption('', 'All categories'),
+                  for (final c in categories)
+                    ChoiceOption(c, c, count: s.items.where((i) => i.category == c).length),
+                ],
+              ),
+            ),
+          ),
         ],
-      ),
+      ]),
       empty: list.isEmpty
           ? SizedBox(
               height: 460,
@@ -225,7 +319,7 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
   }
 
   List<Widget> _content(BuildContext context, BooksSnapshot s) {
-    if (s.items.isEmpty) {
+    if (s.allItems.isEmpty) {
       return [
         const SizedBox(height: Space.xxl),
         EmptyIllustration(
@@ -240,20 +334,9 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
     final value = stockValue(products, s.stock);
     final low = products.where((i) => stockState(i, s.stock[i.id] ?? 0) == StockState.low).length;
     final out = products.where((i) => stockState(i, s.stock[i.id] ?? 0) == StockState.out).length;
-    final categories = {for (final i in s.items) if (i.category.isNotEmpty) i.category}.toList()..sort();
-    final list = s.items.where((i) => _passes(i, s.stock[i.id] ?? 0)).toList();
-    switch (_sort) {
-      case _Sort.name:
-        list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-      case _Sort.stockLow:
-        list.sort((a, b) {
-          int rank(Item i) => i.itemType == 'service' ? 1 : 0;
-          final r = rank(a).compareTo(rank(b));
-          return r != 0 ? r : (s.stock[a.id] ?? 0).compareTo(s.stock[b.id] ?? 0);
-        });
-      case _Sort.value:
-        list.sort((a, b) => stockValue([b], s.stock).compareTo(stockValue([a], s.stock)));
-    }
+    final categories = _categories(s);
+    final list = _visible(s);
+    final hidden = _hiddenCount(s);
 
     return [
       const SizedBox(height: Space.sm),
@@ -295,6 +378,8 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
           FilterOption(_StockFilter.out, 'Out of stock', count: out),
           FilterOption(_StockFilter.services, 'Services',
               count: s.items.where((i) => i.itemType == 'service').length),
+          if (hidden > 0)
+            FilterOption(_StockFilter.hidden, 'Hidden', count: hidden, icon: Icons.visibility_off_outlined),
         ],
         selected: _stock,
         onSelected: (v) => setState(() => _stock = v),
@@ -350,7 +435,7 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
   List<Widget> _groupedList(BuildContext context, BooksSnapshot s, List<Item> list) {
     final groups = _sort == _Sort.name
         ? groupBy(list, (Item i) => letterOf(i.name)).entries.toList()
-        : [MapEntry(_sort == _Sort.stockLow ? 'Lowest stock first' : 'Highest stock value first', list)];
+        : [MapEntry(_sort.label, list)];
     return [
       for (final (gi, g) in groups.indexed) ...[
         Padding(
@@ -383,13 +468,13 @@ StatusChip? itemStockChip(Item i, double stock) => switch (stockState(i, stock))
 
 /// One item in the phone list: name and sale price, stock (or "Service")
 /// and a low or out of stock chip. Long-press for quick actions.
-class ItemPhoneRow extends StatelessWidget {
+class ItemPhoneRow extends ConsumerWidget {
   const ItemPhoneRow({super.key, required this.item, required this.stock});
   final Item item;
   final double stock;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final service = item.itemType == 'service';
     return PhoneListRow(
       key: ValueKey('item-row-${item.id}'),
@@ -397,7 +482,7 @@ class ItemPhoneRow extends StatelessWidget {
       title: item.name,
       subtitle: service ? 'Service' : '${qtyFmt(stock)} ${item.unit} in stock'.replaceAll('  ', ' '),
       amount: inr(item.salePrice),
-      status: itemStockChip(item, stock),
+      status: item.isActive ? itemStockChip(item, stock) : const StatusChip('Hidden', tone: StatusTone.neutral),
       onTap: () => openItem(context, item.id),
       onLongPress: () => showActionSheet(
         context,
@@ -408,6 +493,10 @@ class ItemPhoneRow extends StatelessWidget {
           SheetAction(Icons.receipt_long_rounded, 'New sale', () => openNewTxn(context, TxnType.saleInvoice, itemId: item.id)),
           if (!service)
             SheetAction(Icons.shopping_bag_outlined, 'New purchase', () => openNewTxn(context, TxnType.purchaseBill, itemId: item.id)),
+          if (item.isActive)
+            SheetAction(Icons.delete_outline_rounded, 'Delete', () => deleteItem(context, ref, item), destructive: true)
+          else
+            SheetAction(Icons.visibility_outlined, 'Show again', () => showItemAgain(context, ref, item)),
         ],
       ),
     );
@@ -491,7 +580,7 @@ class ItemRow extends StatelessWidget {
                         : null,
               ),
             ),
-      trailingSub: stockBadge(item, stock),
+      trailingSub: item.isActive ? stockBadge(item, stock) : const Badge2('Hidden', color: AppColors.inkSoft),
     );
   }
 }

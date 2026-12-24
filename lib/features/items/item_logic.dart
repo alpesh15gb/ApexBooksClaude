@@ -24,6 +24,13 @@ Item? itemByCode(Iterable<Item> items, String typed) {
   return hits.length == 1 ? hits.single : null;
 }
 
+/// [price] changed by [by], a percentage or rupees, negative to lower it.
+double changedPrice(double price, double by, {required bool percent, bool wholeRupees = false}) {
+  if (by == 0) return price;
+  final v = percent ? price * (100 + by) / 100 : price + by;
+  return wholeRupees ? v.roundToDouble() : round2(v);
+}
+
 /// Price without GST, whichever way the item stores it.
 double exTax(double price, bool inclTax, double rate) =>
     inclTax && rate > 0 ? round2(price * 100 / (100 + rate)) : price;
