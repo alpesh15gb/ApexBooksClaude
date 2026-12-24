@@ -7,6 +7,13 @@ import 'db.dart';
 import 'gst_reports.dart' show unitCostOf;
 import 'txn_type.dart';
 
+/// Removing a party or account is refused while it has a balance: hiding it
+/// would hide the money too.
+class HasBalance implements Exception {
+  const HasBalance(this.balance);
+  final double balance;
+}
+
 class PartyRepo {
   PartyRepo(this.db);
   final AppDatabase db;
@@ -31,8 +38,14 @@ class PartyRepo {
   }
 
   /// Deletes a party when it has no transactions; otherwise marks it inactive.
-  /// Returns true when the row was removed.
+  /// Returns true when the row was removed. Throws [HasBalance] while money is
+  /// owed either way.
   Future<bool> delete(int id) async {
+    final party = await byId(id);
+    if (party == null) return true;
+    final txns = await (db.select(db.txns)..where((t) => t.partyId.equals(id))).get();
+    final balance = partyBalances([party], txns)[id] ?? 0;
+    if (balance.abs() > 0.009) throw HasBalance(balance);
     final used = await (db.select(db.txns)
           ..where((t) => t.partyId.equals(id))
           ..limit(1))
@@ -45,6 +58,10 @@ class PartyRepo {
     await (db.delete(db.parties)..where((p) => p.id.equals(id))).go();
     return true;
   }
+
+  /// Puts a hidden party back in the lists.
+  Future<void> unhide(int id) => (db.update(db.parties)..where((p) => p.id.equals(id)))
+      .write(const PartiesCompanion(isActive: Value(true)));
 }
 
 class ItemRepo {
@@ -131,13 +148,15 @@ class AccountRepo {
   AccountRepo(this.db);
   final AppDatabase db;
 
-  Future<List<Account>> all() => (db.select(db.accounts)
-        ..where((a) => a.isActive.equals(true))
-        ..orderBy([
-          (a) => OrderingTerm.asc(a.kind),
-          (a) => OrderingTerm.asc(a.id),
-        ]))
-      .get();
+  Future<List<Account>> all({bool includeInactive = false}) {
+    final q = db.select(db.accounts)
+      ..orderBy([
+        (a) => OrderingTerm.asc(a.kind),
+        (a) => OrderingTerm.asc(a.id),
+      ]);
+    if (!includeInactive) q.where((a) => a.isActive.equals(true));
+    return q.get();
+  }
 
   Future<int> save(AccountsCompanion c) async {
     if (c.id.present) {
@@ -148,9 +167,20 @@ class AccountRepo {
     return db.into(db.accounts).insert(c);
   }
 
-  Future<void> deactivate(int id) =>
-      (db.update(db.accounts)..where((a) => a.id.equals(id)))
-          .write(const AccountsCompanion(isActive: Value(false)));
+  /// Takes an account out of the lists. Throws [HasBalance] while there is
+  /// money in it.
+  Future<void> deactivate(int id) async {
+    final all = await (db.select(db.accounts)..where((a) => a.id.equals(id))).get();
+    final txns = await (db.select(db.txns)..where((t) => t.accountId.equals(id) | t.toAccountId.equals(id))).get();
+    final balance = accountBalances(all, txns)[id] ?? 0;
+    if (balance.abs() > 0.009) throw HasBalance(balance);
+    await (db.update(db.accounts)..where((a) => a.id.equals(id)))
+        .write(const AccountsCompanion(isActive: Value(false)));
+  }
+
+  /// Puts a removed account back in the lists.
+  Future<void> unhide(int id) => (db.update(db.accounts)..where((a) => a.id.equals(id)))
+      .write(const AccountsCompanion(isActive: Value(true)));
 }
 
 /// A document with its lines.
@@ -161,6 +191,11 @@ class TxnWithLines {
 
   TxnType get type => TxnType.parse(txn.type);
 }
+
+/// Which document a payment or note settles, and how much of it. A null
+/// [docId] is the party's opening balance. An amount of 0 only records which
+/// invoice or bill a return belongs to.
+typedef SettleLink = ({int? docId, double amount});
 
 class TxnRepo {
   TxnRepo(this.db, {this.user});
@@ -275,8 +310,12 @@ class TxnRepo {
 
   /// Inserts or updates a document and replaces its lines atomically.
   /// When [convertedFromId] is given, that document is marked converted.
+  ///
+  /// [settles] says which invoices or bills this payment or note settles
+  /// first; what it leaves goes to the oldest dues. Null keeps the links the
+  /// document already has, an empty list removes them.
   Future<int> save(TxnsCompanion txn, List<TxnLinesCompanion> lines,
-      {int? convertedFromId}) {
+      {int? convertedFromId, List<SettleLink>? settles}) {
     return db.transaction(() async {
       final before = txn.id.present ? await load(txn.id.value) : null;
       int id;
@@ -297,6 +336,10 @@ class TxnRepo {
             id: const Value.absent(),
             unitCost: l.itemId.present ? Value(costs[l.itemId.value]) : const Value.absent()));
       }
+      if (settles != null) {
+        await (db.delete(db.settlements)..where((s) => s.sourceId.equals(id))).go();
+        await _link([for (final s in settles) (sourceId: id, docId: s.docId, amount: s.amount)]);
+      }
       final after = (await load(id))!;
       if (before == null) {
         await _log(id, 'created', inr(after.txn.total));
@@ -313,6 +356,49 @@ class TxnRepo {
       return id;
     });
   }
+
+  Future<void> _link(List<({int sourceId, int? docId, double amount})> links) => db.batch((b) => b.insertAll(
+      db.settlements,
+      [
+        for (final l in links)
+          SettlementsCompanion.insert(sourceId: l.sourceId, docId: Value(l.docId), amount: Value(round2(l.amount))),
+      ]));
+
+  /// Every link between a payment or note and what it settles.
+  Future<List<Settlement>> settlements() =>
+      (db.select(db.settlements)..orderBy([(s) => OrderingTerm.asc(s.id)])).get();
+
+  /// Credit or debit notes made from the invoice or bill [sourceId], oldest
+  /// first. Cancelled ones and those in the recycle bin are left out.
+  Future<List<Txn>> returnsOf(int sourceId) {
+    final notes = db.selectOnly(db.settlements)
+      ..addColumns([db.settlements.sourceId])
+      ..where(db.settlements.docId.equals(sourceId));
+    return (db.select(db.txns)
+          ..where((t) =>
+              t.id.isInQuery(notes) &
+              t.type.isIn([TxnType.saleReturn.name, TxnType.purchaseReturn.name]) &
+              t.status.equals('active'))
+          ..orderBy([(t) => OrderingTerm.asc(t.date), (t) => OrderingTerm.asc(t.id)]))
+        .get();
+  }
+
+  /// Sets bills off against invoices of the same party (see [planSetOff]).
+  Future<void> setOff(List<({int billId, int invoiceId, double amount})> pairs) => db.transaction(() async {
+        await _link([for (final p in pairs) (sourceId: p.billId, docId: p.invoiceId, amount: p.amount)]);
+        for (final id in {for (final p in pairs) ...[p.billId, p.invoiceId]}) {
+          final v = pairs.where((p) => p.billId == id || p.invoiceId == id).fold(0.0, (a, p) => a + p.amount);
+          await _log(id, 'edited', 'Set off ${inr(v)}');
+        }
+      });
+
+  /// Takes back the set-offs of these bills.
+  Future<void> undoSetOff(Iterable<int> billIds) => db.transaction(() async {
+        await (db.delete(db.settlements)..where((s) => s.sourceId.isIn(billIds))).go();
+        for (final id in billIds) {
+          await _log(id, 'edited', 'Set-off removed');
+        }
+      });
 
   /// Cost per unit to keep on each line of a sale or sale return: what was
   /// kept before for the same item, else its purchase price today.
@@ -379,6 +465,7 @@ class TxnRepo {
   Future<void> deleteForever(int id) => db.transaction(() async {
         await (db.delete(db.txnHistory)..where((h) => h.txnId.equals(id))).go();
         await (db.delete(db.txnLines)..where((l) => l.txnId.equals(id))).go();
+        await (db.delete(db.settlements)..where((s) => s.sourceId.equals(id) | s.docId.equals(id))).go();
         await (db.update(db.txns)..where((t) => t.linkedTxnId.equals(id) & t.status.equals('converted')))
             .write(const TxnsCompanion(status: Value('active')));
         await (db.update(db.txns)..where((t) => t.linkedTxnId.equals(id)))
