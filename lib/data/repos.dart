@@ -462,6 +462,16 @@ class TxnRepo {
         }
       });
 
+  /// Puts what is left of earlier payments or notes on the invoice or bill
+  /// [docId].
+  Future<void> useAdvance(int docId, List<({int sourceId, double amount})> parts) => db.transaction(() async {
+        await _link([for (final p in parts) (sourceId: p.sourceId, docId: docId, amount: p.amount)]);
+        for (final p in parts) {
+          await _log(p.sourceId, 'edited', 'Used ${inr(p.amount)} of the advance');
+        }
+        await _log(docId, 'edited', 'Settled ${inr(parts.fold(0.0, (a, p) => a + p.amount))} from an advance');
+      });
+
   /// Takes back the set-offs of these bills.
   Future<void> undoSetOff(Iterable<int> billIds) => db.transaction(() async {
         await (db.delete(db.settlements)..where((s) => s.sourceId.isIn(billIds))).go();

@@ -169,7 +169,8 @@ class TxnHistory extends Table {
 ///
 /// What is not linked here settles the oldest dues first (see `settleBooks`
 /// in books.dart). An [amount] of 0 is kept: it only records which invoice a
-/// return belongs to.
+/// return belongs to. Without a [docId] it says that what the payment leaves
+/// stays as an advance until the user puts it on something.
 @DataClassName('Settlement')
 class Settlements extends Table {
   IntColumn get id => integer().autoIncrement()();

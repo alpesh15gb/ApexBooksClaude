@@ -120,6 +120,7 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
     final overdue = invoices.where((t) => payStatus(t, s.dueOf(t), today: today) == PayStatus.overdue).toList();
     final isSupplier = p.partyType == 'supplier';
     final setOff = setOffAmount(s, invoices, bills);
+    final advances = [for (final t in s.txns) if (t.partyId == p.id && s.settled.free.containsKey(t.id)) t];
 
     if (isPhone(context)) {
       return _phone(context, s, p, bal, ledger, hasTxns, invoices, bills, overdue, today);
@@ -195,6 +196,17 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
       if (setOff > 0.009) ...[
         const SizedBox(height: Space.lg),
         Align(alignment: Alignment.centerLeft, child: _setOffButton(p, s, setOff)),
+      ],
+      if (advances.isNotEmpty) ...[
+        const SizedBox(height: Space.lg),
+        Panel(
+          padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.sm, Space.sm),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Advance not used', style: context.tt.titleMedium),
+            const SizedBox(height: Space.xs),
+            for (final t in advances) _advanceRow(s, t),
+          ]),
+        ),
       ],
       if (invoices.isNotEmpty) ...[
         const SizedBox(height: Space.lg),
@@ -325,6 +337,16 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
     );
   }
 
+  /// A payment with money left on it; opens it to put the rest on invoices.
+  Widget _advanceRow(BooksSnapshot s, Txn t) => PhoneListRow(
+        key: ValueKey('advance-${t.id}'),
+        divider: false,
+        title: '${typeOf(t).shortLabel} ${docNumber(t)}'.trim(),
+        subtitle: dateFmt(t.date),
+        amount: inr(s.settled.free[t.id] ?? 0),
+        onTap: () => openTxn(context, t),
+      );
+
   Widget _setOffButton(Party p, BooksSnapshot s, double amount) => OutlinedButton.icon(
         key: const Key('party-set-off'),
         style: OutlinedButton.styleFrom(minimumSize: const Size(0, kTapTarget)),
@@ -358,6 +380,7 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
   ) {
     final isSupplier = p.partyType == 'supplier';
     final setOff = setOffAmount(s, invoices, bills);
+    final advances = [for (final t in s.txns) if (t.partyId == p.id && s.settled.free.containsKey(t.id)) t];
     final openCount = bal >= 0 ? invoices.length : bills.length;
     final color = balanceColor(context, bal);
     final label = bal > 0.009
@@ -561,6 +584,8 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
                 padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.sm),
                 child: _setOffButton(p, s, setOff),
               ),
+            if (advances.isNotEmpty)
+              FormSection(title: 'Advance not used', children: [for (final t in advances) _advanceRow(s, t)]),
             if (invoices.isNotEmpty) dues('Unpaid invoices', invoices),
             if (bills.isNotEmpty) dues('Unpaid bills', bills),
             FormSection(

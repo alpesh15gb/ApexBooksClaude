@@ -32,10 +32,11 @@ import 'txn_form_screen.dart' show formTitle;
 /// On a phone the same form is a single column: the party as a tile, the
 /// amount with quick "full due" chips, receipt number and date, where the
 /// money went and how, then "Settle invoices": the open invoices oldest
-/// first, each with a switch to pay it in full.
+/// first, each with a tick to pay it in full and a box for the amount.
 ///
-/// What the user picks is saved with the payment and settles first; the rest
-/// of the money goes to the oldest dues.
+/// The money goes to the oldest dues until the user says otherwise. The
+/// split shown is saved with the payment, so an invoice entered later with an
+/// older date doesn't take it over.
 class PaymentFormScreen extends ConsumerStatefulWidget {
   const PaymentFormScreen({super.key, required this.type, this.editId, this.partyId, this.amount, this.note, this.docId});
 
@@ -86,16 +87,21 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
   String _mode = 'Cash';
   final _discount = TextEditingController();
 
-  /// What the user picked to settle, by document id (null is the opening
-  /// balance), in the order picked.
+  /// What the user chose to settle, by document id (null is the opening
+  /// balance), in the order chosen. 0 leaves one out. The rest of the money
+  /// goes to the oldest of the others.
   final _picks = <int?, double>{};
 
   /// Links of the payment being edited to documents that aren't open now,
   /// e.g. a cancelled invoice. Kept as they are.
   final _otherLinks = <SettleLink>[];
 
-  /// The amount was typed, so picking an invoice doesn't lower it.
-  bool _typed = false;
+  /// The money as typed, so choosing invoices never lowers it. Null while the
+  /// amount follows what is chosen.
+  double? _typed;
+
+  /// What a quick amount asked to settle; a discount comes off the money.
+  double? _target;
   ({BooksSnapshot books, int partyId, List<_DueLine> lines})? _linesCache;
   double _originalAmount = 0;
   int? _originalPartyId;
@@ -143,7 +149,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
       _date = t.date;
       _amount.text = numInput(cashAmount(t));
       if (t.discount > 0) _discount.text = numInput(t.discount);
-      _typed = true;
+      _typed = _value;
       _originalAmount = t.total;
       _originalPartyId = t.partyId;
       _ref.text = t.refNo;
@@ -151,20 +157,31 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
       _accountId = t.accountId ?? _accountId;
       _mode = t.paymentMode;
       final s = await ref.read(snapshotProvider.future);
-      final open = {for (final l in _openLines(s)) l.id};
-      for (final l in await repo.settlements()) {
-        if (l.sourceId != widget.editId) continue;
-        if (open.contains(l.docId)) {
+      final lines = _openLines(s);
+      final saved = [for (final l in s.settlements) if (l.sourceId == widget.editId) l];
+      // What it settles now, whether it was chosen or not.
+      for (final l in isActive(t) ? s.settles(t.id) : const <SettledLink>[]) {
+        if (lines.any((x) => x.id == l.docId)) {
           _picks[l.docId] = round2((_picks[l.docId] ?? 0) + l.amount);
-        } else {
-          _otherLinks.add((docId: l.docId, amount: l.amount));
         }
       }
+      if (saved.any(isHold)) {
+        for (final l in lines) {
+          _picks.putIfAbsent(l.id, () => 0);
+        }
+      }
+      _otherLinks.addAll([
+        for (final l in saved)
+          if (l.docId != null && !lines.any((x) => x.id == l.docId)) (docId: l.docId, amount: l.amount),
+      ]);
     } else {
       _partyId = widget.partyId;
       _prefix = prefs.prefixFor(type);
       _number = await repo.nextNumber(type, prefix: _prefix);
-      if (widget.amount != null) _amount.text = numInput(round2(widget.amount!));
+      if (widget.amount != null) {
+        _target = round2(widget.amount!);
+        _amount.text = numInput(_target!);
+      }
       if (widget.note != null) _notes.text = widget.note!;
       // Smart default: the mode and account of the last payment of this kind.
       final s = await ref.read(snapshotProvider.future);
@@ -199,14 +216,46 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
   /// Sets the money received for settling [v], the rest being the discount.
   void _setSettled(double v) {
     final cash = round2(v - _discountValue);
-    _amount.text = cash > 0 ? numInput(cash) : '';
+    if (cash != _value) _amount.text = cash > 0 ? numInput(cash) : '';
+  }
+
+  /// Brings the amount in line with what is chosen: never below what was
+  /// typed, and enough for every choice.
+  void _syncAmount() {
+    final picked = round2(_picks.values.fold(0, (a, v) => a + v));
+    if (_typed case final typed?) {
+      final given = round2(typed + _discountValue);
+      _setSettled(picked > given ? picked : given);
+    } else if (_picks.isNotEmpty) {
+      _setSettled(picked);
+      if (picked <= 0.009) _picks.clear();
+    } else if (_target case final target?) {
+      _setSettled(target);
+    }
   }
 
   /// Pays [v] in all, oldest first.
   void _payOldest(double v) => setState(() {
         _picks.clear();
-        _typed = false;
+        _typed = null;
+        _target = v;
         _setSettled(v);
+      });
+
+  void _amountTyped() => setState(() => _typed = _value);
+
+  /// Puts all the money on the oldest dues again.
+  void _oldestFirst() => setState(() {
+        _typed = _value;
+        _picks.clear();
+      });
+
+  /// Puts nothing on any invoice; the money stays with the party.
+  void _keepAsAdvance(List<_DueLine> lines) => setState(() {
+        _typed = _value;
+        _picks
+          ..clear()
+          ..addAll({for (final l in lines) l.id: 0});
       });
 
   AllocationPlan _plan(List<_DueLine> lines) => allocateOldestFirst(
@@ -218,38 +267,39 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
         },
       );
 
-  /// Pays line [i] in full, or leaves it out. The amount follows the picks
-  /// unless a larger one was typed.
-  void _pick(List<_DueLine> lines, int i, bool on) {
+  /// Puts [amount] on line [i], or as much of it as is due.
+  void _put(List<_DueLine> lines, int i, double amount) {
     final plan = _plan(lines);
+    final v = amount < 0 ? 0.0 : (amount > lines[i].due ? lines[i].due : round2(amount));
     setState(() {
-      if (on) {
-        _picks[lines[i].id] = lines[i].due;
-      } else {
-        _picks.clear();
-        for (var j = 0; j < lines.length; j++) {
-          if (j != i && plan.rows[j].applied > 0.009) _picks[lines[j].id] = plan.rows[j].applied;
-        }
-        _typed = false;
+      // Without a typed amount the money is the sum of the lines, so a change
+      // here must not move what the others have.
+      for (var j = 0; j < lines.length; j++) {
+        final now = plan.rows[j].applied, id = lines[j].id;
+        // An amount typed since may not reach all that was chosen before.
+        if (_typed == null ? now > 0.009 : (_picks[id] ?? 0) > now) _picks[id] = now;
       }
-      final picked = round2(_picks.values.fold(0, (a, v) => a + v));
-      if (!_typed || picked > _settled) _setSettled(picked);
+      _picks[lines[i].id] = v;
+      _syncAmount();
     });
   }
 
+  /// Pays line [i] in full, or leaves it out.
+  void _pick(List<_DueLine> lines, int i, bool on) => _put(lines, i, on ? lines[i].due : 0);
+
   void _discountChanged() => setState(() {
-        if (!_typed && _picks.isNotEmpty) _setSettled(_picks.values.fold(0, (a, v) => a + v));
+        if (_typed == null) _syncAmount();
       });
 
-  /// The picks as they are saved, no more than the money covers.
+  /// The split as shown, so it stays that way. When dues are left open on
+  /// purpose, an extra link keeps the rest as an advance.
   List<SettleLink> _links(List<_DueLine> lines) {
     final plan = _plan(lines);
     return [
+      for (var i = 0; i < lines.length; i++)
+        if (plan.rows[i].applied > 0.009) (docId: lines[i].id, amount: plan.rows[i].applied),
       ..._otherLinks,
-      for (final e in _picks.entries)
-        if (lines.indexWhere((l) => l.id == e.key) case final i when i >= 0)
-          if (plan.rows[i].applied > 0.009)
-            (docId: e.key, amount: e.value < plan.rows[i].applied ? e.value : plan.rows[i].applied),
+      if (plan.holds) (docId: null, amount: 0),
     ];
   }
 
@@ -428,7 +478,8 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
         _amount.clear();
         _discount.clear();
         _picks.clear();
-        _typed = false;
+        _typed = null;
+        _target = null;
         _ref.clear();
         _notes.clear();
         _baseline = _signature();
@@ -457,28 +508,27 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
     if (party == null) return const [];
     final cached = _linesCache;
     if (cached != null && identical(cached.books, s) && cached.partyId == party.id) return cached.lines;
-    final settled = !_editing
-        ? s.settled
-        : settleBooks([party], [
-            for (final t in s.txns)
-              if (t.partyId == party.id && t.id != widget.editId) t,
-          ], [
-            for (final l in s.settlements)
-              if (l.sourceId != widget.editId) l,
-          ]);
+    // What the payment being edited settles now counts as open.
+    final own = <int?, double>{};
+    if (_editing && party.id == _originalPartyId) {
+      for (final l in s.settles(widget.editId!)) {
+        own[l.docId] = (own[l.docId] ?? 0) + l.amount;
+      }
+    }
+    double due(Txn t) => round2(s.dueOf(t) + (own[t.id] ?? 0));
     final types = _in ? {TxnType.saleInvoice.name} : {TxnType.purchaseBill.name, TxnType.expense.name};
     final docs = s.txns
-        .where((t) => t.partyId == party.id && types.contains(t.type) && (settled.docs[t.id] ?? 0) > 0.009)
+        .where((t) => t.partyId == party.id && types.contains(t.type) && due(t) > 0.009)
         .toList()
       ..sort((a, b) {
         final c = a.date.compareTo(b.date);
         return c != 0 ? c : a.id.compareTo(b.id);
       });
-    final opening = (settled.opening[party.id] ?? 0) * (_in ? 1 : -1);
+    final opening = round2((s.settled.opening[party.id] ?? 0) * (_in ? 1 : -1) + (own[null] ?? 0));
     final lines = [
       if (opening > 0.009) _DueLine('Opening balance', party.openingDate, opening, null),
       for (final t in docs)
-        _DueLine(docNumber(t).isNotEmpty ? docNumber(t) : typeOf(t).shortLabel, t.date, settled.docs[t.id]!, t),
+        _DueLine(docNumber(t).isNotEmpty ? docNumber(t) : typeOf(t).shortLabel, t.date, due(t), t),
     ];
     _linesCache = (books: s, partyId: party.id, lines: lines);
     return lines;
@@ -649,7 +699,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
             style: context.tt.titleLarge?.copyWith(
                 fontWeight: FontWeight.w800, fontFeatures: tabular, color: _value > 0 ? color : null),
             decoration: metaDecoration(context, hint: '0'),
-            onChanged: (_) => setState(() => _typed = true),
+            onChanged: (_) => _amountTyped(),
             onSubmitted: (_) => _save(s),
           ),
         ),
@@ -761,13 +811,15 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
         if (plan.cleared > 0) Badge2('${plan.cleared} cleared', color: AppColors.positive, icon: Icons.check_rounded),
       ]),
       const SizedBox(height: 2),
-      Text('The oldest are settled first. To settle others, choose Pay in full.', style: context.tt.bodySmall),
+      Text('The oldest are settled first. Type an amount to change how much goes to each.', style: context.tt.bodySmall),
       const SizedBox(height: Space.sm),
       for (var i = 0; i < lines.length; i++)
         _AllocationRow(
+          index: i,
           line: lines[i],
           allocation: plan.rows[i],
           onChanged: (v) => _pick(lines, i, v),
+          onAmount: (v) => _put(lines, i, v),
         ),
       if (plan.advance > 0.009)
         Padding(
@@ -776,11 +828,39 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
             const Icon(Icons.savings_outlined, size: 18, color: AppColors.accent),
             const SizedBox(width: Space.sm),
             Expanded(
-              child: Text('${inr(plan.advance)} stays as an advance',
+              child: Text(_advanceText(plan),
                   style: context.tt.bodyMedium?.copyWith(color: AppColors.accent, fontWeight: FontWeight.w600)),
             ),
           ]),
         ),
+      if (_splitActions(lines, plan) case final actions?)
+        Padding(padding: const EdgeInsets.only(top: Space.sm), child: actions),
+    ]);
+  }
+
+  /// What happens to the money no invoice gets.
+  String _advanceText(AllocationPlan plan) => plan.holds
+      ? '${inr(plan.advance)} stays as an advance. Put it on an ${_in ? 'invoice' : 'bill'} whenever you like.'
+      : '${inr(plan.advance)} stays as an advance and goes to the next ${_in ? 'invoice' : 'bill'}.';
+
+  /// Shortcuts to put all the money on the oldest dues, or on none.
+  Widget? _splitActions(List<_DueLine> lines, AllocationPlan plan) {
+    if (_settled <= 0.009) return null;
+    final advance = plan.rows.any((r) => r.applied > 0.009), oldest = plan.holds;
+    if (!advance && !oldest) return null;
+    return Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
+      if (oldest)
+        QuickChip(
+            key: const Key('settle-oldest'),
+            label: 'Settle the oldest first',
+            icon: Icons.history_rounded,
+            onTap: _oldestFirst),
+      if (advance)
+        QuickChip(
+            key: const Key('settle-none'),
+            label: 'Keep all as advance',
+            icon: Icons.savings_outlined,
+            onTap: () => _keepAsAdvance(lines)),
     ]);
   }
 
@@ -906,7 +986,7 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
             autofocus: party != null && widget.amount == null && !_editing,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             inputFormatters: amountFormatters,
-            onChanged: (_) => setState(() => _typed = true),
+            onChanged: (_) => _amountTyped(),
           ),
           PhoneTextField(
             label: _in ? 'Discount you gave' : 'Discount you got',
@@ -999,17 +1079,28 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(kPhonePad, Space.sm, kPhonePad, 0),
-                child: Text('The oldest are settled first. Turn one on to pay it in full.',
+                child: Text('The oldest are settled first. Tick one to pay it in full, or type how much goes to it.',
                     style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
               ),
               for (var i = 0; i < lines.length; i++)
-                SwitchTile(
+                _PhoneAllocationRow(
                   key: ValueKey('settle-row-$i'),
-                  switchKey: ValueKey('settle-$i'),
-                  title: '${lines[i].label} · ${inr(lines[i].due)}',
-                  subtitle: _settleStatus(lines[i], plan.rows[i]),
-                  value: plan.rows[i].clears && plan.rows[i].applied > 0.009,
+                  index: i,
+                  line: lines[i],
+                  allocation: plan.rows[i],
                   onChanged: (v) => _pick(lines, i, v),
+                  onAmount: (v) => _put(lines, i, v),
+                ),
+              if (plan.advance > 0.009)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(kPhonePad, Space.md, kPhonePad, Space.sm),
+                  child: Text(_advanceText(plan),
+                      style: context.tt.bodyMedium?.copyWith(color: AppColors.accent, fontWeight: FontWeight.w600)),
+                ),
+              if (_splitActions(lines, plan) case final actions?)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(kPhonePad, Space.sm, kPhonePad, Space.md),
+                  child: Align(alignment: Alignment.centerLeft, child: actions),
                 ),
             ],
           ),
@@ -1035,20 +1126,161 @@ class _PaymentFormScreenState extends ConsumerState<PaymentFormScreen> {
       ],
     );
   }
+}
 
-  String _settleStatus(_DueLine line, Allocation a) {
-    final when = dateFmt(line.date);
-    if (a.applied <= 0.009) return '$when · Not covered';
-    if (a.clears) return '$when · Cleared';
-    return '$when · ${inr(a.applied)} of ${inr(a.due)}, ${inr(a.remaining)} left';
+/// The amount of the payment that goes to one invoice. Follows [value]
+/// except while it is being typed in.
+class _SplitField extends StatefulWidget {
+  const _SplitField({required this.index, required this.label, required this.due, required this.value, required this.onChanged});
+  final int index;
+  final double due;
+
+  /// What the amount is for, read out by screen readers.
+  final String label;
+  final double value;
+  final ValueChanged<double> onChanged;
+
+  @override
+  State<_SplitField> createState() => _SplitFieldState();
+}
+
+class _SplitFieldState extends State<_SplitField> {
+  late final _text = TextEditingController(text: _shown);
+  late final _focus = FocusNode()..addListener(_focusChanged);
+
+  String get _shown => widget.value > 0.009 ? numInput(widget.value) : '';
+
+  void _focusChanged() {
+    if (_focus.hasFocus) {
+      _text.selection = TextSelection(baseOffset: 0, extentOffset: _text.text.length);
+    } else {
+      _follow();
+    }
+  }
+
+  void _follow() {
+    if (_text.text != _shown) _text.text = _shown;
+  }
+
+  @override
+  void didUpdateWidget(_SplitField old) {
+    super.didUpdateWidget(old);
+    // While typing it stays as typed, unless a tick or shortcut changed it.
+    final typed = parseAmount(_text.text), most = widget.due;
+    if (!_focus.hasFocus || ((typed > most ? most : typed) - widget.value).abs() > 0.009) _follow();
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: widget.label,
+        child: TextField(
+          key: ValueKey('settle-amount-${widget.index}'),
+          controller: _text,
+          focusNode: _focus,
+          textAlign: TextAlign.right,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          textInputAction: TextInputAction.done,
+          inputFormatters: amountFormatters,
+          style: context.tt.bodyLarge?.copyWith(fontWeight: FontWeight.w700, fontFeatures: tabular),
+          decoration: InputDecoration(
+            isDense: true,
+            prefixText: '₹ ',
+            hintText: '0',
+            contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 14),
+          ),
+          onChanged: (v) => widget.onChanged(parseAmount(v)),
+        ),
+      );
+}
+
+/// One open invoice on a phone: a tick to pay it in full and the amount that
+/// goes to it.
+class _PhoneAllocationRow extends StatelessWidget {
+  const _PhoneAllocationRow({
+    super.key,
+    required this.index,
+    required this.line,
+    required this.allocation,
+    required this.onChanged,
+    required this.onAmount,
+  });
+  final int index;
+  final _DueLine line;
+  final Allocation allocation;
+  final ValueChanged<bool> onChanged;
+  final ValueChanged<double> onAmount;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = allocation;
+    final covered = a.applied > 0.009;
+    final paid = a.clears && covered;
+    final muted = context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 6, kPhonePad, 6),
+      child: Row(children: [
+        Checkbox(
+          key: ValueKey('settle-$index'),
+          tristate: true,
+          value: paid ? true : (covered ? null : false),
+          onChanged: (_) => onChanged(!paid),
+          semanticLabel: 'Pay ${line.label} in full',
+        ),
+        Expanded(
+          child: InkWell(
+            onTap: () => onChanged(!paid),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: kTapTarget),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(line.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.tt.bodyLarge?.copyWith(fontSize: 15, fontWeight: FontWeight.w600)),
+                  Text('${inr(line.due)} due', style: muted),
+                  Text(covered && !paid ? '${inr(a.remaining)} left' : dateFmt(line.date),
+                      style: covered && !paid
+                          ? muted?.copyWith(color: AppColors.warning, fontWeight: FontWeight.w700)
+                          : muted),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: Space.sm),
+        SizedBox(
+          width: 124,
+          child: _SplitField(
+              index: index, label: 'Amount for ${line.label}', due: a.due, value: a.applied, onChanged: onAmount),
+        ),
+      ]),
+    );
   }
 }
 
 class _AllocationRow extends StatelessWidget {
-  const _AllocationRow({required this.line, required this.allocation, required this.onChanged});
+  const _AllocationRow({
+    required this.index,
+    required this.line,
+    required this.allocation,
+    required this.onChanged,
+    required this.onAmount,
+  });
+  final int index;
   final _DueLine line;
   final Allocation allocation;
   final ValueChanged<bool> onChanged;
+  final ValueChanged<double> onAmount;
 
   @override
   Widget build(BuildContext context) {
@@ -1092,6 +1324,12 @@ class _AllocationRow extends StatelessWidget {
           ]),
         ])),
         const SizedBox(width: Space.md),
+        SizedBox(
+          width: 140,
+          child: _SplitField(
+              index: index, label: 'Amount for ${line.label}', due: a.due, value: a.applied, onChanged: onAmount),
+        ),
+        const SizedBox(width: Space.sm),
         SizedBox(
           width: 124,
           child: OutlinedButton(

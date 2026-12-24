@@ -286,14 +286,6 @@ class _Detail extends ConsumerWidget {
             const SizedBox(height: Space.lg),
           ],
           if (t.notes.isNotEmpty || t.terms.isNotEmpty) _NotesPanel(txn: t),
-          if (type.isPayment && t.partyId != null)
-            Padding(
-              padding: const EdgeInsets.only(top: Space.sm),
-              child: Text(
-                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first, unless you choose others.',
-                style: context.tt.bodySmall,
-              ),
-            ),
         ];
         if (two) {
           return SingleChildScrollView(
@@ -1000,14 +992,6 @@ class _PhoneDetail extends ConsumerWidget {
                   ),
                 if (t.terms.isNotEmpty) Text(t.terms, style: context.tt.bodySmall),
               ],
-            ),
-          if (type.isPayment && t.partyId != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: kPhonePad),
-              child: Text(
-                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first, unless you choose others.',
-                style: context.tt.bodySmall,
-              ),
             ),
         ],
       ),
