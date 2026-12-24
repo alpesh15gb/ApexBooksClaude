@@ -94,8 +94,15 @@ flutter build web --release
 ```
 
 The Android app ID is `com.apexbooks.app`; the other platforms use `in.apexbooks.apexbooks`.
-The Android release build is signed with the debug key until you add your own keystore in
-`android/app/build.gradle.kts`. Use your own key before publishing to the Play Store.
+
+The Android release build is signed with the debug key until you give it your own. Keep one key and
+back it up: Android only installs an update signed with the same key as the app on the phone.
+
+- On your computer, make `android/key.properties` (never committed) with `storeFile`,
+  `storePassword`, `keyAlias` and `keyPassword`.
+- On GitHub, add four repository secrets: `ANDROID_KEYSTORE_BASE64` (the keystore file as base64),
+  `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. The build number is
+  the run number, so each build installs over the one before.
 
 ### Builds on GitHub
 
