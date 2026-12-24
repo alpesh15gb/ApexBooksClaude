@@ -119,46 +119,51 @@ class _ItemImportScreenState extends ConsumerState<ItemImportScreen> {
         ),
       ),
       slivers: [
-        SliverList.list(children: [
-          _columnsPanel(context, rows),
-          const SizedBox(height: Space.lg),
-          if (!_columns.containsKey(ItemColumn.name))
-            Text('Choose the column that holds the item name to go on.', style: context.tt.bodyMedium)
-          else ...[
-            Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
-              Badge2('${fresh.length} new', color: AppColors.positive),
-              if (known.isNotEmpty) Badge2('${known.length} already in your items', color: AppColors.sky),
-              if (bad.isNotEmpty) Badge2('${bad.length} with a mistake', color: AppColors.negative),
-            ]),
-            if (known.isNotEmpty) ...[
-              const SizedBox(height: Space.lg),
-              Text('Items you already have', style: context.tt.titleSmall),
-              const SizedBox(height: Space.sm),
-              SegmentedButton<bool>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: false, label: Text('Skip')),
-                  ButtonSegment(value: true, label: Text('Update')),
-                ],
-                selected: {_update},
-                onSelectionChanged: (s) => setState(() => _update = s.first),
-              ),
-              const SizedBox(height: Space.xs),
-              Text(
-                  _update
-                      ? 'Prices and details change to the file\'s. Empty cells, stock and past profit stay as they are.'
-                      : 'They stay as they are.',
-                  style: context.tt.bodySmall),
-            ],
-            if (bad.isNotEmpty) ...[
-              const SizedBox(height: Space.lg),
-              Text('Rows with a mistake are left out. Correct them in the file and import it again to add them.',
-                  style: context.tt.bodyMedium),
-            ],
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+          sliver: SliverMainAxisGroup(slivers: [
+          SliverList.list(children: [
+            _columnsPanel(context, rows),
             const SizedBox(height: Space.lg),
-          ],
-        ]),
-        SliverList.builder(itemCount: shown.length, itemBuilder: (c, i) => _row(c, shown[i])),
+            if (!_columns.containsKey(ItemColumn.name))
+              Text('Choose the column that holds the item name to go on.', style: context.tt.bodyMedium)
+            else ...[
+              Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
+                Badge2('${fresh.length} new', color: AppColors.positive),
+                if (known.isNotEmpty) Badge2('${known.length} already in your items', color: AppColors.sky),
+                if (bad.isNotEmpty) Badge2('${bad.length} with a mistake', color: AppColors.negative),
+              ]),
+              if (known.isNotEmpty) ...[
+                const SizedBox(height: Space.lg),
+                Text('Items you already have', style: context.tt.titleSmall),
+                const SizedBox(height: Space.sm),
+                SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Skip')),
+                    ButtonSegment(value: true, label: Text('Update')),
+                  ],
+                  selected: {_update},
+                  onSelectionChanged: (s) => setState(() => _update = s.first),
+                ),
+                const SizedBox(height: Space.xs),
+                Text(
+                    _update
+                        ? 'Prices and details change to the file\'s. Empty cells, stock and past profit stay as they are.'
+                        : 'They stay as they are.',
+                    style: context.tt.bodySmall),
+              ],
+              if (bad.isNotEmpty) ...[
+                const SizedBox(height: Space.lg),
+                Text('Rows with a mistake are left out. Correct them in the file and import it again to add them.',
+                    style: context.tt.bodyMedium),
+              ],
+              const SizedBox(height: Space.lg),
+            ],
+          ]),
+          SliverList.builder(itemCount: shown.length, itemBuilder: (c, i) => _row(c, shown[i])),
+          ]),
+        ),
       ],
     );
   }

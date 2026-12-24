@@ -119,98 +119,103 @@ class _BulkPriceScreenState extends ConsumerState<BulkPriceScreen> {
         ]),
       ),
       slivers: [
-        SliverList.list(children: [
-          const SizedBox(height: Space.sm),
-          Panel(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              _choice('Sale price', 'Purchase price', !_purchase, (v) => _purchase = !v),
-              const SizedBox(height: Space.sm),
-              _choice('Increase', 'Decrease', _raise, (v) => _raise = v),
-              const SizedBox(height: Space.md),
-              Row(children: [
-                Expanded(
-                  child: TextField(
-                    key: const Key('bulk-by'),
-                    controller: _by,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: amountFormatters,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(labelText: 'By how much'),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+          sliver: SliverMainAxisGroup(slivers: [
+          SliverList.list(children: [
+            const SizedBox(height: Space.sm),
+            Panel(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                _choice('Sale price', 'Purchase price', !_purchase, (v) => _purchase = !v),
+                const SizedBox(height: Space.sm),
+                _choice('Increase', 'Decrease', _raise, (v) => _raise = v),
+                const SizedBox(height: Space.md),
+                Row(children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('bulk-by'),
+                      controller: _by,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: amountFormatters,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(labelText: 'By how much'),
+                    ),
+                  ),
+                  const SizedBox(width: Space.md),
+                  _choice('%', '₹', _percent, (v) => _percent = v),
+                ]),
+                Material(type: MaterialType.transparency, child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Round to whole rupees'),
+                  value: _whole,
+                  onChanged: (v) => setState(() => _whole = v),
+                )),
+                if (_purchase)
+                  Text('Profit on past sales stays as it was.', style: context.tt.bodySmall),
+              ]),
+            ),
+            const SizedBox(height: Space.md),
+            SearchPill(hint: 'Search name or code', onChanged: (v) => setState(() => _q = v)),
+            if (categories.isNotEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: Space.sm),
+                  child: FilterDropdownButton<String>(
+                    key: const Key('bulk-category'),
+                    title: 'Category',
+                    value: category ?? '',
+                    onChanged: (c) => setState(() => _category = c.isEmpty ? null : c),
+                    options: [
+                      const ChoiceOption('', 'All categories'),
+                      for (final c in categories) ChoiceOption(c, c),
+                    ],
                   ),
                 ),
-                const SizedBox(width: Space.md),
-                _choice('%', '₹', _percent, (v) => _percent = v),
-              ]),
-              Material(type: MaterialType.transparency, child: SwitchListTile(
+              ),
+            if (list.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(Space.xl),
+                child: Text('No items with a $what price here.', textAlign: TextAlign.center),
+              )
+            else
+              CheckboxListTile(
+                key: const Key('bulk-all'),
+                controlAffinity: ListTileControlAffinity.leading,
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Round to whole rupees'),
-                value: _whole,
-                onChanged: (v) => setState(() => _whole = v),
-              )),
-              if (_purchase)
-                Text('Profit on past sales stays as it was.', style: context.tt.bodySmall),
-            ]),
-          ),
-          const SizedBox(height: Space.md),
-          SearchPill(hint: 'Search name or code', onChanged: (v) => setState(() => _q = v)),
-          if (categories.isNotEmpty)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.only(top: Space.sm),
-                child: FilterDropdownButton<String>(
-                  key: const Key('bulk-category'),
-                  title: 'Category',
-                  value: category ?? '',
-                  onChanged: (c) => setState(() => _category = c.isEmpty ? null : c),
-                  options: [
-                    const ChoiceOption('', 'All categories'),
-                    for (final c in categories) ChoiceOption(c, c),
-                  ],
+                value: allPicked,
+                title: Text('All ${list.length} shown'),
+                subtitle: picked.isEmpty ? null : Text('${picked.length} ticked'),
+                onChanged: (_) => setState(() {
+                  final ids = list.map((i) => i.id);
+                  allPicked ? _picked.removeAll(ids) : _picked.addAll(ids);
+                }),
+              ),
+          ]),
+          SliverList.builder(
+            itemCount: list.length,
+            itemBuilder: (context, n) {
+              final i = list[n];
+              final on = _picked.contains(i.id);
+              final now = _new(i);
+              return CheckboxListTile(
+                key: Key('bulk-${i.id}'),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+                value: on,
+                title: Text(i.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+                subtitle: Text(
+                  on && now != _old(i) ? '${inr(_old(i))} to ${inr(now)}' : inr(_old(i)),
+                  style: !on || now == _old(i)
+                      ? null
+                      : TextStyle(
+                          fontWeight: FontWeight.w700, color: now <= 0 ? AppColors.negative : context.cs.primary),
                 ),
-              ),
-            ),
-          if (list.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(Space.xl),
-              child: Text('No items with a $what price here.', textAlign: TextAlign.center),
-            )
-          else
-            CheckboxListTile(
-              key: const Key('bulk-all'),
-              controlAffinity: ListTileControlAffinity.leading,
-              contentPadding: EdgeInsets.zero,
-              value: allPicked,
-              title: Text('All ${list.length} shown'),
-              subtitle: picked.isEmpty ? null : Text('${picked.length} ticked'),
-              onChanged: (_) => setState(() {
-                final ids = list.map((i) => i.id);
-                allPicked ? _picked.removeAll(ids) : _picked.addAll(ids);
-              }),
-            ),
-        ]),
-        SliverList.builder(
-          itemCount: list.length,
-          itemBuilder: (context, n) {
-            final i = list[n];
-            final on = _picked.contains(i.id);
-            final now = _new(i);
-            return CheckboxListTile(
-              key: Key('bulk-${i.id}'),
-              controlAffinity: ListTileControlAffinity.leading,
-              contentPadding: EdgeInsets.zero,
-              value: on,
-              title: Text(i.name, maxLines: 2, overflow: TextOverflow.ellipsis),
-              subtitle: Text(
-                on && now != _old(i) ? '${inr(_old(i))} to ${inr(now)}' : inr(_old(i)),
-                style: !on || now == _old(i)
-                    ? null
-                    : TextStyle(
-                        fontWeight: FontWeight.w700, color: now <= 0 ? AppColors.negative : context.cs.primary),
-              ),
-              onChanged: (_) => setState(() => on ? _picked.remove(i.id) : _picked.add(i.id)),
-            );
-          },
+                onChanged: (_) => setState(() => on ? _picked.remove(i.id) : _picked.add(i.id)),
+              );
+            },
+          ),
+          ]),
         ),
       ],
     );
