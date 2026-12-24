@@ -261,6 +261,45 @@ func TestSnapshotsAndVersions(t *testing.T) {
 	}
 }
 
+func TestOldAppCannotReplaceNewerFormat(t *testing.T) {
+	h := newHarness(t, nil)
+	tok := h.signup("owner@example.com", "password123")
+	id := h.newCompany(tok, "Shree Traders")
+	put := func(query, body string) resp {
+		return h.do("PUT", "/api/companies/"+id+"/snapshot?"+query, tok, []byte(body))
+	}
+	// Apps that send no format work until a newer app has uploaded.
+	if r := put("base=0", "old app"); r.status != 200 || r.json(t)["company"].(map[string]any)["format"].(float64) != 1 {
+		t.Fatalf("first upload: %d %s", r.status, r.body)
+	}
+	if r := put("base=1&format=2", "new app"); r.status != 200 || r.json(t)["company"].(map[string]any)["format"].(float64) != 2 {
+		t.Fatalf("newer app: %d %s", r.status, r.body)
+	}
+	for _, q := range []string{"base=2", "base=2&format=1", "base=1", "base=2&force=1", "base=2&format=nonsense"} {
+		r := put(q, "old app again")
+		if r.status != http.StatusConflict || r.json(t)["error"] != "update_app" {
+			t.Fatalf("%s: want 409 update_app, got %d %s", q, r.status, r.body)
+		}
+	}
+	if r := h.do("GET", "/api/companies/"+id+"/snapshot", tok, nil); string(r.body) != "new app" || r.header.Get("X-Version") != "2" {
+		t.Fatalf("refused uploads must not change the books: %q v%s", r.body, r.header.Get("X-Version"))
+	}
+	if r := put("base=2&format=2", "new app again"); r.status != 200 {
+		t.Fatalf("same format: %d %s", r.status, r.body)
+	}
+	// The old app's copy can still be parked, marked with its own format.
+	if r := h.do("POST", "/api/companies/"+id+"/conflict-copy", tok, []byte("mine")); r.status != 200 {
+		t.Fatalf("conflict copy: %d %s", r.status, r.body)
+	}
+	hist := h.do("GET", "/api/companies/"+id+"/history", tok, nil).json(t)["snapshots"].([]any)
+	if f := hist[0].(map[string]any)["format"].(float64); f != 1 {
+		t.Fatalf("conflict copy format: %v", f)
+	}
+	if f := hist[1].(map[string]any)["format"].(float64); f != 2 {
+		t.Fatalf("books format: %v", f)
+	}
+}
+
 func TestUploadTooBig(t *testing.T) {
 	h := newHarness(t, nil)
 	tok := h.signup("owner@example.com", "password123")
