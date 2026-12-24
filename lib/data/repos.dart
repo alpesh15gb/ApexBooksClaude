@@ -91,6 +91,34 @@ class ItemRepo {
         .write(TxnLinesCompanion(unitCost: Value(unitCostOf(old, registered: registered))));
   }
 
+  /// Saves several items at once, each as [save] does.
+  Future<void> saveAll(Iterable<ItemsCompanion> items) => db.transaction(() async {
+        for (final c in items) {
+          await save(c);
+        }
+      });
+
+  /// Shows or hides an item in lists and pickers.
+  Future<void> setActive(int id, bool active) => (db.update(db.items)..where((i) => i.id.equals(id)))
+      .write(ItemsCompanion(isActive: Value(active)));
+
+  /// Puts back an item [delete] removed, with its stock adjustments.
+  Future<void> undoDelete(Item item, List<StockAdjustment> adjustments) => db.transaction(() async {
+        await db.into(db.items).insertOnConflictUpdate(item);
+        await db.batch((b) => b.insertAllOnConflictUpdate(db.stockAdjustments, adjustments));
+      });
+
+  /// Whether the item is on any document or has stock adjustments.
+  Future<bool> hasHistory(int id) async =>
+      await (db.select(db.txnLines)
+                ..where((l) => l.itemId.equals(id))
+                ..limit(1))
+              .getSingleOrNull() !=
+          null ||
+      (await adjustments(id)).isNotEmpty;
+
+  /// Hides an item that is on a document, and removes one that isn't.
+  /// Returns true when the row was removed.
   Future<bool> delete(int id) async {
     final used = await (db.select(db.txnLines)
           ..where((l) => l.itemId.equals(id))
@@ -160,6 +188,23 @@ class TxnWithLines {
   final List<TxnLine> lines;
 
   TxnType get type => TxnType.parse(txn.type);
+}
+
+/// An item whose purchase price differs from what a bill charged for it.
+class PriceChange {
+  const PriceChange(this.item, this.price);
+  final Item item;
+
+  /// The bill's price, with or without GST as the item keeps it.
+  final double price;
+}
+
+/// The purchase price to keep on [i] so that one unit costs [cost], the
+/// reverse of [unitCostOf].
+double purchasePriceFor(Item i, double cost, {required bool registered}) {
+  final tax = 1 + i.taxRate / 100;
+  if (registered) return round2(i.purchasePriceInclTax ? cost * tax : cost);
+  return round2(i.purchasePriceInclTax ? cost : cost / tax);
 }
 
 class TxnRepo {
@@ -298,6 +343,7 @@ class TxnRepo {
             unitCost: l.itemId.present ? Value(costs[l.itemId.value]) : const Value.absent()));
       }
       final after = (await load(id))!;
+      await _fillPurchasePrices(after);
       if (before == null) {
         await _log(id, 'created', inr(after.txn.total));
       } else {
@@ -334,6 +380,80 @@ class TxnRepo {
     };
   }
 
+  /// Purchase price per item on a bill: the rate after the line discount,
+  /// with GST only when the shop can't claim it back. An item on several
+  /// lines gets the average. Free lines and lines in another unit are left
+  /// out.
+  Future<List<PriceChange>> _billPrices(TxnWithLines bill) async {
+    if (bill.type != TxnType.purchaseBill || !isActive(bill.txn)) return const [];
+    final cost = <int, double>{}, qty = <int, double>{};
+    final registered = (await SettingsRepo(db).business()).isGstRegistered;
+    final claims = registered && bill.txn.partyGstin.trim().isNotEmpty;
+    final ids = {for (final l in bill.lines) ?l.itemId};
+    final items = await (db.select(db.items)..where((i) => i.id.isIn(ids))).get();
+    final byId = {for (final i in items) i.id: i};
+    for (final l in bill.lines) {
+      final item = byId[l.itemId];
+      final value = claims ? l.taxable : l.total;
+      if (item == null || l.qty <= 0 || value <= 0) continue;
+      if (l.unit.trim().isNotEmpty && l.unit.trim().toLowerCase() != item.unit.trim().toLowerCase()) continue;
+      cost[item.id] = (cost[item.id] ?? 0) + value;
+      qty[item.id] = (qty[item.id] ?? 0) + l.qty;
+    }
+    return [
+      for (final e in cost.entries)
+        PriceChange(byId[e.key]!, purchasePriceFor(byId[e.key]!, e.value / qty[e.key]!, registered: registered)),
+    ];
+  }
+
+  /// An item without a purchase price takes it from its first bill.
+  Future<void> _fillPurchasePrices(TxnWithLines bill) async {
+    for (final c in await _billPrices(bill)) {
+      if (c.item.purchasePrice > 0 || c.price <= 0) continue;
+      await ItemRepo(db).save(ItemsCompanion(id: Value(c.item.id), purchasePrice: Value(c.price)));
+    }
+  }
+
+  /// Items whose purchase price differs from bill [id]. Empty for items
+  /// with a later bill, whose price is the newer one.
+  Future<List<PriceChange>> purchasePriceChanges(int id) async {
+    final bill = await load(id);
+    if (bill == null) return const [];
+    final out = <PriceChange>[];
+    for (final c in await _billPrices(bill)) {
+      if (c.price <= 0 || (c.price - c.item.purchasePrice).abs() < 0.0099) continue;
+      final later = await (db.selectOnly(db.txnLines)
+            ..join([innerJoin(db.txns, db.txns.id.equalsExp(db.txnLines.txnId), useColumns: false)])
+            ..addColumns([db.txnLines.id])
+            ..where(db.txnLines.itemId.equals(c.item.id) &
+                db.txns.type.equals(TxnType.purchaseBill.name) &
+                db.txns.status.equals('active') &
+                db.txns.date.isBiggerThanValue(bill.txn.date) &
+                db.txns.id.isNotValue(id))
+            ..limit(1))
+          .getSingleOrNull();
+      if (later == null) out.add(c);
+    }
+    return out;
+  }
+
+  /// A purchase bill from the same supplier with the same supplier bill
+  /// number, ignoring case and spaces, so a bill isn't entered twice.
+  Future<Txn?> sameSupplierBill(int partyId, String billNo, {int? except}) async {
+    String key(String s) => s.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+    final wanted = key(billNo);
+    if (wanted.isEmpty) return null;
+    final bills = await (db.select(db.txns)
+          ..where((t) =>
+              t.type.equals(TxnType.purchaseBill.name) &
+              t.partyId.equals(partyId) &
+              t.status.equals('active') &
+              t.refNo.isNotValue(''))
+          ..orderBy([(t) => OrderingTerm.desc(t.date)]))
+        .get();
+    return bills.where((t) => t.id != except && key(t.refNo) == wanted).firstOrNull;
+  }
+
   Future<void> _log(int id, String action, [String detail = '']) => db.into(db.txnHistory).insert(
       TxnHistoryCompanion.insert(txnId: id, at: DateTime.now(), action: action, detail: Value(detail), byUser: Value(user?.call() ?? '')));
 
@@ -343,14 +463,24 @@ class TxnRepo {
         ..orderBy([(h) => OrderingTerm.asc(h.at), (h) => OrderingTerm.asc(h.id)]))
       .get();
 
+  /// Cancels a document or makes it active again. An estimate or order
+  /// converted into it opens with the cancel and closes with the restore,
+  /// as in [delete] and [restore].
   Future<void> setStatus(int id, String status) => db.transaction(() async {
         await _setStatus(id, status);
+        if (status == 'cancelled') await _setSource(id, from: 'converted', to: 'active');
+        if (status == 'active') await _setSource(id, from: 'active', to: 'converted');
         await _log(id, status == 'active' ? 'restored' : status);
       });
 
   Future<void> _setStatus(int id, String status) =>
       (db.update(db.txns)..where((t) => t.id.equals(id)))
           .write(TxnsCompanion(status: Value(status), updatedAt: Value(DateTime.now())));
+
+  /// Reopens or closes the documents that were converted into [id].
+  Future<void> _setSource(int id, {required String from, required String to}) =>
+      (db.update(db.txns)..where((x) => x.linkedTxnId.equals(id) & x.status.equals(from)))
+          .write(TxnsCompanion(status: Value(to)));
 
   /// Moves a document to the recycle bin. It stops counting everywhere but
   /// keeps its lines and its number.
@@ -360,8 +490,7 @@ class TxnRepo {
         await _setStatus(id, '$deletedPrefix${t.status}');
         // An estimate or order converted into this one is open again. It
         // keeps the link, so restoring this document closes it again.
-        await (db.update(db.txns)..where((x) => x.linkedTxnId.equals(id) & x.status.equals('converted')))
-            .write(const TxnsCompanion(status: Value('active')));
+        await _setSource(id, from: 'converted', to: 'active');
         await _log(id, 'deleted');
       });
 
@@ -369,9 +498,10 @@ class TxnRepo {
   Future<void> restore(int id) => db.transaction(() async {
         final t = await (db.select(db.txns)..where((t) => t.id.equals(id))).getSingleOrNull();
         if (t == null || !isDeleted(t)) return;
-        await _setStatus(id, t.status.substring(deletedPrefix.length));
-        await (db.update(db.txns)..where((x) => x.linkedTxnId.equals(id) & x.status.equals('active')))
-            .write(const TxnsCompanion(status: Value('converted')));
+        final status = t.status.substring(deletedPrefix.length);
+        await _setStatus(id, status);
+        // One that was cancelled when deleted left its source open.
+        if (status != 'cancelled') await _setSource(id, from: 'active', to: 'converted');
         await _log(id, 'restored');
       });
 

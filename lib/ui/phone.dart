@@ -1300,7 +1300,7 @@ class QtyStepper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    height: 36,
+    height: kTapTarget,
     decoration: BoxDecoration(
       border: Border.all(color: context.line),
       borderRadius: BorderRadius.circular(Radii.pill),
@@ -1326,11 +1326,11 @@ class QtyStepper extends StatelessWidget {
     message: tip,
     child: InkResponse(
       onTap: onTap,
-      radius: 22,
+      radius: kTapTarget / 2,
       child: SizedBox(
-        width: 36,
-        height: 36,
-        child: Icon(icon, size: 18, color: onTap == null ? context.cs.outline : context.cs.primary),
+        width: kTapTarget,
+        height: kTapTarget,
+        child: Icon(icon, size: 20, color: onTap == null ? context.cs.outline : context.cs.primary),
       ),
     ),
   );

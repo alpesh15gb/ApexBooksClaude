@@ -10,13 +10,14 @@ import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../nav.dart';
 import 'bill_attachments.dart';
+import 'purchase_logic.dart';
 
 /// Status badge of a purchase-side document, or null when none applies.
 Widget? purchaseBadge(Txn t, double due) {
   final type = typeOf(t);
   if (t.status == 'cancelled') return const Badge2('Cancelled', color: AppColors.muted);
   if (t.status == 'converted') return const Badge2('Converted', color: AppColors.positive);
-  if (type == TxnType.purchaseBill) return StatusPill.pay(payStatus(t, due));
+  if (canBeOwed(t)) return StatusPill.pay(payStatus(t, due));
   if (type == TxnType.purchaseOrder) return const Badge2('Open', color: AppColors.accent);
   return null;
 }
@@ -49,16 +50,15 @@ class PurchaseRow extends ConsumerWidget {
     final type = typeOf(txn);
     final due = snapshot.dueOf(txn);
     final active = txn.status == 'active';
-    final isBill = type == TxnType.purchaseBill;
-    final canPay = isBill && active && due > 0.009 && txn.partyId != null;
-    final canAttach = isBill && BillAttachments.supported;
+    final canPay = canBeOwed(txn) && active && due > 0.009 && txn.partyId != null;
+    final canAttach = takesBill(txn) && BillAttachments.supported;
     final files = canAttach ? (ref.watch(billAttachmentsProvider(txn.id)).value?.length ?? 0) : 0;
     final number = docNumber(txn);
     final sub = [
       if (type == TxnType.expense && txn.partyName.isNotEmpty && txn.category.isNotEmpty) txn.category,
       if (number.isNotEmpty) number,
       if (txn.refNo.isNotEmpty && txn.number != 0) 'Bill ${txn.refNo}',
-      if (type == TxnType.expense || type == TxnType.paymentOut) txn.paymentMode,
+      if ((type == TxnType.expense || type == TxnType.paymentOut) && txn.paymentMode.isNotEmpty) txn.paymentMode,
     ].join(' · ');
     final badge = purchaseBadge(txn, due);
 
@@ -86,7 +86,7 @@ class PurchaseRow extends ConsumerWidget {
             color: active ? null : context.cs.onSurfaceVariant,
           ),
         ),
-        trailingSub: isBill && active && due > 0.009 && due < txn.total - 0.009
+        trailingSub: canBeOwed(txn) && active && due > 0.009 && due < txn.total - 0.009
             ? Text('Due ${inr(due)}', style: context.tt.bodySmall?.copyWith(color: AppColors.warning))
             : badge,
       ),

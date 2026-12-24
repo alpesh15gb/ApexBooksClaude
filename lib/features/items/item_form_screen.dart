@@ -36,6 +36,9 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
   late double _tax;
   late bool _saleIncl, _purchaseIncl;
   late bool _more;
+
+  /// The day the opening stock was counted.
+  late DateTime _openingDate;
   bool _saving = false;
 
   // Phone layout: the name error (it has no Form to validate) and whether
@@ -64,8 +67,9 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
     _sale = TextEditingController(text: n(i?.salePrice));
     _purchase = TextEditingController(text: n(i?.purchasePrice));
     _mrp = TextEditingController(text: n(i?.mrp));
-    _opening = TextEditingController(text: n(i?.openingStock));
-    _low = TextEditingController(text: n(i?.lowStockAlert));
+    _opening = TextEditingController(text: qtyInput(i?.openingStock ?? 0));
+    _low = TextEditingController(text: qtyInput(i?.lowStockAlert ?? 0));
+    _openingDate = dateOnly(i?.createdAt ?? DateTime.now());
     _desc = TextEditingController(text: i?.description ?? '');
     _type = i?.itemType ?? 'product';
     _unit = i?.unit ?? 'PCS';
@@ -89,6 +93,32 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
       });
 
   void _refresh() => setState(() {});
+
+  /// A service has no stock, so switching an item that has some says what
+  /// happens to it. The figures are kept for switching back.
+  Future<void> _setType(String type) async {
+    if (type == _type) return;
+    final item = widget.item;
+    if (type == 'service' && item != null && item.itemType == 'product') {
+      final hasStock = item.openingStock != 0 || await ref.read(itemRepoProvider).hasHistory(item.id);
+      if (!mounted) return;
+      if (hasStock) {
+        final ok = await confirmDialog(
+          context,
+          title: 'Change to a service?',
+          message: 'No stock is kept for a service, so the stock of ${item.name} will not show or count in '
+              'your stock value. It comes back if you change it to a product again.',
+          confirm: 'Change to service',
+          destructive: false,
+        );
+        if (!ok || !mounted) return;
+      }
+    }
+    _change(() {
+      _type = type;
+      if (_type == 'service' && _unit == 'PCS') _unit = 'NOS';
+    });
+  }
 
   @override
   void dispose() {
@@ -114,7 +144,9 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
 
   Future<void> _persist() async {
     setState(() => _saving = true);
-    final isService = _type == 'service';
+    // An existing item keeps its stock figures when it becomes a service.
+    final noStock = _type == 'service' && !_isEdit;
+    final dateChanged = _openingDate != dateOnly(widget.item?.createdAt ?? DateTime.now());
     final c = ItemsCompanion(
       id: widget.item == null ? const Value.absent() : Value(widget.item!.id),
       name: Value(_name.text.trim()),
@@ -129,11 +161,20 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
       purchasePriceInclTax: Value(_purchaseIncl),
       mrp: Value(parseAmount(_mrp.text)),
       taxRate: Value(_tax),
-      openingStock: Value(isService ? 0 : parseAmount(_opening.text)),
-      lowStockAlert: Value(isService ? 0 : parseAmount(_low.text)),
+      openingStock: Value(noStock ? 0 : parseAmount(_opening.text)),
+      lowStockAlert: Value(noStock ? 0 : parseAmount(_low.text)),
+      createdAt: dateChanged ? Value(_openingDate) : const Value.absent(),
       description: Value(_desc.text.trim()),
     );
-    final id = await ref.read(itemRepoProvider).save(c);
+    final int id;
+    try {
+      id = await ref.read(itemRepoProvider).save(c);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showSnack(context, 'Could not save. Nothing was changed: $e');
+      return;
+    }
     if (!mounted) return;
     HapticFeedback.lightImpact();
     Navigator.pop(context, id);
@@ -251,10 +292,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                     ButtonSegment(value: 'service', label: Text('Service'), icon: Icon(Icons.handyman_outlined)),
                   ],
                   selected: {_type},
-                  onSelectionChanged: (s) => setState(() {
-                    _type = s.first;
-                    if (_type == 'service' && _unit == 'PCS') _unit = 'NOS';
-                  }),
+                  onSelectionChanged: (s) => _setType(s.first),
                 ),
                 const SizedBox(height: Space.lg),
                 _panel(context, 'Essentials', Icons.edit_note_rounded, [
@@ -282,7 +320,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                         onTap: () async {
                           final u = await showSearchPicker<String>(context,
                               title: 'Select unit', options: units, labelOf: (u) => u, selected: _unit);
-                          if (u != null) setState(() => _unit = u);
+                          if (u != null) _change(() => _unit = u);
                         },
                       ),
                     ),
@@ -352,6 +390,15 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                       ),
                       const SizedBox(width: Space.md),
                       Expanded(
+                        child: DateField(
+                          key: const Key('item-opening-date'),
+                          label: 'As of',
+                          value: _openingDate,
+                          onChanged: (d) => _change(() => _openingDate = dateOnly(d ?? _openingDate)),
+                        ),
+                      ),
+                      const SizedBox(width: Space.md),
+                      Expanded(
                         child: AmountField(controller: _low, label: 'Alert when stock is at', prefix: null),
                       ),
                     ]),
@@ -416,7 +463,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                                         ChoiceChip(
                                           label: Text(c),
                                           selected: _category.text == c,
-                                          onSelected: (_) => setState(() => _category.text = c),
+                                          onSelected: (_) => _change(() => _category.text = c),
                                         ),
                                     ]),
                                   ),
@@ -507,11 +554,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                     ChoiceOption('product', 'Product', subtitle: 'Goods you keep in stock', icon: Icons.inventory_2_outlined),
                     ChoiceOption('service', 'Service', subtitle: 'Work you charge for', icon: Icons.handyman_outlined),
                   ]);
-              if (v == null) return;
-              _change(() {
-                _type = v;
-                if (_type == 'service' && _unit == 'PCS') _unit = 'NOS';
-              });
+              if (v != null) await _setType(v);
             },
           ),
         ]),
@@ -589,6 +632,16 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                 padding: const EdgeInsets.only(right: kPhonePad),
                 child: Text(_unit, style: context.tt.bodyMedium?.copyWith(color: context.cs.onSurfaceVariant)),
               ),
+            ),
+            FieldTile(
+              key: const Key('item-opening-date'),
+              label: 'Opening stock as of',
+              value: dateFmt(_openingDate),
+              onTap: () async {
+                final d = await showDatePicker(
+                    context: context, initialDate: _openingDate, firstDate: DateTime(2015), lastDate: DateTime(2100));
+                if (d != null) _change(() => _openingDate = dateOnly(d));
+              },
             ),
             PhoneTextField(
               label: 'Low stock alert',

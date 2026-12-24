@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -9,14 +9,19 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../data/companies.dart';
+import '../../data/db.dart';
+import '../../data/providers.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 
 /// Photos and PDFs of a supplier's bill, kept next to the purchase document.
 ///
-/// Files live in the app support folder under `purchase_bills/<txnId>/`, so
-/// no database change is needed: the folder of a document is its list of
-/// attachments. Not available on the web (no local files there).
+/// Files live in the app support folder under
+/// `purchase_bills/<company database>/<txnId>/`, so no database change is
+/// needed: the folder of a document is its list of attachments. Every
+/// company numbers its documents from 1, so each has a folder of its own
+/// ([BillFiles]). Not available on the web (no local files there).
 class BillAttachments {
   BillAttachments._();
 
@@ -28,47 +33,13 @@ class BillAttachments {
 
   static const allowedExtensions = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'pdf'];
 
-  static Future<Directory> _dir(int txnId) async => Directory(p.join((await rootDir()).path, '$txnId'));
-
-  /// Attached files of document [txnId], oldest first.
-  static Future<List<File>> list(int txnId) async {
-    if (!supported) return const [];
-    final d = await _dir(txnId);
-    if (!await d.exists()) return const [];
-    final files = await d.list().where((e) => e is File).cast<File>().toList();
-    files.sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
-    return files;
-  }
-
-  /// Copies [bytes] in as a new attachment named after [name].
-  static Future<File> add(int txnId, String name, List<int> bytes) async {
-    final d = await _dir(txnId);
-    await d.create(recursive: true);
-    final stamp = DateTime.now().millisecondsSinceEpoch;
-    final clean = safeName(name);
-    final f = File(p.join(d.path, '${stamp}_$clean'));
-    await f.writeAsBytes(bytes, flush: true);
-    return f;
-  }
-
-  /// Removes every attachment of document [txnId], for when it is deleted.
-  static Future<void> clear(int txnId) async {
-    if (!supported) return;
-    try {
-      final d = await _dir(txnId);
-      if (await d.exists()) await d.delete(recursive: true);
-    } catch (_) {
-      // Attachments are a convenience; a leftover folder is harmless.
-    }
-  }
-
   static Future<void> remove(File f) async {
     if (await f.exists()) await f.delete();
     final dir = f.parent;
     if (await dir.exists() && await dir.list().isEmpty) await dir.delete();
   }
 
-  /// Display name without the timestamp prefix added by [add].
+  /// Display name without the timestamp prefix added by [BillFiles.add].
   static String displayName(File f) {
     final b = p.basename(f.path);
     final m = RegExp(r'^\d+_(.+)$').firstMatch(b);
@@ -84,9 +55,9 @@ class BillAttachments {
     return base.isEmpty ? 'bill' : base;
   }
 
-  /// Lets the user pick photos or PDFs and attaches them. Returns how many
-  /// files were added.
-  static Future<int> pickAndAdd(int txnId) async {
+  /// Lets the user pick photos or PDFs and attaches them to document
+  /// [txnId]. Returns how many files were added.
+  static Future<int> pickAndAdd(BillFiles to, int txnId) async {
     final files = await FilePicker.pickFiles(
       dialogTitle: 'Attach supplier bill',
       type: FileType.custom,
@@ -94,7 +65,7 @@ class BillAttachments {
     );
     var n = 0;
     for (final f in files) {
-      await add(txnId, f.name, await f.readAsBytes());
+      await to.add(txnId, f.name, await f.readAsBytes());
       n++;
     }
     return n;
@@ -121,6 +92,122 @@ class BillAttachments {
   }
 }
 
+/// The attachments of one company's documents.
+class BillFiles {
+  const BillFiles(this.company);
+
+  /// Database name of the company, which is never used again for another.
+  final String company;
+
+  /// Done once files from before companies had their own folders are sorted.
+  /// Null when nothing had to be sorted (tests).
+  static Future<void>? _sorted;
+
+  /// Runs [moveSharedBillFiles] at app start. The app doesn't wait for it,
+  /// but reading and adding files does.
+  static void sortByCompany(CompanyManager manager, CompanyDbOpener open) =>
+      _sorted = moveSharedBillFiles(manager, open)
+          .catchError((Object e) => debugPrint('Could not sort bill files by company: $e'));
+
+  Future<Directory> _dir(int txnId) async {
+    if (_sorted case final sorting?) await sorting;
+    return Directory(p.join((await BillAttachments.rootDir()).path, company, '$txnId'));
+  }
+
+  /// Attached files of document [txnId], oldest first.
+  Future<List<File>> list(int txnId) async {
+    if (!BillAttachments.supported) return const [];
+    final d = await _dir(txnId);
+    if (!await d.exists()) return const [];
+    final files = await d.list().where((e) => e is File).cast<File>().toList();
+    files.sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
+    return files;
+  }
+
+  /// Copies [bytes] in as a new attachment named after [name].
+  Future<File> add(int txnId, String name, List<int> bytes) async {
+    final d = await _dir(txnId);
+    await d.create(recursive: true);
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    final f = File(p.join(d.path, '${stamp}_${BillAttachments.safeName(name)}'));
+    await f.writeAsBytes(bytes, flush: true);
+    return f;
+  }
+
+  /// Removes every attachment of document [txnId], for when it is deleted.
+  Future<void> clear(int txnId) async {
+    if (!BillAttachments.supported) return;
+    try {
+      final d = await _dir(txnId);
+      if (await d.exists()) await d.delete(recursive: true);
+    } catch (_) {
+      // Attachments are a convenience; a leftover folder is harmless.
+    }
+  }
+}
+
+/// Attachments of the open company.
+final billFilesProvider =
+    Provider((ref) => BillFiles(ref.watch(companyManagerProvider)?.current.dbName ?? defaultCompanyDb));
+
+/// Files used to be kept under `purchase_bills/<txnId>/`, shared by every
+/// company. Copies each such folder to the companies that have a document
+/// with that id, then removes it. When several have one there is no telling
+/// whose the files are, so each gets a copy; the same goes for a company
+/// whose books can't be read. A folder nobody claims is kept under
+/// `unclaimed`, and one that can't be copied stays for the next start.
+Future<void> moveSharedBillFiles(CompanyManager manager, CompanyDbOpener open) async {
+  if (!BillAttachments.supported) return;
+  final root = await BillAttachments.rootDir();
+  if (!root.existsSync()) return;
+  final shared = [
+    for (final d in root.listSync().whereType<Directory>())
+      if (int.tryParse(p.basename(d.path)) != null) d,
+  ];
+  if (shared.isEmpty) return;
+
+  // Ids of each company's documents, or null when they can't be read.
+  final ids = <String, Set<int>?>{};
+  for (final c in manager.companies) {
+    AppDatabase? opened;
+    try {
+      final db = c.id == manager.current.id ? manager.db : opened = open(c);
+      final rows = await (db.selectOnly(db.txns)..addColumns([db.txns.id])).get();
+      ids[c.dbName] = {for (final r in rows) r.read(db.txns.id)!};
+    } catch (_) {
+      ids[c.dbName] = null;
+    } finally {
+      await opened?.close();
+    }
+  }
+
+  for (final d in shared) {
+    final id = int.parse(p.basename(d.path));
+    final owners = [
+      for (final e in ids.entries)
+        if (e.value?.contains(id) ?? true) e.key,
+    ];
+    try {
+      final files = d.listSync().whereType<File>().toList();
+      for (final owner in owners.isEmpty ? const ['unclaimed'] : owners) {
+        final to = Directory(p.join(root.path, owner, '$id'))..createSync(recursive: true);
+        for (final f in files) {
+          await f.copy(p.join(to.path, p.basename(f.path)));
+        }
+      }
+      await d.delete(recursive: true);
+    } catch (e) {
+      debugPrint('Could not move the files of document $id: $e');
+    }
+  }
+}
+
+/// Asks before an attached file is deleted from the device.
+Future<bool> confirmRemoveFile(BuildContext context) => confirmDialog(context,
+    title: 'Remove attachment?',
+    message: 'The file is deleted from this device. The entry stays.',
+    confirm: 'Remove');
+
 /// A file picked in a form, attached when the document is saved.
 class PendingFile {
   PendingFile(this.name, this.bytes);
@@ -143,7 +230,7 @@ final _attachmentTick = NotifierProvider<_AttachmentTick, int>(_AttachmentTick.n
 /// Attachments of one document.
 final billAttachmentsProvider = FutureProvider.family<List<File>, int>((ref, txnId) {
   ref.watch(_attachmentTick);
-  return BillAttachments.list(txnId);
+  return ref.watch(billFilesProvider).list(txnId);
 });
 
 /// Attaches files to [txnId] through the file picker and refreshes lists.
@@ -153,7 +240,7 @@ Future<void> attachBill(BuildContext context, WidgetRef ref, int txnId) async {
     return;
   }
   try {
-    final n = await BillAttachments.pickAndAdd(txnId);
+    final n = await BillAttachments.pickAndAdd(ref.read(billFilesProvider), txnId);
     ref.read(_attachmentTick.notifier).bump();
     if (n > 0 && context.mounted) showSnack(context, n == 1 ? 'Bill attached' : '$n files attached');
   } catch (e) {
@@ -211,11 +298,7 @@ class BillAttachmentsPanel extends ConsumerWidget {
                 file: files[i],
                 size: compact ? 84 : 104,
                 onRemove: () async {
-                  final ok = await confirmDialog(context,
-                      title: 'Remove attachment?',
-                      message: 'The file is deleted from this device. The purchase entry stays.',
-                      confirm: 'Remove');
-                  if (!ok) return;
+                  if (!await confirmRemoveFile(context)) return;
                   await BillAttachments.remove(files[i]);
                   ref.read(_attachmentTick.notifier).bump();
                 },
@@ -268,17 +351,23 @@ class _Thumb extends StatelessWidget {
                 ),
               ]),
             Positioned(
-              top: 4,
-              right: 4,
-              child: Material(
-                color: Colors.black.withValues(alpha: 0.45),
-                shape: const CircleBorder(),
-                child: InkWell(
-                  customBorder: const CircleBorder(),
+              top: 0,
+              right: 0,
+              child: Semantics(
+                button: true,
+                label: 'Remove attachment',
+                child: InkResponse(
                   onTap: onRemove,
-                  child: const Padding(
-                    padding: EdgeInsets.all(4),
-                    child: Icon(Icons.close_rounded, size: 14, color: Colors.white),
+                  radius: kTapTarget / 2,
+                  child: SizedBox.square(
+                    dimension: kTapTarget,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.all(5),
+                        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.55), shape: BoxShape.circle),
+                        child: const Icon(Icons.close_rounded, size: 16, color: Colors.white),
+                      ),
+                    ),
                   ),
                 ),
               ),

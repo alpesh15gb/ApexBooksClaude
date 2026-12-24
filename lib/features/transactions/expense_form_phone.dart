@@ -27,8 +27,8 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
       ),
       children: [
         _phoneMain(context, s, categories),
-        if (_itemized) _phoneLines(context) else _phoneGstSection(context, totals),
-        if (_itemized) _phoneTotals(context, totals),
+        if (_itemized) _phoneLines(context) else _phoneGstSection(context, s, totals),
+        if (_itemized) _phoneTotals(context, s, totals),
         _phonePayment(context, s),
         _phoneMoreSection(context),
       ],
@@ -109,7 +109,7 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
         ),
       if (!_itemized)
         PhoneTextField(
-          label: isExpense ? 'Amount paid' : 'Amount received',
+          label: isExpense ? (_unpaid ? 'Amount owed' : 'Amount paid') : 'Amount received',
           controller: _amount,
           fieldKey: const Key('expense-amount'),
           prefixText: '₹ ',
@@ -135,9 +135,9 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
       ),
       FieldTile(
         key: const Key('expense-party'),
-        label: isExpense ? 'Paid to' : 'Received from',
+        label: isExpense ? (_unpaid ? 'Owed to *' : 'Paid to') : 'Received from',
         value: name.isEmpty ? null : name,
-        placeholder: 'Optional',
+        placeholder: _unpaid ? 'Pick who you owe' : 'Optional',
         caption: party != null && party.gstin.isNotEmpty ? 'GSTIN ${party.gstin}' : null,
         onTap: () => _phonePickParty(s),
         trailing: name.isEmpty
@@ -151,6 +151,20 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
                 }),
               ),
       ),
+      if (isExpense)
+        PhoneTextField(
+          label: 'Supplier bill number',
+          controller: _refNo,
+          fieldKey: const Key('expense-ref-no'),
+          hint: 'Optional',
+          onChanged: (_) => _touch(() {}),
+        ),
+      if (_showIncomeHint)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(kPhonePad, Space.sm, kPhonePad, Space.md),
+          child: Text(_ExpenseFormScreenState._incomeHint,
+              style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
+        ),
     ]);
   }
 
@@ -174,15 +188,14 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
         onTap: _phonePickTaxType,
       );
 
-  Widget _phoneGstSection(BuildContext context, DocTotals totals) {
-    final tax = totals.cgst + totals.sgst + totals.igst;
+  Widget _phoneGstSection(BuildContext context, BooksSnapshot s, DocTotals totals) {
     return FormSection(title: _gst ? 'GST' : 'Lines', children: [
       if (_gst)
       FieldTile(
         key: const Key('expense-gst'),
         label: 'GST in this amount',
         value: _simpleGst <= 0 ? 'No GST' : 'GST ${numInput(_simpleGst)}%',
-        caption: tax > 0 ? 'You can claim ${inr(tax)} as input tax' : null,
+        caption: _gstNote(s, totals),
         onTap: () async {
           final v = await showChoiceSheet<double>(context,
               title: 'GST in this amount',
@@ -305,7 +318,7 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
     );
   }
 
-  Widget _phoneTotals(BuildContext context, DocTotals totals) {
+  Widget _phoneTotals(BuildContext context, BooksSnapshot s, DocTotals totals) {
     final tax = totals.cgst + totals.sgst + totals.igst;
     return FormSection(title: 'Summary', dividers: false, children: [
       const SizedBox(height: Space.xs),
@@ -322,6 +335,11 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
       if (tax > 0) _taxTypeTile(),
       Divider(height: 1, indent: kPhonePad, endIndent: kPhonePad, color: context.line),
       AmountLine('Total', inr(totals.total), strong: true),
+      if (_gstNote(s, totals) case final note?)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.sm),
+          child: Text(note, style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
+        ),
     ]);
   }
 
@@ -336,17 +354,22 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
       FieldTile(
         key: const Key('payment-account'),
         label: title,
-        value: '${account.name}${account.kind == 'cash' ? '' : ' · $_mode'}',
+        value: _unpaid ? 'Not paid yet' : '${account.name}${account.kind == 'cash' ? '' : ' · $_mode'}',
+        caption: _unpaid ? 'Shows as owed to the supplier until you record a payment' : null,
         onTap: () async {
           final id = await showChoiceSheet<int>(context,
               title: title,
-              selected: account.id,
+              selected: _unpaid ? _ExpenseFormScreenState._notPaid : account.id,
               options: [
                 for (final a in accounts)
                   ChoiceOption(a.id, a.name,
                       icon: a.kind == 'cash' ? Icons.payments_outlined : Icons.account_balance_outlined),
+                if (isExpense)
+                  const ChoiceOption(_ExpenseFormScreenState._notPaid, 'Not paid yet',
+                      subtitle: 'Shows as owed to the supplier', icon: Icons.schedule_rounded),
               ]);
           if (id == null || !context.mounted) return;
+          if (id == _ExpenseFormScreenState._notPaid) return _touch(() => _unpaid = true);
           final a = accounts.firstWhere((a) => a.id == id);
           var mode = a.kind == 'cash' ? 'Cash' : (_mode == 'Cash' ? 'UPI' : _mode);
           if (a.kind != 'cash' && context.mounted) {
@@ -358,6 +381,7 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
           }
           if (!mounted) return;
           _touch(() {
+            _unpaid = false;
             _accountId = id;
             _mode = mode;
           });
@@ -368,17 +392,7 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
 
   // ------------------------------------------------------------ more
 
-  Future<void> _phonePickFiles({required bool images}) async {
-    try {
-      final picked = await BillAttachments.pick(images: images);
-      if (picked.isNotEmpty && mounted) _touch(() => _newFiles.addAll(picked));
-    } catch (_) {
-      if (mounted) showSnack(context, 'Could not open the file picker');
-    }
-  }
-
   Widget _phoneMoreSection(BuildContext context) {
-    final kept = _oldFiles.where((f) => !_dropFiles.contains(f)).toList();
     Widget add(String label, IconData icon, VoidCallback onTap, {Key? key}) => ListTile(
           key: key,
           minTileHeight: kTapTarget + 4,
@@ -400,31 +414,12 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
       else
         add('Add a note', Icons.notes_rounded, () => _touch(() => _showNotes = true), key: const Key('add-note')),
       if (BillAttachments.supported) ...[
-        add('Attach a photo of the bill', Icons.add_a_photo_outlined, () => _phonePickFiles(images: true)),
-        add('Attach a file', Icons.attach_file_rounded, () => _phonePickFiles(images: false)),
+        add('Attach a photo of the bill', Icons.add_a_photo_outlined, () => _pickFiles(images: true)),
+        add('Attach a file', Icons.attach_file_rounded, () => _pickFiles(images: false)),
       ],
       if (BillAttachments.supported) const DeviceOnlyNote(),
-      if (_newFiles.isNotEmpty || kept.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(kPhonePad, Space.sm, kPhonePad, Space.md),
-          child: Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
-            for (final f in kept)
-              InputChip(
-                avatar: Icon(BillAttachments.isImage(f) ? Icons.image_outlined : Icons.picture_as_pdf_outlined,
-                    size: 18),
-                label: Text(BillAttachments.displayName(f), overflow: TextOverflow.ellipsis),
-                onDeleted: () => _touch(() => _dropFiles.add(f)),
-              ),
-            for (final f in _newFiles)
-              InputChip(
-                avatar: Icon(
-                    f.name.toLowerCase().endsWith('.pdf') ? Icons.picture_as_pdf_outlined : Icons.image_outlined,
-                    size: 18),
-                label: Text(f.name, overflow: TextOverflow.ellipsis),
-                onDeleted: () => _touch(() => _newFiles.remove(f)),
-              ),
-          ]),
-        ),
+      if (_fileChips() case final chips?)
+        Padding(padding: const EdgeInsets.fromLTRB(kPhonePad, Space.sm, kPhonePad, Space.md), child: chips),
     ]);
   }
 }

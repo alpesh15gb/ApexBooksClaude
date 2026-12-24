@@ -65,12 +65,15 @@ enum StatusFilter {
 /// True for documents that carry a balance due (invoices and bills).
 bool hasDue(TxnType t) => t == TxnType.saleInvoice || t == TxnType.purchaseBill;
 
+/// Whether [t] can have money outstanding: [hasDue] or an unpaid expense.
+bool canOwe(Txn t) => hasDue(typeOf(t)) || isUnpaidExpense(t);
+
 DocStatus docStatus(Txn t, double due, {DateTime? today}) {
   if (t.status == 'cancelled') return DocStatus.cancelled;
   if (t.status == 'converted') return DocStatus.converted;
   final type = typeOf(t);
   if (type.isDraftLike) return DocStatus.open;
-  if (!hasDue(type)) return DocStatus.done;
+  if (!canOwe(t)) return DocStatus.done;
   return switch (payStatus(t, due, today: today)) {
     PayStatus.paid => DocStatus.paid,
     PayStatus.partial => DocStatus.partial,
@@ -295,7 +298,9 @@ final recentItemsProvider = FutureProvider.family<List<int>, TxnSide>((ref, side
   final s = await ref.watch(snapshotProvider.future);
   final latest = s.txns.where((t) => typeOf(t).hasItems && typeOf(t).side == side).take(60).toList();
   final lines = await ref.watch(txnRepoProvider).linesOfAll([for (final t in latest) t.id]);
-  return recentItemIds(latest, lines, side, limit: 8);
+  // Hidden items stay off the list.
+  final shown = [for (final l in lines) if (s.itemById[l.itemId]?.isActive ?? false) l];
+  return recentItemIds(latest, shown, side, limit: 8);
 });
 
 /// Due date from the party's credit days, or null when they have none.
@@ -314,7 +319,7 @@ String dueSentence(Txn t, double due, {DateTime? today}) {
     if (left < 0) return 'Expired ${dateFmt(t.dueDate!)}';
     return left == 0 ? 'Valid till today' : 'Valid for $left more ${left == 1 ? 'day' : 'days'}';
   }
-  if (!hasDue(type)) return type.paidLabel;
+  if (!canOwe(t)) return type.paidLabel;
   if (due <= 0.009) return 'Paid in full';
   if (t.dueDate == null) return '${inr(due)} due';
   final left = dateOnly(t.dueDate!).difference(now).inDays;

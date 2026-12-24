@@ -115,7 +115,7 @@ class _Detail extends ConsumerWidget {
     if (isPhone(context) && !embedded) return _PhoneDetail(doc: doc, snapshot: snapshot);
     final due = snapshot.dueOf(t);
     final number = docNumber(t);
-    final canPay = hasDue(type) && t.status == 'active' && t.partyId != null && due > 0.009;
+    final canPay = canOwe(t) && t.status == 'active' && t.partyId != null && due > 0.009;
     final canConvert = type.convertsTo != null && t.status == 'active';
     final binned = isDeleted(t);
     final canEdit = t.status != 'converted' && !binned;
@@ -200,7 +200,7 @@ class _Detail extends ConsumerWidget {
               expand: true,
               icon: canPay ? Icons.payments_rounded : Icons.transform_rounded,
               label: canPay
-                  ? '${type == TxnType.purchaseBill ? 'Pay' : 'Record payment of'} ${inr(due)}'
+                  ? '${type != TxnType.saleInvoice ? 'Pay' : 'Record payment of'} ${inr(due)}'
                   : 'Convert to ${type.convertsTo!.shortLabel.toLowerCase()}',
               onPressed: canPay ? () => recordPaymentFor(context, doc, due) : () => convertDoc(context, doc),
             ),
@@ -217,14 +217,14 @@ class _Detail extends ConsumerWidget {
         ];
         final side = <Widget>[
           if (t.partyId != null || t.partyName.isNotEmpty) ...[
-            _PartyCard(txn: t, snapshot: snapshot, purchase: type.side == TxnSide.purchase),
+            _PartyCard(txn: t, snapshot: snapshot, purchase: type.side == TxnSide.purchase || type == TxnType.expense),
             const SizedBox(height: Space.lg),
           ],
           if (hasDue(type) || type.isDraftLike || t.linkedTxnId != null) ...[
             _Timeline(txn: t, type: type, due: due, snapshot: snapshot),
             const SizedBox(height: Space.lg),
           ],
-          if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder) ...[
+          if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder || type == TxnType.expense) ...[
             BillAttachmentsPanel(txnId: t.id),
             const SizedBox(height: Space.lg),
           ] else if (BillAttachments.supported &&
@@ -626,6 +626,8 @@ class _MoneyInfo extends StatelessWidget {
   Widget build(BuildContext context) => Panel(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (txn.category.isNotEmpty) InfoRow('Category', txn.category),
+          if (type == TxnType.expense && txn.refNo.isNotEmpty) InfoRow('Supplier bill number', txn.refNo),
+          if (isUnpaidExpense(txn)) InfoRow('Still to pay', inr(snapshot.dueOf(txn))),
           if (txn.accountId != null)
             InfoRow(type == TxnType.transfer ? 'From' : (type.cashSign > 0 ? 'Received in' : 'Paid from'),
                 snapshot.accountById[txn.accountId]?.name ?? ''),
@@ -793,12 +795,12 @@ class _PhoneDetail extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final due = snapshot.dueOf(t);
     final number = docNumber(t);
-    final canPay = hasDue(type) && t.status == 'active' && t.partyId != null && due > 0.009;
+    final canPay = canOwe(t) && t.status == 'active' && t.partyId != null && due > 0.009;
     final canConvert = type.convertsTo != null && t.status == 'active';
     final binned = isDeleted(t);
     final canEdit = t.status != 'converted' && !binned;
     final canShare = type.hasItems && t.status != 'cancelled' && !binned;
-    final purchase = type.side == TxnSide.purchase;
+    final purchase = type.side == TxnSide.purchase || type == TxnType.expense;
 
     final strip = <SheetAction>[
       if (canShare)
@@ -914,7 +916,7 @@ class _PhoneDetail extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
               child: _Timeline(txn: t, type: type, due: due, snapshot: snapshot),
             ),
-          if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder)
+          if (type == TxnType.purchaseBill || type == TxnType.purchaseOrder || type == TxnType.expense)
             Padding(
               padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
               child: BillAttachmentsPanel(txnId: t.id),
@@ -971,7 +973,7 @@ class _PhoneHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final status = docStatus(txn, due);
     final number = docNumber(txn);
-    final open = hasDue(type) && txn.status == 'active';
+    final open = canOwe(txn) && txn.status == 'active';
     final muted = context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant, fontSize: 13);
     final meta = [
       if (number.isNotEmpty) number,
@@ -1111,6 +1113,7 @@ class _PhoneMoneyInfo extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: Space.xs),
         children: [
           if (txn.category.isNotEmpty) AmountLine('Category', txn.category),
+          if (isUnpaidExpense(txn)) AmountLine('Still to pay', inr(snapshot.dueOf(txn))),
           if (txn.accountId != null)
             AmountLine(type == TxnType.transfer ? 'From' : (type.cashSign > 0 ? 'Received in' : 'Paid from'),
                 snapshot.accountById[txn.accountId]?.name ?? ''),
