@@ -13,7 +13,7 @@ extension _PhoneExpenseForm on _ExpenseFormScreenState {
     final noun = isExpense ? 'expense' : 'income';
     return PhoneFormScaffold(
       title: widget.editId != null ? 'Edit $noun' : 'New $noun',
-      subtitle: '$_prefix$_number',
+      subtitle: _number == 0 ? null : '$_prefix$_number',
       accent: colorFor(type),
       confirmClose: () => _dirty,
       bottomBar: PhoneActionBar(
