@@ -743,7 +743,7 @@ class _LinesEditorState extends State<LinesEditor> {
                   key: ValueKey('tax-$i'),
                   value: l.taxRate,
                   items: rates,
-                  labelOf: (r) => r == 0 ? (widget.useItems ? 'No GST' : 'None') : 'GST ${rateLabel(r)}',
+                  labelOf: (r) => r == 0 ? (widget.useItems ? 'No GST' : 'None') : _wTaxPct < 104 ? rateLabel(r) : 'GST ${rateLabel(r)}',
                   onChanged: (r) {
                     l.taxRate = r;
                     _fillDerived(l, c);
