@@ -5,8 +5,9 @@ import '../../data/repos.dart';
 import '../../data/txn_type.dart';
 import 'doc_draft.dart';
 
-// Credit and debit notes against the invoice or bill they return. A note
-// knows its source by the source's number, kept as the note's reference,
+// Credit and debit notes against the invoice or bill they return. A note is
+// linked to its source when it is saved. Older and imported notes have no
+// link; those know it by the source's number, kept as the note's reference,
 // and the party.
 
 /// The kind of return for an invoice or a bill.
@@ -21,15 +22,21 @@ TxnType? returnSourceType(TxnType type) => switch (type) {
     };
 
 /// Notes among [txns] that return goods of [source] and still count.
-List<Txn> returnsOf(Iterable<Txn> txns, Txn source) => [
-      for (final t in txns)
-        if (isActive(t) &&
-            returnSourceType(typeOf(t)) == typeOf(source) &&
-            t.partyId == source.partyId &&
-            t.refNo.isNotEmpty &&
-            t.refNo == docNumber(source))
-          t,
-    ];
+List<Txn> returnsOf(Iterable<Txn> txns, Txn source, [List<Settlement> links = const []]) {
+  final linked = {for (final l in links) if (l.docId == source.id) l.sourceId};
+  final elsewhere = {for (final l in links) if (l.docId != null && l.docId != source.id) l.sourceId};
+  return [
+    for (final t in txns)
+      if (isActive(t) &&
+          returnSourceType(typeOf(t)) == typeOf(source) &&
+          (linked.contains(t.id) ||
+              !elsewhere.contains(t.id) &&
+                  t.partyId == source.partyId &&
+                  t.refNo.isNotEmpty &&
+                  t.refNo == docNumber(source)))
+        t,
+  ];
+}
 
 /// The document [note] returns goods of, when it can be told: the newest
 /// one with that number and party.
@@ -50,7 +57,8 @@ String returnKey(int? itemId, String name) => itemId != null ? '#$itemId' : name
 /// Quantity per [returnKey] already returned of [source], leaving out the
 /// note [except] (the one being edited).
 Future<Map<String, double>> returnedSoFar(TxnRepo repo, Txn source, {int? except}) async {
-  final notes = returnsOf(await repo.byType(returnTypeOf(typeOf(source))), source).where((t) => t.id != except);
+  final notes = returnsOf(await repo.byType(returnTypeOf(typeOf(source))), source, await repo.settlements())
+      .where((t) => t.id != except);
   final out = <String, double>{};
   for (final l in await repo.linesFor([for (final n in notes) n.id])) {
     out.update(returnKey(l.itemId, l.name), (v) => v + l.qty, ifAbsent: () => l.qty);

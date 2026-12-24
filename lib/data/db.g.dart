@@ -412,6 +412,10 @@ class Party extends DataClass implements Insertable<Party> {
   final double openingBalance;
   final DateTime openingDate;
   final double creditLimit;
+
+  /// Days to pay. 0 uses the usual term from Settings, and [dueOnReceipt]
+  /// means due the same day. 0 has always worked that way, so books from
+  /// before the choice existed keep their due dates.
   final int creditDays;
   final bool isActive;
   final DateTime createdAt;
@@ -5586,6 +5590,309 @@ class TxnHistoryCompanion extends UpdateCompanion<TxnEvent> {
   }
 }
 
+class $SettlementsTable extends Settlements
+    with TableInfo<$SettlementsTable, Settlement> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SettlementsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _sourceIdMeta = const VerificationMeta(
+    'sourceId',
+  );
+  @override
+  late final GeneratedColumn<int> sourceId = GeneratedColumn<int>(
+    'source_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES txns (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _docIdMeta = const VerificationMeta('docId');
+  @override
+  late final GeneratedColumn<int> docId = GeneratedColumn<int>(
+    'doc_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES txns (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _amountMeta = const VerificationMeta('amount');
+  @override
+  late final GeneratedColumn<double> amount = GeneratedColumn<double>(
+    'amount',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, sourceId, docId, amount];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'settlements';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<Settlement> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('source_id')) {
+      context.handle(
+        _sourceIdMeta,
+        sourceId.isAcceptableOrUnknown(data['source_id']!, _sourceIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceIdMeta);
+    }
+    if (data.containsKey('doc_id')) {
+      context.handle(
+        _docIdMeta,
+        docId.isAcceptableOrUnknown(data['doc_id']!, _docIdMeta),
+      );
+    }
+    if (data.containsKey('amount')) {
+      context.handle(
+        _amountMeta,
+        amount.isAcceptableOrUnknown(data['amount']!, _amountMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  Settlement map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return Settlement(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      sourceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}source_id'],
+      )!,
+      docId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}doc_id'],
+      ),
+      amount: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}amount'],
+      )!,
+    );
+  }
+
+  @override
+  $SettlementsTable createAlias(String alias) {
+    return $SettlementsTable(attachedDatabase, alias);
+  }
+}
+
+class Settlement extends DataClass implements Insertable<Settlement> {
+  final int id;
+  final int sourceId;
+
+  /// Null for the party's opening balance.
+  final int? docId;
+  final double amount;
+  const Settlement({
+    required this.id,
+    required this.sourceId,
+    this.docId,
+    required this.amount,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['source_id'] = Variable<int>(sourceId);
+    if (!nullToAbsent || docId != null) {
+      map['doc_id'] = Variable<int>(docId);
+    }
+    map['amount'] = Variable<double>(amount);
+    return map;
+  }
+
+  SettlementsCompanion toCompanion(bool nullToAbsent) {
+    return SettlementsCompanion(
+      id: Value(id),
+      sourceId: Value(sourceId),
+      docId: docId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(docId),
+      amount: Value(amount),
+    );
+  }
+
+  factory Settlement.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return Settlement(
+      id: serializer.fromJson<int>(json['id']),
+      sourceId: serializer.fromJson<int>(json['sourceId']),
+      docId: serializer.fromJson<int?>(json['docId']),
+      amount: serializer.fromJson<double>(json['amount']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'sourceId': serializer.toJson<int>(sourceId),
+      'docId': serializer.toJson<int?>(docId),
+      'amount': serializer.toJson<double>(amount),
+    };
+  }
+
+  Settlement copyWith({
+    int? id,
+    int? sourceId,
+    Value<int?> docId = const Value.absent(),
+    double? amount,
+  }) => Settlement(
+    id: id ?? this.id,
+    sourceId: sourceId ?? this.sourceId,
+    docId: docId.present ? docId.value : this.docId,
+    amount: amount ?? this.amount,
+  );
+  Settlement copyWithCompanion(SettlementsCompanion data) {
+    return Settlement(
+      id: data.id.present ? data.id.value : this.id,
+      sourceId: data.sourceId.present ? data.sourceId.value : this.sourceId,
+      docId: data.docId.present ? data.docId.value : this.docId,
+      amount: data.amount.present ? data.amount.value : this.amount,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('Settlement(')
+          ..write('id: $id, ')
+          ..write('sourceId: $sourceId, ')
+          ..write('docId: $docId, ')
+          ..write('amount: $amount')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, sourceId, docId, amount);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is Settlement &&
+          other.id == this.id &&
+          other.sourceId == this.sourceId &&
+          other.docId == this.docId &&
+          other.amount == this.amount);
+}
+
+class SettlementsCompanion extends UpdateCompanion<Settlement> {
+  final Value<int> id;
+  final Value<int> sourceId;
+  final Value<int?> docId;
+  final Value<double> amount;
+  const SettlementsCompanion({
+    this.id = const Value.absent(),
+    this.sourceId = const Value.absent(),
+    this.docId = const Value.absent(),
+    this.amount = const Value.absent(),
+  });
+  SettlementsCompanion.insert({
+    this.id = const Value.absent(),
+    required int sourceId,
+    this.docId = const Value.absent(),
+    this.amount = const Value.absent(),
+  }) : sourceId = Value(sourceId);
+  static Insertable<Settlement> custom({
+    Expression<int>? id,
+    Expression<int>? sourceId,
+    Expression<int>? docId,
+    Expression<double>? amount,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (sourceId != null) 'source_id': sourceId,
+      if (docId != null) 'doc_id': docId,
+      if (amount != null) 'amount': amount,
+    });
+  }
+
+  SettlementsCompanion copyWith({
+    Value<int>? id,
+    Value<int>? sourceId,
+    Value<int?>? docId,
+    Value<double>? amount,
+  }) {
+    return SettlementsCompanion(
+      id: id ?? this.id,
+      sourceId: sourceId ?? this.sourceId,
+      docId: docId ?? this.docId,
+      amount: amount ?? this.amount,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (sourceId.present) {
+      map['source_id'] = Variable<int>(sourceId.value);
+    }
+    if (docId.present) {
+      map['doc_id'] = Variable<int>(docId.value);
+    }
+    if (amount.present) {
+      map['amount'] = Variable<double>(amount.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SettlementsCompanion(')
+          ..write('id: $id, ')
+          ..write('sourceId: $sourceId, ')
+          ..write('docId: $docId, ')
+          ..write('amount: $amount')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $StockAdjustmentsTable extends StockAdjustments
     with TableInfo<$StockAdjustmentsTable, StockAdjustment> {
   @override
@@ -6143,6 +6450,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $TxnsTable txns = $TxnsTable(this);
   late final $TxnLinesTable txnLines = $TxnLinesTable(this);
   late final $TxnHistoryTable txnHistory = $TxnHistoryTable(this);
+  late final $SettlementsTable settlements = $SettlementsTable(this);
   late final $StockAdjustmentsTable stockAdjustments = $StockAdjustmentsTable(
     this,
   );
@@ -6158,6 +6466,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     txns,
     txnLines,
     txnHistory,
+    settlements,
     stockAdjustments,
     appSettings,
   ];
@@ -6176,6 +6485,20 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('txn_history', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'txns',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('settlements', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'txns',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('settlements', kind: UpdateKind.delete)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(

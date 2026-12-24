@@ -59,6 +59,40 @@ class ImportPlan {
   final txns = <TxnsCompanion>[];
   final lines = <TxnLinesCompanion>[];
 
+  /// Which payment or note settles which invoice, where the source says so.
+  final settlements = <SettlementsCompanion>[];
+
+  /// Adds a link between two imported documents, in whichever order the
+  /// source lists them. A null id is the party's opening balance. False when
+  /// the two can't settle each other.
+  bool settle(int? a, int? b, double amount) {
+    if (amount <= 0 || (a == null && b == null)) return false;
+    if (_typeById.length < txns.length) {
+      for (final t in txns) {
+        _typeById[t.id.value] = t.type.value;
+      }
+    }
+    int rank(int? id) {
+      if (id == null) return 0;
+      final type = TxnType.parse(_typeById[id]!);
+      return switch (type) {
+        TxnType.saleInvoice => 1,
+        TxnType.purchaseBill => 2,
+        TxnType.paymentIn || TxnType.paymentOut || TxnType.saleReturn || TxnType.purchaseReturn => 3,
+        _ => -1,
+      };
+    }
+
+    final ra = rank(a), rb = rank(b);
+    if (ra < 0 || rb < 0 || ra == rb) return false;
+    final source = ra > rb ? a! : b!;
+    settlements.add(SettlementsCompanion.insert(
+        sourceId: source, docId: Value(source == a ? b : a), amount: Value(round2(amount))));
+    return true;
+  }
+
+  final _typeById = <int, String>{};
+
   /// Extra settings to write with the business profile.
   final settings = <String, String>{};
 
@@ -100,6 +134,7 @@ class ImportPlan {
 /// and data are replaced.
 Future<void> applyImport(AppDatabase db, ImportPlan plan) async {
   await db.transaction(() async {
+    await db.delete(db.settlements).go();
     await db.delete(db.txnLines).go();
     await db.delete(db.stockAdjustments).go();
     await db.delete(db.txns).go();
@@ -113,6 +148,7 @@ Future<void> applyImport(AppDatabase db, ImportPlan plan) async {
       b.insertAll(db.items, plan.items);
       b.insertAll(db.txns, plan.txns);
       b.insertAll(db.txnLines, plan.lines);
+      b.insertAll(db.settlements, plan.settlements);
       final settings = {
         ...plan.business.toMap(),
         if (plan.business.signatureImage.isNotEmpty) 'invoice.signature': plan.business.signatureImage,

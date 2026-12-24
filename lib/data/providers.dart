@@ -38,7 +38,7 @@ final booksVersionProvider = StreamProvider<int>((ref) async* {
   var version = 0;
   yield version;
   await for (final _ in db.tableUpdates(TableUpdateQuery.onAllTables(
-      [db.parties, db.items, db.accounts, db.txns, db.txnLines, db.stockAdjustments]))) {
+      [db.parties, db.items, db.accounts, db.txns, db.txnLines, db.settlements, db.stockAdjustments]))) {
     yield ++version;
   }
 });
@@ -82,11 +82,12 @@ class BooksSnapshot {
     required this.txns,
     required this.stock,
     this.deleted = const [],
+    this.settlements = const [],
     List<Account>? allAccounts,
   }) : allAccounts = allAccounts ?? accounts,
        partyBalance = partyBalances(allParties, txns),
        accountBalance = accountBalances(allAccounts ?? accounts, txns),
-       dues = documentDues(allParties, txns);
+       settled = settleBooks(allParties, txns, settlements);
 
   /// Active parties and items (for pickers and lists).
   final List<Party> parties;
@@ -95,7 +96,7 @@ class BooksSnapshot {
   final List<Item> allItems;
   final List<Account> accounts;
 
-  /// With those removed from the lists.
+  /// Including the ones removed from the lists.
   final List<Account> allAccounts;
 
   /// All documents, newest first.
@@ -106,11 +107,29 @@ class BooksSnapshot {
   final Map<int, double> stock;
   final Map<int, double> partyBalance;
   final Map<int, double> accountBalance;
-  final Map<int, double> dues;
+
+  /// Links chosen by the user between a payment or note and what it settles.
+  final List<Settlement> settlements;
+
+  /// What is still due, and what settled the rest.
+  final BooksDues settled;
+  Map<int, double> get dues => settled.docs;
 
   late final Map<int, Party> partyById = {for (final p in allParties) p.id: p};
   late final Map<int, Item> itemById = {for (final i in allItems) i.id: i};
-  late final Map<int, Account> accountById = {for (final a in allAccounts) a.id: a};
+
+  /// Every account by id, for showing its name. One that was removed says so.
+  late final Map<int, Account> accountById = {
+    for (final a in allAccounts) a.id: a.isActive ? a : a.copyWith(name: '${a.name} (removed)'),
+  };
+
+  late final Map<int, Txn> txnById = {for (final t in txns) t.id: t};
+
+  /// What settles an invoice or bill: payments, notes, the opening balance.
+  List<SettledLink> settledBy(int docId) => [for (final l in settled.links) if (l.docId == docId) l];
+
+  /// What a payment or note settles.
+  List<SettledLink> settles(int sourceId) => [for (final l in settled.links) if (l.sourceId == sourceId) l];
 
   /// Accounts that hold money: the ones in use, then removed ones that still
   /// have a balance. Totals of cash and bank count these.
@@ -140,9 +159,9 @@ final snapshotProvider = FutureProvider<BooksSnapshot>((ref) async {
   final txns = ref.watch(txnRepoProvider);
   final allParties = await parties.all(includeInactive: true);
   final allItems = await items.all(includeInactive: true);
+  final allAccounts = await accounts.all(includeInactive: true);
   final movements = await txns.stockMovements();
   final adjustments = await txns.adjustmentTotals();
-  final allAccounts = await accounts.all(includeInactive: true);
   return BooksSnapshot(
     parties: allParties.where((p) => p.isActive).toList(),
     allParties: allParties,
@@ -150,6 +169,7 @@ final snapshotProvider = FutureProvider<BooksSnapshot>((ref) async {
     allItems: allItems,
     accounts: allAccounts.where((a) => a.isActive).toList(),
     allAccounts: allAccounts,
+    settlements: await txns.settlements(),
     txns: await txns.all(),
     deleted: await txns.deleted(),
     stock: stockLevels(allItems, movements, adjustments),

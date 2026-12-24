@@ -5,6 +5,9 @@ import 'package:path_provider/path_provider.dart';
 
 part 'db.g.dart';
 
+/// [Parties.creditDays] of a party that pays on receipt.
+const dueOnReceipt = -1;
+
 class Parties extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get name => text()();
@@ -22,6 +25,10 @@ class Parties extends Table {
   RealColumn get openingBalance => real().withDefault(const Constant(0))();
   DateTimeColumn get openingDate => dateTime().withDefault(currentDateAndTime)();
   RealColumn get creditLimit => real().withDefault(const Constant(0))();
+
+  /// Days to pay. 0 uses the usual term from Settings, and [dueOnReceipt]
+  /// means due the same day. 0 has always worked that way, so books from
+  /// before the choice existed keep their due dates.
   IntColumn get creditDays => integer().withDefault(const Constant(0))();
   BoolColumn get isActive => boolean().withDefault(const Constant(true))();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
@@ -156,6 +163,25 @@ class TxnHistory extends Table {
   TextColumn get byUser => text().withDefault(const Constant(''))();
 }
 
+/// Which document settles which: a payment or credit note against an
+/// invoice, a payment out or debit note against a bill, or a bill against an
+/// invoice of the same party (a set-off).
+///
+/// What is not linked here settles the oldest dues first (see `settleBooks`
+/// in books.dart). An [amount] of 0 is kept: it only records which invoice a
+/// return belongs to.
+@DataClassName('Settlement')
+class Settlements extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  @ReferenceName('settledBySource')
+  IntColumn get sourceId => integer().references(Txns, #id, onDelete: KeyAction.cascade)();
+
+  /// Null for the party's opening balance.
+  @ReferenceName('settledByDoc')
+  IntColumn get docId => integer().nullable().references(Txns, #id, onDelete: KeyAction.cascade)();
+  RealColumn get amount => real().withDefault(const Constant(0))();
+}
+
 class StockAdjustments extends Table {
   IntColumn get id => integer().autoIncrement()();
   IntColumn get itemId =>
@@ -188,6 +214,7 @@ bool get isDesktopPlatform =>
   Txns,
   TxnLines,
   TxnHistory,
+  Settlements,
   StockAdjustments,
   AppSettings,
 ])
@@ -226,6 +253,7 @@ class AppDatabase extends _$AppDatabase {
           if (from < 2) {
             await m.addColumn(txnLines, txnLines.unitCost);
             await m.createTable(txnHistory);
+            await m.createTable(settlements);
           }
         },
         beforeOpen: (details) async {

@@ -110,7 +110,7 @@ class _PartyFieldState extends ConsumerState<PartyField> {
 
   Future<void> _fullForm(String name) async {
     final id = await push<int>(
-        context, PartyFormScreen(initialName: name.isEmpty ? null : name, defaultType: _role));
+        context, PartyFormScreen(initialName: name.isEmpty ? null : name, defaultType: _role, picking: true));
     if (id != null && mounted) widget.onAdded(id);
   }
 

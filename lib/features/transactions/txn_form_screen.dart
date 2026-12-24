@@ -689,6 +689,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
           _refNo.text = t.refNo;
           if (hasTransport(type) && hasTransport(source.type)) _readTransport(t);
         }
+        _applyPartyTerms();
       } else if (spec.partyId != null) {
         _party = await ref.read(partyRepoProvider).byId(spec.partyId!);
         _partyText.text = _party?.name ?? '';
@@ -750,8 +751,14 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
     final p = _party;
     if (p == null) return;
     _placeOfSupply = p.stateCode.isNotEmpty ? p.stateCode : _business.stateCode;
-    if (p.creditDays > 0 && (type == TxnType.saleInvoice || type == TxnType.purchaseBill)) {
-      _dueDate = dueDateFor(_date, p.creditDays);
+    _applyPartyTerms();
+  }
+
+  /// Due date from the party's credit period, else the shop's usual term.
+  void _applyPartyTerms() {
+    final days = _party?.creditDays ?? 0;
+    if (days != 0 && (type == TxnType.saleInvoice || type == TxnType.purchaseBill)) {
+      _dueDate = days == dueOnReceipt ? dateOnly(_date) : dueDateFor(_date, days);
     } else if (spec.editId == null) {
       _dueDate = _defaultDue();
     }
@@ -945,13 +952,35 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
         .firstOrNull;
   }
 
+  /// The invoice or bill this note returns goods of.
+  Future<Txn?> _returnSource() async {
+    final sourceType = returnSourceType(type);
+    if (sourceType == null) return null;
+    final repo = ref.read(txnRepoProvider);
+    final id = spec.returnOfId;
+    if (id != null) {
+      final doc = (await repo.load(id))?.txn;
+      if (doc != null && doc.partyId == _party?.id && docNumber(doc) == _refNo.text.trim()) return doc;
+    }
+    return returnSourceOf(await repo.byType(sourceType), noteType: type, refNo: _refNo.text, partyId: _party?.id);
+  }
+
+  /// Links a note to the invoice or bill it returns, so it settles that one
+  /// first. Null leaves the links of an edited note as they are.
+  Future<List<SettleLink>?> _returnLink(double open) async {
+    if (returnSourceType(type) == null) return null;
+    final was = _original;
+    if (spec.editId != null && was != null && was.refNo == _refNo.text.trim() && was.partyId == _party?.id) return null;
+    final source = await _returnSource();
+    if (source == null) return const [];
+    final due = ref.read(snapshotProvider).value?.dues[source.id] ?? 0;
+    return [(docId: source.id, amount: open < due ? open : due)];
+  }
+
   /// Lines that return more than was sold or bought, in plain words.
   Future<List<String>> _overReturned(List<LineDraft> lines) async {
-    final sourceType = returnSourceType(type);
-    if (sourceType == null) return const [];
     final repo = ref.read(txnRepoProvider);
-    final source = returnSourceOf(await repo.byType(sourceType),
-        noteType: type, refNo: _refNo.text, partyId: _party?.id);
+    final source = await _returnSource();
     final doc = source == null ? null : await repo.load(source.id);
     if (doc == null) return const [];
     return returnedTooMuch(
@@ -1184,8 +1213,9 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
       category: keepCategory ? null : transport,
     );
     final billed = [for (final l in _billedLines) l.toCompanion(_inter)];
+    final link = await _returnLink(round2(totals.total - paid));
     final id = rest.isEmpty
-        ? await repo.save(companion, billed, convertedFromId: spec.convertFromId)
+        ? await repo.save(companion, billed, convertedFromId: spec.convertFromId, settles: link)
         : await ref.read(databaseProvider).transaction(() async {
             final id = await repo.save(companion, billed);
             await _keepOrderOpen(repo, order!.txn, rest);

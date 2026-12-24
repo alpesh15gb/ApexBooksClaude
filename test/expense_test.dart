@@ -34,7 +34,7 @@ Future<int> _shop(AppDatabase db, {String supplierGstin = ''}) async {
 class _FailingRepo extends TxnRepo {
   _FailingRepo(super.db);
   @override
-  Future<int> save(TxnsCompanion txn, List<TxnLinesCompanion> lines, {int? convertedFromId}) =>
+  Future<int> save(TxnsCompanion txn, List<TxnLinesCompanion> lines, {int? convertedFromId, List<SettleLink>? settles}) =>
       throw StateError('disk full');
 }
 

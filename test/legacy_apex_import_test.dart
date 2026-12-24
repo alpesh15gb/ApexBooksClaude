@@ -56,7 +56,14 @@ Map<String, dynamic> _fixture() {
       'sgst': 180,
       'lines': [line('i1', 2, 1000, 2000, 360)],
     }, name: 'Sunrise Stores', number: '1', amount: 2360),
-    rec('r3', 'payment_in', '2026-04-03', {'party_id': 'p1', 'payment_account': 'bank', 'bank_account_id': 'b1'},
+    rec('r3', 'payment_in', '2026-04-03', {
+      'party_id': 'p1',
+      'payment_account': 'bank',
+      'bank_account_id': 'b1',
+      'allocations': [
+        {'document_id': 'r5', 'amount': '590'},
+      ],
+    },
         name: 'Sunrise Stores', number: '1', amount: 1000),
     rec('r4', 'estimate', '2026-04-04', {
       'party_id': 'p1',
@@ -200,6 +207,11 @@ void main() {
     // 2360 + 590 invoiced, 1000 + 300 received.
     expect(balances[parties.firstWhere((p) => p.name == 'Sunrise Stores').id], 1650);
     expect(balances[parties.firstWhere((p) => p.name == 'Bluefin Supplies').id], -720);
+
+    // The receipt stays on the second invoice; the rest goes to the oldest.
+    final dues = documentDues(parties, txns, await db.select(db.settlements).get());
+    expect(dues[txns.firstWhere((t) => t.refNo == 'INV/26-27/0002').id], 0);
+    expect(dues[txns.firstWhere((t) => t.type == 'saleInvoice' && t.number == 1).id], 1650);
 
     final accounts = await db.select(db.accounts).get();
     final money = accountBalances(accounts, txns);

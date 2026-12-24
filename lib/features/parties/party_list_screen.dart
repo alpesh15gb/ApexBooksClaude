@@ -13,8 +13,9 @@ import 'party_detail_screen.dart';
 import 'party_form_screen.dart';
 import 'party_insights.dart';
 import 'party_phone.dart';
+import 'reminders_screen.dart';
 
-enum PartyFilter { all, customers, suppliers, toCollect, toPay }
+enum PartyFilter { all, customers, suppliers, toCollect, toPay, hidden }
 
 enum _Sort { name, balance, recent }
 
@@ -35,6 +36,23 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
   String _q = '';
   int? _selected;
 
+  /// The party in the right pane and the navigator it lives in, new for each
+  /// party.
+  int? _shown;
+  var _pane = GlobalKey<NavigatorState>();
+
+  /// Shows another party in the pane, asking first when a form in it has
+  /// unsaved work.
+  Future<void> _show(int id) async {
+    if (id == _shown) return;
+    final nav = _pane.currentState;
+    if (nav != null) {
+      await popToFirst(nav);
+      if (nav.mounted && nav.canPop()) return;
+    }
+    if (mounted) setState(() => _selected = id);
+  }
+
   static const _splitWidth = 1000.0;
 
   String _label(PartyFilter f) => switch (f) {
@@ -43,10 +61,11 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
         PartyFilter.suppliers => 'Suppliers',
         PartyFilter.toCollect => 'To collect',
         PartyFilter.toPay => 'To pay',
+        PartyFilter.hidden => 'Hidden',
       };
 
-  bool _matches(PartyFilter f, Party p, double bal) => switch (f) {
-        PartyFilter.all => true,
+  bool _matches(PartyFilter f, Party p, double bal) => p.isActive == (f != PartyFilter.hidden) && switch (f) {
+        PartyFilter.all || PartyFilter.hidden => true,
         PartyFilter.customers => p.partyType != 'supplier',
         PartyFilter.suppliers => p.partyType != 'customer',
         PartyFilter.toCollect => bal > 0.009,
@@ -61,16 +80,11 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
       loading: const Scaffold(body: SkeletonList()),
       builder: (s) => LayoutBuilder(builder: (context, c) {
         final split = c.maxWidth >= _splitWidth;
-        final q = _q.toLowerCase();
         final last = lastActivity(s);
         final overdue = overdueCounts(s);
-        final list = s.parties.where((p) {
+        final list = s.allParties.where((p) {
           final bal = s.partyBalance[p.id] ?? 0;
-          if (!_matches(_filter, p, bal)) return false;
-          return q.isEmpty ||
-              p.name.toLowerCase().contains(q) ||
-              p.phone.contains(q) ||
-              p.gstin.toLowerCase().contains(q);
+          return _matches(_filter, p, bal) && partyMatches(p, _q);
         }).toList();
         switch (_sort) {
           case _Sort.name:
@@ -83,14 +97,23 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
             list.sort((a, b) => (last[b.id] ?? epoch).compareTo(last[a.id] ?? epoch));
         }
 
-        var selected = _selected;
-        if (split && (selected == null || !list.any((p) => p.id == selected)) && list.isNotEmpty) {
+        // A search that leaves out the party shown moves on to the first
+        // match, unless something is open on top of it.
+        var selected = _selected ?? _shown;
+        if (split &&
+            (selected == null || !list.any((p) => p.id == selected)) &&
+            list.isNotEmpty &&
+            !(_pane.currentState?.canPop() ?? false)) {
           selected = list.first.id;
+        }
+        if (split && selected != _shown) {
+          _shown = selected;
+          _pane = GlobalKey();
         }
 
         void open(Party p) {
           if (split) {
-            setState(() => _selected = p.id);
+            _show(p.id);
           } else {
             openParty(context, p.id);
           }
@@ -98,10 +121,16 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
 
         final counts = {
           for (final f in PartyFilter.values)
-            f: s.parties.where((p) => _matches(f, p, s.partyBalance[p.id] ?? 0)).length,
+            f: s.allParties.where((p) => _matches(f, p, s.partyBalance[p.id] ?? 0)).length,
         };
 
-        if (isPhone(context)) return _phone(context, s, list, counts, overdue);
+        // Hidden is offered only when something is hidden.
+        final filters = [
+          for (final f in PartyFilter.values)
+            if (f != PartyFilter.hidden || counts[f]! > 0 || _filter == f) f,
+        ];
+
+        if (isPhone(context)) return _phone(context, s, list, counts, overdue, filters);
 
         final page = AppPage(
           title: 'Parties',
@@ -110,6 +139,7 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
               : '${s.parties.length} ${s.parties.length == 1 ? 'party' : 'parties'}',
           maxWidth: split ? 520 : 1120,
           actions: [
+            if (overdue.isNotEmpty) _remindButton(),
             PopupMenuButton<_Sort>(
               tooltip: 'Sort',
               icon: const Icon(Icons.sort_rounded),
@@ -167,7 +197,7 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
                   const SizedBox(height: Space.lg),
                   FilterChipBar<PartyFilter>(
                     options: [
-                      for (final f in PartyFilter.values) FilterOption(f, _label(f), count: counts[f]),
+                      for (final f in filters) FilterOption(f, _label(f), count: counts[f]),
                     ],
                     selected: _filter,
                     onSelected: (f) => setState(() => _filter = f),
@@ -183,7 +213,7 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
                       ),
                     )
                   else
-                    ..._rows(context, list, s.partyBalance, overdue, selected, split, open),
+                    ..._rows(context, s, list, s.partyBalance, overdue, selected, split, open),
                 ],
         );
 
@@ -202,7 +232,7 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
                     ),
                   )
                 : Navigator(
-                    key: ValueKey('party-pane-$sel'),
+                    key: _pane,
                     onGenerateRoute: (_) => MaterialPageRoute(
                       builder: (_) => PartyDetailScreen(partyId: sel),
                     ),
@@ -212,6 +242,13 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
       }),
     );
   }
+
+  Widget _remindButton() => IconButton(
+        key: const Key('party-reminders'),
+        tooltip: 'Remind overdue customers',
+        icon: const Icon(Icons.notifications_active_outlined),
+        onPressed: () => push(context, const RemindersScreen()),
+      );
 
   String _sortLabel(_Sort s) => switch (s) {
         _Sort.name => 'Name, A to Z',
@@ -226,6 +263,7 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
     List<Party> list,
     Map<PartyFilter, int> counts,
     Map<int, int> overdue,
+    List<PartyFilter> filters,
   ) {
     void newParty() => push(context, const PartyFormScreen());
     final filterLabel = switch (_filter) {
@@ -237,6 +275,7 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
       searchHint: 'Search name, phone or GSTIN',
       onSearch: s.parties.isEmpty ? null : (v) => setState(() => _q = v.trim()),
       actions: [
+        if (overdue.isNotEmpty) _remindButton(),
         if (s.parties.isNotEmpty)
           IconButton(
             key: const Key('party-sort'),
@@ -277,7 +316,7 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
               value: _filter,
               onChanged: (f) => setState(() => _filter = f),
               options: [
-                for (final f in PartyFilter.values)
+                for (final f in filters)
                   ChoiceOption(f, f == PartyFilter.all ? 'All parties' : _label(f), count: counts[f]),
               ],
             ),
@@ -318,6 +357,7 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
 
   List<Widget> _rows(
     BuildContext context,
+    BooksSnapshot s,
     List<Party> list,
     Map<int, double> balances,
     Map<int, int> overdue,
@@ -357,6 +397,7 @@ class _PartyListScreenState extends ConsumerState<PartyListScreen> {
           overdue: overdue[p.id] ?? 0,
           selected: split && p.id == selected,
           swipe: !split,
+          remind: canRemind(s, p),
           onTap: () => open(p),
         ),
       ));
@@ -459,6 +500,7 @@ class _PartyRow extends ConsumerWidget {
     required this.overdue,
     required this.selected,
     required this.swipe,
+    required this.remind,
     required this.onTap,
   });
 
@@ -467,6 +509,9 @@ class _PartyRow extends ConsumerWidget {
   final int overdue;
   final bool selected;
   final bool swipe;
+
+  /// Whether a payment reminder makes sense (see [canRemind]).
+  final bool remind;
   final VoidCallback onTap;
 
   @override
@@ -508,7 +553,7 @@ class _PartyRow extends ConsumerWidget {
     if (!swipe) return row;
     return Dismissible(
       key: ValueKey('party-${p.id}'),
-      direction: balance > 0.009 ? DismissDirection.horizontal : DismissDirection.startToEnd,
+      direction: remind ? DismissDirection.horizontal : DismissDirection.startToEnd,
       background: _swipeBg(context, Icons.payments_rounded, 'Record payment', AppColors.brand, Alignment.centerLeft),
       secondaryBackground:
           _swipeBg(context, Icons.chat_rounded, 'Remind', AppColors.positive, Alignment.centerRight),

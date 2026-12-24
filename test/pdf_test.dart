@@ -6,6 +6,7 @@ import 'package:apexbooks/data/business.dart';
 import 'package:apexbooks/data/db.dart';
 import 'package:apexbooks/data/repos.dart';
 import 'package:apexbooks/pdf/invoice_pdf.dart';
+import 'package:apexbooks/pdf/statement_pdf.dart';
 import 'package:apexbooks/pdf/sample_document.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf/pdf.dart';
@@ -139,8 +140,24 @@ void main() {
       createdAt: now,
     );
     final entries = partyLedger(party, [txn()]);
-    final bytes = await buildStatementPdf(business, party, entries, fonts);
-    expect(String.fromCharCodes(bytes.sublist(0, 5)), '%PDF-');
+    final account = Account(
+      id: 1,
+      name: 'HDFC Current',
+      kind: 'bank',
+      bankName: 'HDFC',
+      accountNumber: '',
+      ifsc: '',
+      upiId: '',
+      openingBalance: -2500,
+      isActive: true,
+    );
+    for (final bytes in [
+      await buildStatementPdf(business, party, entries, fonts),
+      await buildStatementPdf(business, party, const [], fonts, period: '01 Jul 2026 to 31 Jul 2026'),
+      await buildAccountStatementPdf(business, account, entries, fonts, period: 'Up to 31 Jul 2026'),
+    ]) {
+      expect(String.fromCharCodes(bytes.sublist(0, 5)), '%PDF-');
+    }
   });
 
   group('InvoiceTemplate.parse', () {

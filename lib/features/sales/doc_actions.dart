@@ -90,6 +90,7 @@ Future<void> recordPaymentFor(BuildContext context, TxnWithLines doc, double due
         type: doc.type.side != TxnSide.sale ? TxnType.paymentOut : TxnType.paymentIn,
         partyId: doc.txn.partyId,
         amount: due,
+        docId: doc.txn.id,
         note: 'Against ${docNumber(doc.txn)}',
       ),
     );

@@ -345,6 +345,20 @@ void main() {
     expect(await TxnRepo(other).history(id), isEmpty);
   });
 
+  test('a backup keeps which payment settles which invoice', () async {
+    final inv = await doc(TxnType.saleInvoice, [(100, 18)]);
+    final note = await doc(TxnType.saleReturn, [(100, 18)]);
+    expect((await backupData(db)).containsKey('settlements'), isFalse, reason: 'unchanged books give the same data');
+    await db.into(db.settlements).insert(SettlementsCompanion.insert(sourceId: note, docId: Value(inv)));
+    final other = AppDatabase(NativeDatabase.memory());
+    addTearDown(other.close);
+    await restoreBackup(other, jsonEncode(await backupData(db)));
+    final kept = (await other.select(other.settlements).get()).single;
+    expect((kept.sourceId, kept.docId, kept.amount), (note, inv, 0));
+    await eraseBooks(other);
+    expect(await other.select(other.settlements).get(), isEmpty);
+  });
+
   test('books from before this version are upgraded in place', () async {
     final dir = await Directory.systemTemp.createTemp('apex_v1');
     final file = File('${dir.path}/books.sqlite');
@@ -354,12 +368,14 @@ void main() {
         TxnsCompanion.insert(type: 'saleInvoice', date: _from), [TxnLinesCompanion.insert(txnId: 0, name: 'Old line')]);
     await made.customStatement('ALTER TABLE txn_lines DROP COLUMN unit_cost');
     await made.customStatement('DROP TABLE txn_history');
+    await made.customStatement('DROP TABLE settlements');
     await made.customStatement('PRAGMA user_version = 1');
     await made.close();
     final old = AppDatabase(NativeDatabase(file));
     final line = (await old.select(old.txnLines).get()).single;
     expect((line.name, line.unitCost), ('Old line', null));
     expect(await TxnRepo(old).history(id), isEmpty);
+    expect(await old.select(old.settlements).get(), isEmpty);
     await TxnRepo(old).delete(id);
     expect((await TxnRepo(old).history(id)).single.action, 'deleted');
     await old.close();

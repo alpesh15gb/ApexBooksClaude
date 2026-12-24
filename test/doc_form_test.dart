@@ -45,9 +45,9 @@ class FailsOnce extends TxnRepo {
   int calls = 0;
 
   @override
-  Future<int> save(TxnsCompanion txn, List<TxnLinesCompanion> lines, {int? convertedFromId}) {
+  Future<int> save(TxnsCompanion txn, List<TxnLinesCompanion> lines, {int? convertedFromId, List<SettleLink>? settles}) {
     if (calls++ == 0) throw StateError('disk is full');
-    return super.save(txn, lines, convertedFromId: convertedFromId);
+    return super.save(txn, lines, convertedFromId: convertedFromId, settles: settles);
   }
 }
 

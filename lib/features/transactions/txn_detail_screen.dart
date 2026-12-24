@@ -24,6 +24,7 @@ import '../sales/save_success_sheet.dart';
 import 'doc_draft.dart' show LineDraft;
 import 'doc_form/line_item_card.dart';
 import 'returns.dart';
+import 'settled_by.dart';
 import 'txn_tile.dart' show docChip;
 
 /// Whether [doc] has anything to do with GST: the business is registered, or
@@ -271,6 +272,7 @@ class _Detail extends ConsumerWidget {
             _PartyCard(txn: t, snapshot: snapshot, purchase: type.side == TxnSide.purchase || type == TxnType.expense),
             const SizedBox(height: Space.lg),
           ],
+          SettledBySection(txn: t, snapshot: snapshot),
           if (_hasTimeline(t, type)) ...[
             _Timeline(txn: t, type: type, due: due, snapshot: snapshot),
             const SizedBox(height: Space.lg),
@@ -288,7 +290,7 @@ class _Detail extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.only(top: Space.sm),
               child: Text(
-                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first.',
+                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first, unless you choose others.',
                 style: context.tt.bodySmall,
               ),
             ),
@@ -704,14 +706,17 @@ class _Timeline extends ConsumerWidget {
     }
     events.add(_Event(iconFor(type), colorFor(type), '${type.shortLabel} created for ${inr(txn.total)}',
         dateFmt(txn.date)));
-    final returned = returnSourceOf(snapshot.txns, noteType: type, refNo: txn.refNo, partyId: txn.partyId);
+    final linked = returnSourceType(type) == null
+        ? null
+        : snapshot.settlements.where((l) => l.sourceId == txn.id && l.docId != null).firstOrNull;
+    final returned = snapshot.txnById[linked?.docId] ?? returnSourceOf(snapshot.txns, noteType: type, refNo: txn.refNo, partyId: txn.partyId);
     if (returned != null) {
       events.add(_Event(Icons.assignment_return_rounded, AppColors.violet,
           'Return of ${typeOf(returned).shortLabel.toLowerCase()} ${docNumber(returned)}', dateFmt(returned.date),
           onTap: () => openTxn(context, returned)));
     }
     if (hasDue(type)) {
-      for (final n in returnsOf(snapshot.txns, txn).reversed) {
+      for (final n in returnsOf(snapshot.txns, txn, snapshot.settlements).reversed) {
         events.add(_Event(Icons.assignment_return_rounded, AppColors.violet,
             '${inr(n.total)} returned on ${typeOf(n).shortLabel.toLowerCase()} ${docNumber(n)}', dateFmt(n.date),
             onTap: () => openTxn(context, n)));
@@ -724,7 +729,7 @@ class _Timeline extends ConsumerWidget {
       final later = round2(txn.total - txn.paid - due);
       if (txn.status == 'active' && later > 0.009) {
         events.add(_Event(Icons.task_alt_rounded, AppColors.positive, '${inr(later)} settled later',
-            'By payments or returns, oldest documents first'));
+            'By payments or returns'));
       }
       if (txn.status == 'active') {
         events.add(due > 0.009
@@ -964,6 +969,7 @@ class _PhoneDetail extends ConsumerWidget {
                   AmountLine('Party balance', '', trailing: BalanceText(balance, showLabel: true)),
               ],
             ),
+          SettledBySection(txn: t, snapshot: snapshot),
           if (_hasTimeline(t, type))
             Padding(
               padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.md),
@@ -999,7 +1005,7 @@ class _PhoneDetail extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: kPhonePad),
               child: Text(
-                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first.',
+                'Payments settle the oldest open ${type == TxnType.paymentIn ? 'invoices' : 'bills'} of this party first, unless you choose others.',
                 style: context.tt.bodySmall,
               ),
             ),

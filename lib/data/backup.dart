@@ -15,6 +15,7 @@ Future<String> exportBackup(AppDatabase db) async {
 /// same books always give the same data (sync compares them).
 Future<Map<String, dynamic>> backupData(AppDatabase db) async {
   final history = await db.select(db.txnHistory).get();
+  final settlements = await db.select(db.settlements).get();
   return {
     'format': backupFormat,
     'version': backupVersion,
@@ -31,6 +32,7 @@ Future<Map<String, dynamic>> backupData(AppDatabase db) async {
       for (final r in await db.select(db.txnLines).get()) r.toJson()..removeWhere((k, v) => k == 'unitCost' && v == null),
     ],
     if (history.isNotEmpty) 'txnHistory': [for (final r in history) r.toJson()],
+    if (settlements.isNotEmpty) 'settlements': [for (final r in settlements) r.toJson()],
     'stockAdjustments': [for (final r in await db.select(db.stockAdjustments).get()) r.toJson()],
     'settings': [for (final r in await db.select(db.appSettings).get()) r.toJson()],
   };
@@ -90,6 +92,9 @@ Future<void> restoreBackup(AppDatabase db, String json) async {
       if (m['txnHistory'] is List) {
         b.insertAll(db.txnHistory, [for (final r in _rows(m, 'txnHistory')) TxnEvent.fromJson(r)]);
       }
+      if (m['settlements'] is List) {
+        b.insertAll(db.settlements, [for (final r in _rows(m, 'settlements')) Settlement.fromJson(r)]);
+      }
       b.insertAll(db.stockAdjustments, [for (final r in _rows(m, 'stockAdjustments')) StockAdjustment.fromJson(r)]);
       b.insertAll(db.appSettings, [for (final r in _rows(m, 'settings')) AppSetting.fromJson(r)]);
     });
@@ -101,6 +106,7 @@ Future<void> restoreBackup(AppDatabase db, String json) async {
 Future<void> eraseBooks(AppDatabase db) => db.transaction(() => _clear(db));
 
 Future<void> _clear(AppDatabase db) async {
+  await db.delete(db.settlements).go();
   await db.delete(db.txnHistory).go();
   await db.delete(db.txnLines).go();
   await db.delete(db.stockAdjustments).go();
