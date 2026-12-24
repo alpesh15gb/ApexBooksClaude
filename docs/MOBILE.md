@@ -220,7 +220,7 @@ Changes:
 4. **Payment in/out** (33): `PhoneFormScaffold`:
    - Party `FieldTile` (reuse `showPartyPicker`)
    - Amount, Date, Received in, Mode, Reference
-   - "Settle invoices": a list of the open invoices with switches, oldest first
+   - "Settle invoices": a list of the open invoices, oldest first, each with a tick and an amount
    - a `PhoneActionBar`
 5. **Cash and bank** (34): accounts as rows with balances, a `SummaryStrip` total, and account detail as transaction rows.
 6. **Transfer** (35): `PhoneFormScaffold` with From and To account tiles, Amount, Date and Note.

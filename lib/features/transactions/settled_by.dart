@@ -5,13 +5,16 @@ import '../../core/format.dart';
 import '../../data/books.dart';
 import '../../data/db.dart';
 import '../../data/providers.dart';
+import '../../data/repos.dart' show SettleLink;
 import '../../data/txn_type.dart';
 import '../../ui/ui.dart';
+import '../../widgets/common.dart';
 import '../nav.dart';
+import 'payment_form_screen.dart';
 
 /// On an invoice or bill: the payments and notes that settled it. On a
-/// payment or note: what it settled and what is left as an advance. Shows
-/// nothing when there is nothing to tell.
+/// payment or note: what it settled and what is left as an advance. An open
+/// invoice also offers the party's advance. Shows nothing when there is nothing to tell.
 class SettledBySection extends ConsumerWidget {
   const SettledBySection({super.key, required this.txn, required this.snapshot});
   final Txn txn;
@@ -23,37 +26,53 @@ class SettledBySection extends ConsumerWidget {
     if (!isActive(txn) || txn.partyId == null) return const SizedBox.shrink();
     final from = snapshot.settledBy(txn.id), to = snapshot.settles(txn.id);
     final isDoc = type == TxnType.saleInvoice || type == TxnType.purchaseBill || type == TxnType.expense;
-    final used = to.fold<double>(0, (a, l) => a + l.amount);
-    // Part of a payment can also have gone back as a refund; the party's
-    // unused credit says how much is really still there.
-    final free = (snapshot.settled.unused[txn.partyId] ?? 0).abs();
-    final left = isDoc ? 0.0 : [round2(partyDelta(txn).abs() - used), free].reduce((a, b) => a < b ? a : b);
-    if (from.isEmpty && to.isEmpty && left < 0.01) return const SizedBox.shrink();
+    final left = isDoc ? 0.0 : snapshot.settled.free[txn.id] ?? 0.0;
+    final due = isDoc ? snapshot.dues[txn.id] ?? 0.0 : 0.0;
+    // As much of the party's advances as this one needs.
+    final parts = <({int sourceId, double amount})>[];
+    var need = due;
+    for (final a in due > 0.009 ? snapshot.advancesFor(txn) : const <({int sourceId, double amount})>[]) {
+      if (need < 0.01) break;
+      final v = a.amount < need ? a.amount : need;
+      parts.add((sourceId: a.sourceId, amount: v));
+      need = round2(need - v);
+    }
+    final usable = round2(parts.fold(0, (a, p) => a + p.amount));
+    if (from.isEmpty && to.isEmpty && left < 0.01 && usable < 0.01) return const SizedBox.shrink();
 
     // An invoice is paid by others; everything else pays others. A bill can
     // do both when it is set off against an invoice.
     final setOff = type == TxnType.purchaseBill && to.any((l) => l.chosen);
-    final rows = [
-      for (final l in from) (l.sourceId, l.amount),
-      for (final l in to) (l.docId, l.amount),
+    final byId = <int?, double>{};
+    for (final l in from) {
+      byId[l.sourceId] = round2((byId[l.sourceId] ?? 0) + l.amount);
+    }
+    for (final l in to) {
+      byId[l.docId] = round2((byId[l.docId] ?? 0) + l.amount);
+    }
+    // Payments that can be taken off again and kept as an advance.
+    final payments = [
+      if (isDoc)
+        for (final id in byId.keys)
+          if (snapshot.txnById[id] case final t? when typeOf(t).isPayment) t.id,
     ];
     final phone = isPhone(context);
     final children = <Widget>[
-      for (final (id, amount) in rows) _row(context, id, amount),
+      for (final e in byId.entries) _row(context, e.key, e.value),
       if (left > 0.009) _line(context, 'Left as advance', null, left, null),
+      if (usable > 0.009)
+        _action(context, Icons.savings_outlined, 'Use advance ${inr(usable)}', () => _useAdvance(context, ref, parts),
+            key: const Key('use-advance')),
+      if (payments.isNotEmpty)
+        _action(context, Icons.link_off_rounded, 'Keep this money as advance', () => _takeOff(context, ref, payments),
+            key: const Key('take-off')),
+      if (type.isPayment)
+        _action(context, Icons.tune_rounded, 'Change what it settles',
+            () => push(context, PaymentFormScreen(type: type, editId: txn.id)),
+            key: const Key('change-split')),
       if (setOff)
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: phone ? Space.sm : 0),
-            child: TextButton.icon(
-              style: TextButton.styleFrom(minimumSize: const Size(0, kTapTarget)),
-              onPressed: () => ref.read(txnRepoProvider).undoSetOff([txn.id]),
-              icon: const Icon(Icons.undo_rounded, size: 18),
-              label: const Text('Undo the set-off'),
-            ),
-          ),
-        ),
+        _action(context, Icons.undo_rounded, 'Undo the set-off',
+            () => ref.read(txnRepoProvider).undoSetOff([txn.id])),
     ];
     final title = isDoc ? 'Payments' : 'Settles';
     if (phone) return FormSection(title: title, children: children);
@@ -68,6 +87,37 @@ class SettledBySection extends ConsumerWidget {
       ),
     );
   }
+
+  Future<void> _useAdvance(
+      BuildContext context, WidgetRef ref, List<({int sourceId, double amount})> parts) async {
+    await ref.read(txnRepoProvider).useAdvance(txn.id, parts);
+    if (context.mounted) showSnack(context, 'Advance used');
+  }
+
+  Future<void> _takeOff(BuildContext context, WidgetRef ref, List<int> payments) async {
+    await ref.read(txnRepoProvider).takeOff(txn.id, {
+      for (final id in payments)
+        id: <SettleLink>[
+          for (final l in snapshot.settles(id))
+            if (l.docId != txn.id) (docId: l.docId, amount: l.amount),
+        ],
+    });
+    if (context.mounted) showSnack(context, 'Taken off and kept as an advance');
+  }
+
+  Widget _action(BuildContext context, IconData icon, String label, VoidCallback onTap, {Key? key}) => Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: isPhone(context) ? Space.sm : 0),
+          child: TextButton.icon(
+            key: key,
+            style: TextButton.styleFrom(minimumSize: const Size(0, kTapTarget)),
+            onPressed: onTap,
+            icon: Icon(icon, size: 18),
+            label: Text(label),
+          ),
+        ),
+      );
 
   Widget _row(BuildContext context, int? id, double amount) {
     if (id == null) return _line(context, 'Opening balance', null, amount, null);

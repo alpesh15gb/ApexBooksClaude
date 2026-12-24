@@ -192,6 +192,32 @@ void main() {
       expect(await repo.returnsOf(a), isEmpty);
     });
 
+    test('money kept as an advance waits until it is used', () async {
+      for (final (kind, docType, payType) in [
+        ('customer', TxnType.saleInvoice, TxnType.paymentIn),
+        ('supplier', TxnType.purchaseBill, TxnType.paymentOut),
+        ('both', TxnType.saleInvoice, TxnType.paymentIn),
+      ]) {
+        final p = await party(type: kind);
+        final a = await doc(p, docType, 1000);
+        final pay = await doc(p, payType, 600, settles: [(docId: a, amount: 200), (docId: null, amount: 0)]);
+        final b = await doc(p, docType, 300);
+        var s = await books();
+        expect((s.dues[a], s.dues[b], s.settled.free[pay]), (800, 300, 400), reason: kind);
+        check(s, p);
+        final parts = s.advancesFor(s.txnById[b]!);
+        expect(parts, [(sourceId: pay, amount: 400)]);
+        await repo.useAdvance(b, [(sourceId: pay, amount: 300)]);
+        s = await books();
+        expect((s.dues[a], s.dues[b], s.settled.free[pay]), (800, 0, 100), reason: kind);
+        // Given back as a refund, nothing is left to use.
+        await doc(p, payType == TxnType.paymentIn ? TxnType.paymentOut : TxnType.paymentIn, 100);
+        s = await books();
+        if (kind != 'both') expect(s.advancesFor(s.txnById[a]!), isEmpty);
+        check(s, p);
+      }
+    });
+
     test('a payment can be put on the opening balance', () async {
       final p = await party(opening: 400);
       final a = await doc(p, TxnType.saleInvoice, 300);
@@ -247,6 +273,7 @@ void main() {
         final links = [
           for (final id in ids)
             if (r.nextInt(4) == 0) (docId: r.nextInt(8) == 0 ? null : id, amount: round2(r.nextInt(60000) / 100)),
+          if (r.nextInt(3) == 0) (docId: null, amount: 0.0),
         ];
         ids.add(await doc(p, type, total, paid: paid, settles: links));
       }
