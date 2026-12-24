@@ -131,8 +131,8 @@ class AccountRepo {
   AccountRepo(this.db);
   final AppDatabase db;
 
-  Future<List<Account>> all() => (db.select(db.accounts)
-        ..where((a) => a.isActive.equals(true))
+  Future<List<Account>> all({bool includeInactive = false}) => (db.select(db.accounts)
+        ..where((a) => includeInactive ? const Constant(true) : a.isActive.equals(true))
         ..orderBy([
           (a) => OrderingTerm.asc(a.kind),
           (a) => OrderingTerm.asc(a.id),

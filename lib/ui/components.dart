@@ -408,6 +408,7 @@ class ListRow extends StatelessWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.subtitleLines = 1,
     this.leading,
     this.trailing,
     this.trailingSub,
@@ -419,6 +420,7 @@ class ListRow extends StatelessWidget {
 
   final String title;
   final String? subtitle;
+  final int subtitleLines;
   final Widget? leading;
 
   /// Usually an amount; rendered bold and tabular when a String.
@@ -457,7 +459,7 @@ class ListRow extends StatelessWidget {
               if (subtitle != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
+                  child: Text(subtitle!, maxLines: subtitleLines, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
                 ),
             ]),
           ),

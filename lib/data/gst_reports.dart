@@ -293,7 +293,9 @@ class Gstr3bReport {
     required this.ineligibleItc,
     required this.payable,
     required this.itcCarryForward,
+    this.outputCarryForward = noCredit,
     this.opening = noCredit,
+    this.openingOutput = noCredit,
   });
 
   /// 3.1(a) Outward taxable supplies (other than zero rated, nil and exempt).
@@ -316,12 +318,21 @@ class Gstr3bReport {
   final TaxHeads payable;
   final TaxHeads itcCarryForward;
 
-  /// Credit brought forward from the month before.
+  /// Output tax below zero, when credit notes come to more than the sales.
+  /// It lowers the output tax of the next return, tax by tax.
+  final TaxHeads outputCarryForward;
+
+  /// Credit brought forward from the return before.
   final TaxHeads opening;
+
+  /// Negative output tax brought forward from the return before.
+  final TaxHeads openingOutput;
 }
 
 typedef TaxHeads = ({double igst, double cgst, double sgst});
 const TaxHeads noCredit = (igst: 0, cgst: 0, sgst: 0);
+
+double sumHeads(TaxHeads t) => round2(t.igst + t.cgst + t.sgst);
 
 /// Pays [out]put tax with [credit] in the order the GST rules set, leaving
 /// the least to pay in cash.
@@ -367,8 +378,21 @@ const TaxHeads noCredit = (igst: 0, cgst: 0, sgst: 0);
 }
 
 Gstr3bReport buildGstr3b(List<Txn> txns, List<TxnLine> lines,
-    {required DateTime from, required DateTime to, required String businessState, TaxHeads opening = noCredit}) {
-  final linesByTxn = groupBy(lines, (TxnLine l) => l.txnId);
+        {required DateTime from,
+        required DateTime to,
+        required String businessState,
+        TaxHeads opening = noCredit,
+        TaxHeads openingOutput = noCredit}) =>
+    gstr3bOf(txns, groupBy(lines, (TxnLine l) => l.txnId),
+        from: from, to: to, businessState: businessState, opening: opening, openingOutput: openingOutput);
+
+/// [buildGstr3b] with the lines already grouped, for working out many months.
+Gstr3bReport gstr3bOf(Iterable<Txn> txns, Map<int, List<TxnLine>> linesByTxn,
+    {required DateTime from,
+    required DateTime to,
+    required String businessState,
+    TaxHeads opening = noCredit,
+    TaxHeads openingOutput = noCredit}) {
   final outward = TaxAmounts();
   final nil = TaxAmounts();
   final inter = <String, TaxAmounts>{};
@@ -407,10 +431,18 @@ Gstr3bReport buildGstr3b(List<Txn> txns, List<TxnLine> lines,
     }
   }
 
-  final paid = setOffCredit(
-    (igst: outward.igst, cgst: outward.cgst, sgst: outward.sgst),
-    (igst: itc.igst + opening.igst, cgst: itc.cgst + opening.cgst, sgst: itc.sgst + opening.sgst),
-  );
+  // Each tax on its own: credit below zero (more returned to suppliers than
+  // bought) has to be paid, so it joins the output tax. Output tax below zero
+  // lowers the next return instead.
+  double pos(double v) => v > 0 ? round2(v) : 0;
+  double due(double out, double before, double credit) => out - before + pos(-credit);
+  final crI = itc.igst + opening.igst;
+  final crC = itc.cgst + opening.cgst;
+  final crS = itc.sgst + opening.sgst;
+  final outI = due(outward.igst, openingOutput.igst, crI);
+  final outC = due(outward.cgst, openingOutput.cgst, crC);
+  final outS = due(outward.sgst, openingOutput.sgst, crS);
+  final paid = setOffCredit((igst: outI, cgst: outC, sgst: outS), (igst: crI, cgst: crC, sgst: crS));
 
   return Gstr3bReport(
     outward: outward,
@@ -420,7 +452,9 @@ Gstr3bReport buildGstr3b(List<Txn> txns, List<TxnLine> lines,
     ineligibleItc: inelig,
     payable: paid.payable,
     itcCarryForward: paid.left,
+    outputCarryForward: (igst: pos(-outI), cgst: pos(-outC), sgst: pos(-outS)),
     opening: opening,
+    openingOutput: openingOutput,
   );
 }
 
@@ -435,6 +469,11 @@ class ProfitLoss {
     required this.purchaseReturns,
     required this.expenses,
     required this.otherIncome,
+    this.purchaseCharges = 0,
+    this.stockWrittenOff = 0,
+    this.discountGiven = 0,
+    this.discountReceived = 0,
+    this.noCostItems = const {},
   });
 
   /// Taxable value of sale invoices.
@@ -457,11 +496,29 @@ class ProfitLoss {
   final Map<String, double> expenses;
   final Map<String, double> otherIncome;
 
+  /// Extra charges on purchase bills (freight, loading), net of returns.
+  final double purchaseCharges;
+
+  /// Stock taken out as damaged, lost or expired, at cost.
+  final double stockWrittenOff;
+
+  /// Discounts settled on payments: given to customers, had from suppliers.
+  final double discountGiven;
+  final double discountReceived;
+
+  /// Items sold in the period whose cost isn't known, so the profit on them
+  /// is overstated.
+  final Set<int> noCostItems;
+
   double get netSales => round2(sales - saleReturns + otherCharges);
-  double get grossProfit => round2(netSales - costOfGoodsSold - directCosts);
+
+  /// Everything taken off net sales to reach [grossProfit].
+  double get totalDirectCosts => round2(costOfGoodsSold + directCosts + purchaseCharges + stockWrittenOff);
+  double get grossProfit => round2(netSales - totalDirectCosts);
   double get totalExpenses => round2(expenses.values.sum);
   double get totalOtherIncome => round2(otherIncome.values.sum);
-  double get netProfit => round2(grossProfit - totalExpenses + totalOtherIncome);
+  double get netProfit =>
+      round2(grossProfit - totalExpenses - discountGiven + totalOtherIncome + discountReceived);
 }
 
 /// What one unit of [i] costs the business. A registered business claims the
@@ -473,12 +530,44 @@ double purchaseCostExTax(Item i) => i.purchasePriceInclTax && i.taxRate > 0
     ? i.purchasePrice / (1 + i.taxRate / 100)
     : i.purchasePrice;
 
+/// What a unit cost when [l] was sold, or its price today on lines saved
+/// before the cost was kept. Null when neither is known.
+double? soldCostOf(TxnLine l, Item i, {required bool registered}) {
+  final c = l.unitCost ?? unitCostOf(i, registered: registered);
+  return c > 0 ? c : null;
+}
+
+/// What [items] in stock cost to buy. Stock below zero counts as none.
+double stockValueAtCost(Iterable<Item> items, Map<int, double> stock, {required bool registered}) =>
+    round2(_inStock(items, stock).map((i) => stock[i.id]! * unitCostOf(i, registered: registered)).sum);
+
+/// What [items] in stock would sell for. A registered business passes the GST
+/// in the price on, so it is left out.
+double stockValueAtSale(Iterable<Item> items, Map<int, double> stock, {required bool registered}) =>
+    round2(_inStock(items, stock)
+        .map((i) => stock[i.id]! * (registered && i.salePriceInclTax ? i.salePrice / (1 + i.taxRate / 100) : i.salePrice))
+        .sum);
+
+Iterable<Item> _inStock(Iterable<Item> items, Map<int, double> stock) =>
+    items.where((i) => i.itemType == 'product' && (stock[i.id] ?? 0) > 0);
+
+final _lossWords =
+    RegExp(r'\b(damag\w*|expir\w*|lost|loss(es)?|brok\w*|break\w*|theft|stolen|spoil\w*|wast\w*|rotten|leak\w*)\b', caseSensitive: false);
+
+/// Whether a stock change took goods out because they were damaged, lost or
+/// expired. Other reasons (a recount, own use) are not a loss of the business.
+bool isWriteOff(StockAdjustment a) => a.qty < 0 && _lossWords.hasMatch(a.note);
+
 ProfitLoss buildProfitLoss(List<Txn> txns, List<TxnLine> lines, List<Item> items,
-    {required DateTime from, required DateTime to, bool registered = true}) {
+    {required DateTime from,
+    required DateTime to,
+    bool registered = true,
+    List<StockAdjustment> adjustments = const []}) {
   final itemById = {for (final i in items) i.id: i};
   final linesByTxn = groupBy(lines, (TxnLine l) => l.txnId);
   var sales = 0.0, returns = 0.0, charges = 0.0, cogs = 0.0, direct = 0.0;
-  var purchases = 0.0, pReturns = 0.0;
+  var purchases = 0.0, pReturns = 0.0, pCharges = 0.0, lost = 0.0, given = 0.0, received = 0.0;
+  final noCost = <int>{};
   final expenses = <String, double>{};
   final income = <String, double>{};
 
@@ -505,14 +594,18 @@ ProfitLoss buildProfitLoss(List<Txn> txns, List<TxnLine> lines, List<Item> items
         for (final l in linesByTxn[t.id] ?? const <TxnLine>[]) {
           final item = l.itemId == null ? null : itemById[l.itemId];
           if (item != null && item.itemType == 'product') {
-            cogs += sign * l.qty * (l.unitCost ?? unitCostOf(item, registered: registered));
+            final cost = soldCostOf(l, item, registered: registered);
+            cogs += sign * l.qty * (cost ?? 0);
+            if (cost == null && sign > 0) noCost.add(item.id);
           }
         }
       case TxnType.purchaseBill:
         purchases += t.taxable;
+        pCharges += t.additionalCharges;
         direct += nonStock(t);
       case TxnType.purchaseReturn:
         pReturns += t.taxable;
+        pCharges -= t.additionalCharges;
         direct -= nonStock(t);
       case TxnType.expense:
         final k = t.category.isEmpty ? 'Other' : t.category;
@@ -521,9 +614,18 @@ ProfitLoss buildProfitLoss(List<Txn> txns, List<TxnLine> lines, List<Item> items
       case TxnType.otherIncome:
         final k = t.category.isEmpty ? 'Other' : t.category;
         income[k] = round2((income[k] ?? 0) + t.total);
+      case TxnType.paymentIn:
+        given += t.discount;
+      case TxnType.paymentOut:
+        received += t.discount;
       default:
         break;
     }
+  }
+  for (final a in adjustments) {
+    final item = itemById[a.itemId];
+    if (item == null || !isWriteOff(a) || !inRange(a.date, from, to)) continue;
+    lost -= a.qty * unitCostOf(item, registered: registered);
   }
   return ProfitLoss(
     sales: round2(sales),
@@ -535,6 +637,11 @@ ProfitLoss buildProfitLoss(List<Txn> txns, List<TxnLine> lines, List<Item> items
     purchaseReturns: round2(pReturns),
     expenses: expenses,
     otherIncome: income,
+    purchaseCharges: round2(pCharges),
+    stockWrittenOff: round2(lost),
+    discountGiven: round2(given),
+    discountReceived: round2(received),
+    noCostItems: noCost,
   );
 }
 
@@ -544,6 +651,9 @@ class ItemMovement {
   double amount = 0;
 }
 
+/// Where [itemWiseTotals] puts lines typed in without picking an item.
+const typedInLines = 0;
+
 Map<int, ItemMovement> itemWiseTotals(List<Txn> txns, List<TxnLine> lines,
     {required TxnSide side, required DateTime from, required DateTime to}) {
   final main = side == TxnSide.sale ? TxnType.saleInvoice : TxnType.purchaseBill;
@@ -552,12 +662,12 @@ Map<int, ItemMovement> itemWiseTotals(List<Txn> txns, List<TxnLine> lines,
   final m = <int, ItemMovement>{};
   for (final l in lines) {
     final t = txnById[l.txnId];
-    if (t == null || l.itemId == null || !isActive(t) || !inRange(t.date, from, to)) {
+    if (t == null || !isActive(t) || !inRange(t.date, from, to)) {
       continue;
     }
     final sign = t.type == main.name ? 1.0 : (t.type == ret.name ? -1.0 : 0.0);
     if (sign == 0) continue;
-    final mv = m.putIfAbsent(l.itemId!, ItemMovement.new);
+    final mv = m.putIfAbsent(l.itemId ?? typedInLines, ItemMovement.new);
     mv.qty += sign * l.qty;
     mv.amount = round2(mv.amount + sign * l.taxable);
   }

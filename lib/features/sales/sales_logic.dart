@@ -43,6 +43,7 @@ enum StatusFilter {
   unpaid('Unpaid'),
   partial('Partly paid'),
   overdue('Overdue'),
+  dueSoon('Due in 7 days'),
   paid('Paid'),
   open('Open'),
   converted('Converted');
@@ -54,7 +55,7 @@ enum StatusFilter {
   static List<StatusFilter> forType(TxnType? type) {
     if (type == null) return const [all];
     if (type == TxnType.saleInvoice || type == TxnType.purchaseBill) {
-      return const [all, unpaid, partial, overdue, paid];
+      return const [all, unpaid, partial, overdue, dueSoon, paid];
     }
     if (type.isDraftLike) return const [all, open, converted];
     return const [all];
@@ -78,7 +79,20 @@ DocStatus docStatus(Txn t, double due, {DateTime? today}) {
   };
 }
 
+/// Money is owed and falls due today or in the next 7 days.
+bool isDueSoon(Txn t, double due, {DateTime? today}) {
+  if (!isActive(t) || t.dueDate == null || due <= 0.009) return false;
+  final days = dateOnly(t.dueDate!).difference(dateOnly(today ?? DateTime.now())).inDays;
+  return days >= 0 && days <= 7;
+}
+
+/// Whether [t] passes the chip [f].
+bool docMatches(StatusFilter f, Txn t, double due, {DateTime? today}) =>
+    f == StatusFilter.dueSoon ? isDueSoon(t, due, today: today) : statusMatches(f, docStatus(t, due, today: today));
+
 bool statusMatches(StatusFilter f, DocStatus s) => switch (f) {
+      // Goes by the due date, so [docMatches] answers it.
+      StatusFilter.dueSoon => false,
       StatusFilter.all => true,
       // "Unpaid" means money is still owed, so it includes partly paid
       // and overdue documents.
@@ -119,7 +133,7 @@ List<Txn> filterDocs(
       for (final t in txns)
         if ((type == null || t.type == type.name) &&
             (from == null || to == null || inRange(t.date, from, to)) &&
-            statusMatches(status, docStatus(t, dues[t.id] ?? 0, today: today)) &&
+            docMatches(status, t, dues[t.id] ?? 0, today: today) &&
             matchesQuery(t, query))
           t,
     ];
@@ -128,9 +142,8 @@ List<Txn> filterDocs(
 Map<StatusFilter, int> statusCounts(List<Txn> docs, Map<int, double> dues, {DateTime? today}) {
   final m = <StatusFilter, int>{};
   for (final t in docs) {
-    final s = docStatus(t, dues[t.id] ?? 0, today: today);
     for (final f in StatusFilter.values) {
-      if (statusMatches(f, s)) m[f] = (m[f] ?? 0) + 1;
+      if (docMatches(f, t, dues[t.id] ?? 0, today: today)) m[f] = (m[f] ?? 0) + 1;
     }
   }
   return m;

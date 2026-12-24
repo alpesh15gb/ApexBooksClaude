@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:collection/collection.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -71,7 +73,10 @@ class PhoneSalesCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final daily = s.dailySalesThisMonth;
+    // Up to today: the days to come would draw as a flat line.
+    final daily = s.dailySalesThisMonth
+        .take(math.max(s.today.day, s.dailySalesThisMonth.lastIndexWhere((v) => v != 0) + 1))
+        .toList();
     var run = 0.0;
     final cumulative = [for (final d in daily) run += d];
     Widget mini(String label, double v, {Color? color}) => Expanded(
@@ -194,7 +199,7 @@ class PhoneAttention extends StatelessWidget {
         color: AppColors.warning,
         title: '${s.dueThisWeek.length} due in the next 7 days',
         subtitle: '${inrShort(total)} · remind before they fall overdue',
-        onTap: () => push(context, const TxnListScreen(type: TxnType.saleInvoice)),
+        onTap: () => push(context, const TxnListScreen(type: TxnType.saleInvoice, dueSoon: true)),
       ));
     }
     if (s.billsOverdue.isNotEmpty) {

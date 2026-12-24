@@ -23,7 +23,7 @@ const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 
 
 /// Dated balance changes of one account (or all of them when [accountId] is null).
 List<(DateTime, double)> _changes(BooksSnapshot s, {int? accountId}) {
-  final ids = accountId == null ? [for (final a in s.accounts) a.id] : [accountId];
+  final ids = accountId == null ? [for (final a in s.moneyAccounts) a.id] : [accountId];
   final out = <(DateTime, double)>[];
   for (final t in s.txns) {
     var d = 0.0;
@@ -50,12 +50,12 @@ class CashBankScreen extends ConsumerWidget {
       loading: const Scaffold(body: SkeletonList()),
       builder: (s) {
         final today = DateTime.now();
-        final accounts = s.accounts;
+        final accounts = s.moneyAccounts;
         double bal(Account a) => s.accountBalance[a.id] ?? 0;
         final total = accounts.fold<double>(0, (x, a) => x + bal(a));
         final cash = accounts.where((a) => a.kind == 'cash').fold<double>(0, (x, a) => x + bal(a));
-        final banks = accounts.where((a) => a.kind != 'cash').toList();
-        final cashAcc = accounts.where((a) => a.kind == 'cash').firstOrNull;
+        final banks = s.accounts.where((a) => a.kind != 'cash').toList();
+        final cashAcc = s.accounts.where((a) => a.kind == 'cash').firstOrNull;
         final opening = accounts.fold<double>(0, (x, a) => x + a.openingBalance);
         final all = _changes(s);
         final trend = monthEndBalances(opening: opening, changes: all, today: today);
@@ -263,7 +263,7 @@ class _CashBankPhone extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final accounts = s.accounts;
+    final accounts = s.moneyAccounts;
     final cashAcc = this.cashAcc;
     return PhoneListScaffold(
       title: 'Cash & bank',
@@ -313,7 +313,7 @@ class _CashBankPhone extends ConsumerWidget {
           for (final a in accounts)
             PhoneListRow(
               key: ValueKey('account-row-${a.id}'),
-              title: a.name,
+              title: shownName(a.name, a.isActive),
               subtitle: accountCaption(a),
               leading:
                   IconBadge(accountIcon(a), color: a.kind == 'cash' ? AppColors.positive : AppColors.brand, size: 40),
@@ -351,7 +351,7 @@ class _CashBankPhone extends ConsumerWidget {
     final from = s.accountById[t.accountId];
     final to = s.accountById[t.toAccountId];
     final isTransfer = type == TxnType.transfer;
-    final delta = isTransfer ? 0.0 : s.accounts.fold<double>(0, (x, a) => x + accountDelta(t, a.id));
+    final delta = isTransfer ? 0.0 : s.moneyAccounts.fold<double>(0, (x, a) => x + accountDelta(t, a.id));
     final title = isTransfer
         ? '${from?.name ?? 'Account'} to ${to?.name ?? 'Account'}'
         : party?.name ?? [t.partyName, t.category, t.notes, type.label].firstWhere((v) => v.isNotEmpty);
@@ -388,7 +388,7 @@ class _MovementRow extends StatelessWidget {
     final from = s.accountById[t.accountId];
     final to = s.accountById[t.toAccountId];
     final isTransfer = type == TxnType.transfer;
-    final delta = isTransfer ? 0.0 : s.accounts.fold<double>(0, (x, a) => x + accountDelta(t, a.id));
+    final delta = isTransfer ? 0.0 : s.moneyAccounts.fold<double>(0, (x, a) => x + accountDelta(t, a.id));
     final title = isTransfer
         ? '${from?.name ?? 'Account'} → ${to?.name ?? 'Account'}'
         : party?.name ?? [t.partyName, t.category, t.notes, type.label].firstWhere((v) => v.isNotEmpty);
@@ -493,7 +493,7 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
       loading: const Scaffold(body: SkeletonList()),
       builder: (s) {
         final a = s.accountById[widget.accountId];
-        if (a == null || !s.accounts.contains(a)) {
+        if (a == null || !s.moneyAccounts.contains(a)) {
           return Scaffold(
             appBar: AppBar(),
             body: const EmptyIllustration(
@@ -503,7 +503,7 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
             ),
           );
         }
-        final index = s.accounts.indexOf(a);
+        final index = s.moneyAccounts.indexOf(a);
         final entries = accountStatement(a, s.txns, from: _period.from, to: _period.to);
         final body = entries.skip(1).toList();
         final inflow = body.fold<double>(0, (x, e) => x + e.debit);
@@ -513,7 +513,7 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
         if (isPhone(context)) return _phone(context, s, a, entries, body, inflow, outflow, closing, openingBal);
 
         return AppPage(
-          title: a.name,
+          title: shownName(a.name, a.isActive),
           subtitle: accountCaption(a),
           actions: [
             IconButton(
@@ -630,7 +630,7 @@ class _AccountStatementScreenState extends ConsumerState<AccountStatementScreen>
       ));
     }
     return PhoneListScaffold(
-      title: a.name,
+      title: shownName(a.name, a.isActive),
       actions: [
         IconButton(
           key: const Key('statement-export'),

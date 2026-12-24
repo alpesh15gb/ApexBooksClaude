@@ -276,11 +276,59 @@ void main() {
     final nov = openingCredit(s, DateTime(2026, 11), txns, lines, businessState: '27');
     expect(nov.credit, (igst: 120, cgst: 0, sgst: 0));
     expect(nov.typed, isFalse);
+    expect(nov.since, DateTime(2026, 10));
     expect(openingCredit(s, DateTime(2026, 9), txns, lines, businessState: '27').credit, noCredit);
-    expect(filingMonths(DateTime(2026, 10), DateTime(2026, 12, 31)).length, 3);
+    // Only a quarterly filer has one return for three months.
+    expect(filingMonths(DateTime(2026, 10), DateTime(2026, 12, 31)), isEmpty);
+    expect(filingMonths(DateTime(2026, 10), DateTime(2026, 12, 31), quarterly: true).length, 3);
+    expect(filingMonths(DateTime(2026, 10), DateTime(2026, 10, 31), quarterly: true), isEmpty);
+    expect(filingMonths(DateTime(2026, 10), DateTime(2026, 10, 31)).length, 1);
     expect(filingMonths(DateTime(2026, 10, 2), DateTime(2026, 10, 31)), isEmpty);
     expect(filedReturns({GstReturn.gstr1.key(DateTime(2026, 11)): '2026-12-10'}, TxnType.saleInvoice, DateTime(2026, 11, 20)),
         ['GSTR-1 for Nov 2026']);
+  });
+
+  test('credit runs on from the first month with documents when nothing was typed', () async {
+    const gstin = '27AAPFU0939F1ZV';
+    await doc(TxnType.purchaseBill, [(5000, 18)], gstin: gstin, date: DateTime(2026, 9, 3));
+    await doc(TxnType.saleInvoice, [(1000, 18)], date: DateTime(2026, 9, 9));
+    await doc(TxnType.saleInvoice, [(2000, 18)], number: 2, date: DateTime(2026, 10, 9));
+    final txns = await repo.all(), lines = await repo.allLines();
+    TaxHeads at(int month, [Map<String, String> s = const {}]) =>
+        openingCredit(s, DateTime(2026, month), txns, lines, businessState: '27').credit;
+    // 450 of credit a head: 90 used in September, 180 in October.
+    expect(at(9), noCredit);
+    expect(at(10), (igst: 0, cgst: 360, sgst: 360));
+    expect(at(11), (igst: 0, cgst: 180, sgst: 180));
+    expect(openingCredit(const {}, DateTime(2026, 11), txns, lines, businessState: '27').since, isNull);
+    // By quarter: September closes one, October opens the next.
+    expect(at(10, {quarterlyKey: '1'}), (igst: 0, cgst: 360, sgst: 360));
+    // What the user typed wins.
+    expect(at(11, {openingCreditKey(DateTime(2026, 11)): encodeCredit((igst: 5, cgst: 0, sgst: 0))}).igst, 5);
+  });
+
+  test('GSTR-3B carries amounts below zero instead of dropping them', () async {
+    const gstin = '27AAPFU0939F1ZV';
+    await doc(TxnType.saleReturn, [(1000, 18)]);
+    await doc(TxnType.purchaseReturn, [(500, 18)], gstin: gstin);
+    final txns = await repo.all(), lines = await repo.allLines();
+    final nov = buildGstr3b(txns, lines, from: _from, to: _to, businessState: '27');
+    // Output is -90 a head and credit -45: the 45 to give back leaves -45.
+    expect(sumHeads(nov.payable), 0);
+    expect(nov.outputCarryForward, (igst: 0, cgst: 45, sgst: 45));
+    expect(nov.itcCarryForward, noCredit);
+    await doc(TxnType.saleInvoice, [(1000, 18)], date: DateTime(2026, 12, 4));
+    final after = await repo.all(), afterLines = await repo.allLines();
+    final o = openingCredit(const {}, DateTime(2026, 12), after, afterLines, businessState: '27');
+    final dec = buildGstr3b(after, afterLines,
+        from: DateTime(2026, 12), to: DateTime(2026, 12, 31), businessState: '27', opening: o.credit, openingOutput: o.output);
+    expect(dec.payable, (igst: 0, cgst: 45, sgst: 45));
+  });
+
+  test('credit given back is paid when there is no credit left', () async {
+    await doc(TxnType.purchaseReturn, [(500, 18)], gstin: '27AAPFU0939F1ZV');
+    final r = buildGstr3b(await repo.all(), await repo.allLines(), from: _from, to: _to, businessState: '27');
+    expect(r.payable, (igst: 0, cgst: 45, sgst: 45));
   });
 
   test('a backup keeps the bin and the history, and older backups still open', () async {

@@ -159,7 +159,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
 
   Widget _phone(BuildContext context, Item item, double stock, List<_Entry> entries) {
     final isService = item.itemType == 'service';
-    final value = stockValue([item], {item.id: stock});
+    final value = stockValue([item], {item.id: stock}, registered: ref.watch(businessProvider).value?.isGstRegistered ?? true);
     final chip = itemStockChip(item, stock);
     final m = margin(item);
     final muted = context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant, fontSize: 13);
@@ -316,7 +316,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
   Widget _hero(BuildContext context, Item item, double stock) {
     final st = stockState(item, stock);
     final isService = st == StockState.service;
-    final value = stockValue([item], {item.id: stock});
+    final value = stockValue([item], {item.id: stock}, registered: ref.watch(businessProvider).value?.isGstRegistered ?? true);
     return HeroCard(
       gradient: switch (st) {
         StockState.out => AppGradients.tint(AppColors.negative),

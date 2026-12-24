@@ -10,10 +10,13 @@ import '../sales/sales_logic.dart';
 /// status chips, date grouping and swipe actions. Other areas open it with
 /// the same signature as before.
 class TxnListScreen extends StatelessWidget {
-  const TxnListScreen({super.key, this.type, this.onlyOverdue = false});
+  const TxnListScreen({super.key, this.type, this.onlyOverdue = false, this.dueSoon = false});
 
   final TxnType? type;
   final bool onlyOverdue;
+
+  /// Opens on what falls due in the next 7 days.
+  final bool dueSoon;
 
   @override
   Widget build(BuildContext context) => DocBrowser(
@@ -25,6 +28,10 @@ class TxnListScreen extends StatelessWidget {
                     ? docListTitle(type!)
                     : type!.label,
         type: type,
-        initialStatus: onlyOverdue ? StatusFilter.overdue : StatusFilter.all,
+        initialStatus: onlyOverdue
+            ? StatusFilter.overdue
+            : dueSoon
+                ? StatusFilter.dueSoon
+                : StatusFilter.all,
       );
 }

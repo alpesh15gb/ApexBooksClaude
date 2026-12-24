@@ -21,7 +21,7 @@ class _Block {
 
 /// Splits CSV-style rows into blocks. An empty row ends a block; a block
 /// whose first row has one cell uses it as a heading, and the next row is
-/// the table header. The very first row of the export is always a header.
+/// the table header. The first block has a header even without a heading.
 List<_Block> _blocks(List<List<Object?>> rows) {
   final out = <_Block>[];
   var cur = _Block()..hasHeader = true;
@@ -32,7 +32,7 @@ List<_Block> _blocks(List<List<Object?>> rows) {
       cur = _Block();
       continue;
     }
-    if (cur.rows.isEmpty && cur.heading == null && cells.length == 1 && rows.first != r) {
+    if (cur.rows.isEmpty && cur.heading == null && cells.length == 1) {
       cur.heading = cells.first;
       cur.hasHeader = true;
       continue;
@@ -62,6 +62,7 @@ Future<Uint8List> buildReportPdf({
   pw.Widget table(_Block b) {
     final cols = b.rows.fold<int>(0, (m, r) => r.length > m ? r.length : m);
     final data = [for (final r in b.rows) [...r, for (var i = r.length; i < cols; i++) '']];
+    bool bold(int i) => (i == 0 && b.hasHeader) || (i == data.length - 1 && data[i][0].startsWith('Total'));
     return pw.Table(
       border: const pw.TableBorder(horizontalInside: pw.BorderSide(color: _line, width: 0.5)),
       columnWidths: {0: const pw.FlexColumnWidth(2.2)},
@@ -80,7 +81,7 @@ Future<Uint8List> buildReportPdf({
                     textAlign: c > 0 && _numeric(data[i][c]) ? pw.TextAlign.right : pw.TextAlign.left,
                     style: pw.TextStyle(
                       fontSize: 8,
-                      fontWeight: i == 0 && b.hasHeader ? pw.FontWeight.bold : pw.FontWeight.normal,
+                      fontWeight: bold(i) ? pw.FontWeight.bold : pw.FontWeight.normal,
                       color: i == 0 && b.hasHeader ? _muted : PdfColors.black,
                     ),
                   ),

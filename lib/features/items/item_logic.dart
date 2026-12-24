@@ -3,6 +3,7 @@ import 'package:collection/collection.dart';
 import '../../core/format.dart';
 import '../../core/gst.dart';
 import '../../data/db.dart';
+import '../../data/gst_reports.dart' show stockValueAtCost;
 
 /// Pure helpers behind the items screens (no Flutter, no database).
 
@@ -42,13 +43,9 @@ double exTax(double price, bool inclTax, double rate) =>
   return (amount: amount, percent: s <= 0 ? null : amount / s * 100);
 }
 
-/// Stock value of [items] at purchase price without GST.
-double stockValue(Iterable<Item> items, Map<int, double> stock) => round2(items
-    .where((i) => i.itemType == 'product')
-    .fold(0.0, (a, i) {
-      final q = stock[i.id] ?? 0;
-      return q <= 0 ? a : a + q * exTax(i.purchasePrice, i.purchasePriceInclTax, i.taxRate);
-    }));
+/// Stock value of [items] at cost, the same figure as the stock report.
+double stockValue(Iterable<Item> items, Map<int, double> stock, {bool registered = true}) =>
+    stockValueAtCost(items, stock, registered: registered);
 
 /// One change to an item's stock, for the movement chart and history.
 class StockMove {

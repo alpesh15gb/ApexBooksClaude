@@ -85,16 +85,23 @@ Future<void> sharePartyStatement(BusinessProfile b, Party p, List<LedgerEntry> e
   await deliverFile(bytes, 'Statement_${_safe(p.name)}.pdf', 'application/pdf');
 }
 
+final _csvNumber = RegExp(r'^-?\d+(\.\d+)?$');
+
 String _csvCell(Object? v) {
-  final s = v?.toString() ?? '';
-  if (s.contains(',') || s.contains('"') || s.contains('\n')) {
+  var s = v?.toString() ?? '';
+  // Spreadsheets run text that starts like this as a formula. An apostrophe
+  // in front keeps it text; numbers below zero stay numbers.
+  if (s.startsWith(RegExp(r'[=+\-@\t\r]')) && !_csvNumber.hasMatch(s)) s = "'$s";
+  if (s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r')) {
     return '"${s.replaceAll('"', '""')}"';
   }
   return s;
 }
 
+/// Rows as CSV. It starts with a byte-order mark, so Excel reads ₹ and Indian
+/// languages right.
 String toCsv(List<List<Object?>> rows) =>
-    rows.map((r) => r.map(_csvCell).join(',')).join('\n');
+    '\uFEFF${rows.map((r) => r.map(_csvCell).join(',')).join('\n')}';
 
 Future<bool> shareTextFile(String filename, String content, {String mime = 'text/csv'}) =>
     deliverFile(Uint8List.fromList(utf8.encode(content)), filename, mime);

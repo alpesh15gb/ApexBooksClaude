@@ -115,7 +115,7 @@ class AccountCard extends StatelessWidget {
               ),
               const SizedBox(width: Space.sm),
               Expanded(
-                child: Text(a.name,
+                child: Text(shownName(a.name, a.isActive),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: compact ? 13 : 14.5)),

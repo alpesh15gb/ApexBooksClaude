@@ -240,6 +240,7 @@ class _AreaPainter extends CustomPainter {
 }
 
 /// Rounded vertical bars; optional second series drawn beside the first.
+/// Values below zero hang from a zero line.
 class BarChart extends StatelessWidget {
   const BarChart({
     super.key,
@@ -303,7 +304,16 @@ class _BarPainter extends CustomPainter {
     const bottom = 22.0, top = 18.0;
     final h = size.height - bottom - top;
     final all = [...points.map((p) => p.value), ...?second?.map((p) => p.value)];
-    final maxV = _niceMax(all.fold<double>(0, math.max));
+    final low = -all.fold<double>(0, math.min);
+    final high = all.fold<double>(0, math.max);
+    final maxV = high <= 0 && low > 0 ? 0.0 : _niceMax(high);
+    final minV = low <= 0 ? 0.0 : _niceMax(low);
+    // Height above the zero line; the rest is below it.
+    final up = h * maxV / (maxV + minV);
+    final zero = top + up;
+    if (minV > 0) {
+      canvas.drawLine(Offset(0, zero), Offset(size.width, zero), Paint()..color = label.withValues(alpha: 0.4));
+    }
     final slot = size.width / points.length;
     final groups = second == null ? 1 : 2;
     final bw = math.min(28.0, slot * (groups == 1 ? 0.52 : 0.32));
@@ -318,9 +328,9 @@ class _BarPainter extends CustomPainter {
         final trackR = RRect.fromRectAndRadius(
             Rect.fromLTWH(x, top, bw, h), Radius.circular(bw / 2.6));
         if (groups == 1) canvas.drawRRect(trackR, Paint()..color = track);
-        final bh = math.max(v <= 0 ? 0.0 : 4.0, (v.clamp(0, maxV) / maxV) * h);
-        final rect = Rect.fromLTWH(x, top + h - bh, bw, bh);
-        final base = g == 0 ? color : secondColor;
+        final bh = v == 0 ? 0.0 : math.max(4.0, v.abs() / (maxV + minV) * h);
+        final rect = Rect.fromLTWH(x, v < 0 ? zero : zero - bh, bw, bh);
+        final base = v < 0 && minV > 0 ? AppColors.negative : (g == 0 ? color : secondColor);
         final c = groups == 1 && !isLast ? base.withValues(alpha: 0.45) : base;
         canvas.drawRRect(
           RRect.fromRectAndRadius(rect, Radius.circular(bw / 2.6)),
@@ -336,7 +346,7 @@ class _BarPainter extends CustomPainter {
               text: format(v),
               style: TextStyle(color: color, fontSize: 10.5, fontWeight: FontWeight.w800, fontFamily: 'Inter'));
           tp.layout();
-          tp.paint(canvas, Offset(cx - tp.width / 2, math.max(0, top + h - bh - tp.height - 3)));
+          tp.paint(canvas, Offset(cx - tp.width / 2, math.max(0, zero - bh - tp.height - 3)));
         }
       }
       tp.text = TextSpan(

@@ -82,8 +82,10 @@ class BooksSnapshot {
     required this.txns,
     required this.stock,
     this.deleted = const [],
-  }) : partyBalance = partyBalances(allParties, txns),
-       accountBalance = accountBalances(accounts, txns),
+    List<Account>? allAccounts,
+  }) : allAccounts = allAccounts ?? accounts,
+       partyBalance = partyBalances(allParties, txns),
+       accountBalance = accountBalances(allAccounts ?? accounts, txns),
        dues = documentDues(allParties, txns);
 
   /// Active parties and items (for pickers and lists).
@@ -92,6 +94,9 @@ class BooksSnapshot {
   final List<Item> items;
   final List<Item> allItems;
   final List<Account> accounts;
+
+  /// With those removed from the lists.
+  final List<Account> allAccounts;
 
   /// All documents, newest first.
   final List<Txn> txns;
@@ -105,7 +110,15 @@ class BooksSnapshot {
 
   late final Map<int, Party> partyById = {for (final p in allParties) p.id: p};
   late final Map<int, Item> itemById = {for (final i in allItems) i.id: i};
-  late final Map<int, Account> accountById = {for (final a in accounts) a.id: a};
+  late final Map<int, Account> accountById = {for (final a in allAccounts) a.id: a};
+
+  /// Accounts that hold money: the ones in use, then removed ones that still
+  /// have a balance. Totals of cash and bank count these.
+  late final List<Account> moneyAccounts = [
+    ...accounts,
+    for (final a in allAccounts)
+      if (!a.isActive && (accountBalance[a.id] ?? 0).abs() > 0.009) a,
+  ];
 
   late final DashboardSummary summary = dashboard(
     txns: txns,
@@ -129,12 +142,14 @@ final snapshotProvider = FutureProvider<BooksSnapshot>((ref) async {
   final allItems = await items.all(includeInactive: true);
   final movements = await txns.stockMovements();
   final adjustments = await txns.adjustmentTotals();
+  final allAccounts = await accounts.all(includeInactive: true);
   return BooksSnapshot(
     parties: allParties.where((p) => p.isActive).toList(),
     allParties: allParties,
     items: allItems.where((i) => i.isActive).toList(),
     allItems: allItems,
-    accounts: await accounts.all(),
+    accounts: allAccounts.where((a) => a.isActive).toList(),
+    allAccounts: allAccounts,
     txns: await txns.all(),
     deleted: await txns.deleted(),
     stock: stockLevels(allItems, movements, adjustments),
@@ -145,6 +160,13 @@ final snapshotProvider = FutureProvider<BooksSnapshot>((ref) async {
 final allLinesProvider = FutureProvider<List<TxnLine>>((ref) async {
   ref.watch(booksVersionProvider);
   return ref.watch(txnRepoProvider).allLines();
+});
+
+/// Every stock change made by hand.
+final stockAdjustmentsProvider = FutureProvider<List<StockAdjustment>>((ref) async {
+  ref.watch(booksVersionProvider);
+  final db = ref.watch(databaseProvider);
+  return db.select(db.stockAdjustments).get();
 });
 
 /// What happened to one document, oldest first.

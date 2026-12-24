@@ -29,6 +29,12 @@ String inrShort(num value) {
 
 String qtyFmt(num value) => _qty.format(value);
 
+/// A quantity as a plain number for files: 1234.5, never 1,234.5.
+String qtyPlain(num value) => _qty.format(value).replaceAll(',', '');
+
+/// Name of a party or account, saying so when it was removed from the lists.
+String shownName(String name, bool isActive) => isActive ? name : '$name (removed)';
+
 final DateFormat _date = DateFormat('dd MMM yyyy');
 final DateFormat _dateShort = DateFormat('dd/MM/yyyy');
 final DateFormat _monthYear = DateFormat('MMM yyyy');
