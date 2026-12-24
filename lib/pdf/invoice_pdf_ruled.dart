@@ -123,6 +123,7 @@ List<pw.Page> _ruledPages(_DocData d, PdfFonts fonts, PdfPageFormat format, {req
     if (t.refNo.isNotEmpty) ('Reference', t.refNo),
     if ((registered || tax) && d.placeOfSupplyWithCode.isNotEmpty) ('Place of supply', d.placeOfSupplyWithCode),
     if (registered && type == TxnType.saleInvoice) ('Reverse charge', 'No'),
+    ...d.transport.rows,
   ];
 
   pw.Widget firstHead() => pw.Column(
@@ -345,12 +346,12 @@ List<pw.Page> _ruledPages(_DocData d, PdfFonts fonts, PdfPageFormat format, {req
                 ),
               ),
               pw.Padding(
-                padding: pw.EdgeInsets.only(top: sums.isEmpty ? 0 : 4, bottom: d.showPaid ? 4 : 0),
+                padding: pw.EdgeInsets.only(top: sums.isEmpty ? 0 : 4, bottom: d.settleRows.isNotEmpty ? 4 : 0),
                 child: pw.Column(
                   children: [
                     for (final x in sums) amount(x.$1, x.$2),
                     pw.Container(
-                      margin: pw.EdgeInsets.only(top: sums.isEmpty ? 0 : 3, bottom: d.showPaid ? 3 : 0),
+                      margin: pw.EdgeInsets.only(top: sums.isEmpty ? 0 : 3, bottom: d.settleRows.isNotEmpty ? 3 : 0),
                       padding: const pw.EdgeInsets.symmetric(vertical: 3),
                       decoration: pw.BoxDecoration(
                         color: softFill,
@@ -358,8 +359,7 @@ List<pw.Page> _ruledPages(_DocData d, PdfFonts fonts, PdfPageFormat format, {req
                       ),
                       child: amount('Total', inr(t.total), strong: true),
                     ),
-                    if (d.showPaid) amount(type.paidLabel, inr(t.paid)),
-                    if (d.showPaid) amount('Balance due', inr(d.balance)),
+                    for (final x in d.settleRows) amount(x.$1 == 'Balance' ? 'Balance due' : x.$1, x.$2),
                   ],
                 ),
               ),
@@ -403,7 +403,7 @@ List<pw.Page> _ruledPages(_DocData d, PdfFonts fonts, PdfPageFormat format, {req
                     if (d.showUpi)
                       pw.Column(
                         children: [
-                          _qr(d.upiData, 60),
+                          _qr(d.upiData!, 60),
                           pw.SizedBox(height: 2),
                           pw.Text('Scan to pay', style: small),
                         ],
@@ -488,9 +488,7 @@ List<pw.Page> _ruledPages(_DocData d, PdfFonts fonts, PdfPageFormat format, {req
     assert(gap > -0.5, 'page ${p + 1} overflows by ${-gap}');
     built.add(
       pw.Page(
-        pageFormat: format,
-        theme: fonts.theme,
-        margin: const pw.EdgeInsets.all(margin),
+        pageTheme: _pageTheme(d, fonts, format, const pw.EdgeInsets.all(margin)),
         build: (ctx) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: [

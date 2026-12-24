@@ -112,6 +112,34 @@ double discountBeforeTax(double discount, double taxRate, {required bool priceIn
 /// figure is smaller than the discount that was given, so it says why.
 String discountLabel({required bool beforeGst}) => beforeGst ? 'Discount (before GST)' : 'Discount';
 
+/// The rows above a document's total, the same on the form, the document
+/// page and the PDF: subtotal, less discount, is the taxable amount; add
+/// tax, charges and rounding for the total.
+List<(String, String)> totalRows({
+  required bool gst,
+  required bool interState,
+  required double taxable,
+  required double discountExTax,
+  required bool discountHasGst,
+  required double cgst,
+  required double sgst,
+  required double igst,
+  required double charges,
+  required double roundOff,
+}) =>
+    [
+      if (discountExTax > 0) ...[
+        ('Subtotal', inr(round2(taxable + discountExTax))),
+        (discountLabel(beforeGst: discountHasGst), '− ${inr(discountExTax)}'),
+      ] else if (!gst && (charges != 0 || roundOff != 0))
+        ('Subtotal', inr(taxable)),
+      if (gst) ('Taxable amount', inr(taxable)),
+      if (gst && interState) ('IGST', inr(igst)),
+      if (gst && !interState) ...[('CGST', inr(cgst)), ('SGST', inr(sgst))],
+      if (charges != 0) ('Additional charges', inr(charges)),
+      if (roundOff != 0) ('Round off', inr(roundOff)),
+    ];
+
 /// Tax summary for one GST rate.
 class TaxBucket {
   double taxable = 0;

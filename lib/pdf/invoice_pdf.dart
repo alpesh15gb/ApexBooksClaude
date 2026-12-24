@@ -8,6 +8,7 @@ import '../core/amount_in_words.dart';
 import '../core/format.dart';
 import '../core/gst.dart';
 import '../core/indian_states.dart';
+import '../core/transport.dart';
 import '../data/books.dart';
 import '../data/business.dart';
 import '../data/db.dart';
@@ -79,6 +80,7 @@ const _muted = PdfColor.fromInt(0xFF64748B);
 const _line = PdfColor.fromInt(0xFFE2E8F0);
 const _shade = PdfColor.fromInt(0xFFF8FAFC);
 const _paidGreen = PdfColor.fromInt(0xFF15803D);
+const _voidRed = PdfColor.fromInt(0xFFB91C1C);
 
 String pdfTitle(TxnType type, BusinessProfile b) => switch (type) {
   TxnType.saleInvoice => b.isGstRegistered ? 'TAX INVOICE' : 'INVOICE',
@@ -133,6 +135,63 @@ pw.Widget? _logo(BusinessProfile b, {required double height, double? width}) {
   );
 }
 
+/// Whether [type] carries a vehicle number and a transporter.
+bool hasTransport(TxnType type) => type == TxnType.saleInvoice || type == TxnType.deliveryChallan;
+
+/// What is still to be paid on a document: [due] when the caller knows it
+/// from the books (later payments and returns count), else the total less
+/// what was paid with it. Nothing on a cancelled or deleted one.
+double documentBalance(TxnWithLines doc, {double? due}) {
+  final t = doc.txn;
+  if (!isActive(t) || doc.type.isDraftLike) return 0;
+  final left = due ?? round2(t.total - t.paid);
+  return left <= 0.009 ? 0 : left;
+}
+
+/// The rows under a document's total: what was received or paid so far and
+/// the balance. None when nothing was, or when nothing is payable on it.
+List<(String, String)> settlementRows(TxnWithLines doc, {double? due}) {
+  final t = doc.txn;
+  if (!isActive(t) || doc.type.isDraftLike) return const [];
+  final balance = documentBalance(doc, due: due);
+  final extra = round2(t.paid - t.total);
+  final settled = extra > 0.009 ? t.paid : round2(t.total - balance);
+  if (settled <= 0.009) return const [];
+  return [
+    (doc.type.paidLabel, inr(settled)),
+    if (extra > 0.009) ('Extra, kept as advance', inr(extra)),
+    ('Balance', inr(balance)),
+  ];
+}
+
+/// The UPI link for the balance of an invoice, or null when there is no UPI
+/// ID to pay to or nothing left to pay.
+String? documentUpiLink(BusinessProfile b, TxnWithLines doc, {double? due}) {
+  final balance = documentBalance(doc, due: due);
+  if (!b.showUpiQr || b.upiId.isEmpty || doc.type != TxnType.saleInvoice || balance <= 0) return null;
+  return upiLink(upiId: b.upiId, payee: b.name, amount: balance, note: 'Invoice ${docNumber(doc.txn)}');
+}
+
+/// The rows above the total of a saved document, see [totalRows].
+List<(String, String)> documentTotalRows(TxnWithLines doc, {required bool gst}) {
+  final t = doc.txn;
+  final lineDiscounts = [
+    for (final l in doc.lines) discountBeforeTax(l.discount, l.taxRate, priceIncludesTax: l.priceIncludesTax),
+  ];
+  return totalRows(
+    gst: gst,
+    interState: t.interState,
+    taxable: t.taxable,
+    discountExTax: doc.lines.isEmpty ? t.discount : round2(lineDiscounts.fold(0.0, (a, x) => a + x)),
+    discountHasGst: doc.lines.any((l) => l.discount > 0 && l.priceIncludesTax && l.taxRate > 0),
+    cgst: t.cgst,
+    sgst: t.sgst,
+    igst: t.igst,
+    charges: t.additionalCharges,
+    roundOff: t.roundOff,
+  );
+}
+
 /// One row of the HSN/SAC-wise tax summary.
 class _HsnRow {
   _HsnRow(this.hsn, this.rate);
@@ -144,7 +203,7 @@ class _HsnRow {
 /// Everything the templates show, read from the stored document. No GST maths
 /// happens here beyond adding up the stored per-line values by rate.
 class _DocData {
-  _DocData(this.b, this.doc) {
+  _DocData(this.b, this.doc, {double? due}) : balance = documentBalance(doc, due: due) {
     for (final l in doc.lines) {
       final bucket = byRate.putIfAbsent(l.taxRate, TaxBucket.new);
       bucket.taxable = round2(bucket.taxable + l.taxable);
@@ -195,11 +254,18 @@ class _DocData {
   String get title => pdfTitle(type, b);
   String get number => docNumber(t);
   bool get purchaseSide => type.side == TxnSide.purchase;
-  double get balance => round2(t.total - t.paid);
-  bool get showUpi => b.showUpiQr && b.upiId.isNotEmpty && type == TxnType.saleInvoice;
+
+  /// Still to be paid, after everything received so far.
+  final double balance;
+  List<(String, String)> get settleRows => settlementRows(doc, due: balance);
+  String? get upiData => documentUpiLink(b, doc, due: balance);
+  bool get showUpi => upiData != null;
+
+  /// Printed large across the page of a document that no longer counts.
+  String? get voidMark => isDeleted(t) ? 'DELETED' : (isActive(t) ? null : 'CANCELLED');
+  Transport get transport => hasTransport(type) ? Transport.parse(t.category) : const Transport();
   bool get showBank => b.showBankDetails && b.hasBankDetails && !purchaseSide;
   bool get showShipTo => !purchaseSide && t.shippingAddress.isNotEmpty && t.shippingAddress != t.billingAddress;
-  bool get showPaid => !type.isDraftLike && t.paid > 0;
   String get partyHeading => purchaseSide ? 'Supplier' : 'Bill to';
   String get partyName => t.partyName.isEmpty ? 'Cash' : t.partyName;
   String get partyState => gst ? stateName(t.placeOfSupply) : '';
@@ -208,9 +274,6 @@ class _DocData {
   String get dueLabel => type == TxnType.estimate ? 'Valid till' : 'Due date';
   String get contactLine =>
       [if (b.phone.isNotEmpty) 'Phone: ${b.phone}', if (b.email.isNotEmpty) b.email].join('  |  ');
-
-  String get upiData =>
-      upiLink(upiId: b.upiId, payee: b.name, amount: balance > 0 ? balance : t.total, note: 'Invoice $number');
 
   List<String> get taxHeaders =>
       t.interState ? ['Rate', 'Taxable', 'IGST', 'Total tax'] : ['Rate', 'Taxable', 'CGST', 'SGST', 'Total tax'];
@@ -257,16 +320,7 @@ class _DocData {
       ];
 
   /// Rows shown above the grand total.
-  List<(String, String)> get subtotalRows => [
-    if (!gst && (t.discount > 0 || t.additionalCharges != 0 || t.roundOff != 0))
-      ('Subtotal', inr(round2(t.taxable + t.discount))),
-    if (t.discount > 0) ('Discount', '- ${inr(t.discount)}'),
-    if (gst) ('Taxable amount', inr(t.taxable)),
-    if (gst && t.interState) ('IGST', inr(t.igst)),
-    if (gst && !t.interState) ...[('CGST', inr(t.cgst)), ('SGST', inr(t.sgst))],
-    if (t.additionalCharges != 0) ('Additional charges', inr(t.additionalCharges)),
-    if (t.roundOff != 0) ('Round off', inr(t.roundOff)),
-  ];
+  late final List<(String, String)> subtotalRows = documentTotalRows(doc, gst: gst);
 
   /// Bank detail lines, label first.
   List<(String, String)> get bankRows => [
@@ -301,14 +355,17 @@ class _DocData {
   };
 }
 
+/// Prints [doc] in one of the layouts. [due] is what the books say is still
+/// to be paid on it; pass it, so payments recorded later are on the paper.
 Future<Uint8List> buildDocumentPdf(
   BusinessProfile b,
   TxnWithLines doc,
   PdfFonts fonts, {
   PdfPageFormat format = PdfPageFormat.a4,
   InvoiceTemplate template = InvoiceTemplate.classic,
+  double? due,
 }) async {
-  final d = _DocData(b, doc);
+  final d = _DocData(b, doc, due: due);
   final pdf = pw.Document(title: '${d.title} ${d.number}', author: b.name);
   if (template == InvoiceTemplate.ruled || template == InvoiceTemplate.ruledColour) {
     for (final page in _ruledPages(d, fonts, format, colour: template == InvoiceTemplate.ruledColour)) {
@@ -327,6 +384,41 @@ Future<Uint8List> buildDocumentPdf(
   });
   return pdf.save();
 }
+
+/// Page settings with the CANCELLED or DELETED mark over every page.
+pw.PageTheme _pageTheme(
+  _DocData d,
+  PdfFonts fonts,
+  PdfPageFormat format,
+  pw.EdgeInsets margin, {
+  pw.BuildCallback? background,
+}) => pw.PageTheme(
+  pageFormat: format,
+  theme: fonts.theme,
+  margin: margin,
+  buildBackground: background,
+  buildForeground: d.voidMark == null
+      ? null
+      : (ctx) => pw.FullPage(ignoreMargins: true, child: _voidMark(d.voidMark!, format.width)),
+);
+
+/// Large red words at a slant, see-through so the document stays readable.
+pw.Widget _voidMark(String text, double pageWidth) => pw.Center(
+  child: pw.Opacity(
+    opacity: 0.3,
+    child: pw.Transform.rotateBox(
+      angle: 0.6,
+      child: pw.Container(
+        padding: pw.EdgeInsets.symmetric(horizontal: pageWidth * 0.03, vertical: pageWidth * 0.012),
+        decoration: pw.BoxDecoration(border: pw.Border.all(color: _voidRed, width: pageWidth * 0.007)),
+        child: pw.Text(
+          text,
+          style: pw.TextStyle(fontSize: pageWidth * 0.125, fontWeight: pw.FontWeight.bold, color: _voidRed),
+        ),
+      ),
+    ),
+  ),
+);
 
 pw.Widget _qr(String data, double size) =>
     pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), drawText: false, data: data, width: size, height: size);
@@ -381,9 +473,7 @@ pw.Page _classicPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
   );
 
   return pw.MultiPage(
-    pageFormat: format,
-    theme: fonts.theme,
-    margin: const pw.EdgeInsets.all(28),
+    pageTheme: _pageTheme(d, fonts, format, const pw.EdgeInsets.all(28)),
     maxPages: 100,
     footer: (ctx) => pw.Container(
       padding: const pw.EdgeInsets.only(top: 6),
@@ -434,6 +524,7 @@ pw.Page _classicPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
               if (t.dueDate != null) pw.Text('${d.dueLabel}: ${dateShort(t.dueDate!)}', style: body),
               if (t.refNo.isNotEmpty) pw.Text('Ref: ${t.refNo}', style: body),
               if (d.placeOfSupply.isNotEmpty) pw.Text('Place of supply: ${d.placeOfSupply}', style: body),
+              for (final r in d.transport.rows) pw.Text('${r.$1}: ${r.$2}', style: body),
             ],
           ),
         ],
@@ -503,14 +594,13 @@ pw.Page _classicPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
                   decoration: pw.BoxDecoration(color: _brandTint, borderRadius: pw.BorderRadius.circular(4)),
                   child: totalRow('Total', inr(t.total), isStrong: true),
                 ),
-                if (d.showPaid) ...[
+                if (d.settleRows.isNotEmpty) ...[
                   pw.SizedBox(height: 2),
                   pw.Padding(
                     padding: const pw.EdgeInsets.symmetric(horizontal: 6),
                     child: pw.Column(
                       children: [
-                        totalRow(type.paidLabel, inr(t.paid)),
-                        totalRow('Balance', inr(d.balance), isStrong: true),
+                        for (final r in d.settleRows) totalRow(r.$1, r.$2, isStrong: r.$1 == 'Balance'),
                       ],
                     ),
                   ),
@@ -550,7 +640,7 @@ pw.Page _classicPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
               margin: const pw.EdgeInsets.symmetric(horizontal: 12),
               child: pw.Column(
                 children: [
-                  _qr(d.upiData, 80),
+                  _qr(d.upiData!, 80),
                   pw.SizedBox(height: 4),
                   pw.Text('Scan to pay via UPI', style: small),
                   pw.Text(b.upiId, style: small),
@@ -667,9 +757,12 @@ pw.Page _modernPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
     ),
   );
 
-  final highlightLabel = type.isDraftLike ? 'Total' : (d.purchaseSide ? 'Balance payable' : 'Amount due');
-  final highlightAmount = type.isDraftLike ? t.total : d.balance;
-  final highlightNote = !type.isDraftLike && d.balance <= 0 && t.total > 0
+  final plainTotal = type.isDraftLike || d.voidMark != null;
+  final highlightLabel = plainTotal ? 'Total' : (d.purchaseSide ? 'Balance payable' : 'Amount due');
+  final highlightAmount = plainTotal ? t.total : d.balance;
+  final highlightNote = d.voidMark != null
+      ? (isDeleted(t) ? 'Deleted' : 'Cancelled')
+      : !type.isDraftLike && d.balance <= 0 && t.total > 0
       ? 'Paid in full'
       : t.dueDate != null
       ? '${d.dueLabel} ${dateShort(t.dueDate!)}'
@@ -683,11 +776,12 @@ pw.Page _modernPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
   ];
 
   return pw.MultiPage(
-    pageTheme: pw.PageTheme(
-      pageFormat: format,
-      theme: fonts.theme,
-      margin: const pw.EdgeInsets.fromLTRB(margin, 28, margin, 24),
-      buildBackground: (ctx) => ctx.pageNumber != 1
+    pageTheme: _pageTheme(
+      d,
+      fonts,
+      format,
+      const pw.EdgeInsets.fromLTRB(margin, 28, margin, 24),
+      background: (ctx) => ctx.pageNumber != 1
           ? pw.SizedBox()
           : pw.FullPage(
               ignoreMargins: true,
@@ -863,6 +957,10 @@ pw.Page _modernPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
           ),
         ],
       ),
+      if (d.transport.rows.isNotEmpty) ...[
+        pw.SizedBox(height: 8),
+        pw.Text([for (final r in d.transport.rows) '${r.$1}: ${r.$2}'].join('   ·   '), style: body),
+      ],
       pw.SizedBox(height: 12),
       // Parties.
       pw.Row(
@@ -980,14 +1078,16 @@ pw.Page _modernPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
                       ],
                     ),
                   ),
-                  if (d.showPaid) ...[
+                  if (d.settleRows.isNotEmpty) ...[
                     pw.SizedBox(height: 4),
-                    totalRow(type.paidLabel, inr(t.paid)),
-                    totalRow(
-                      'Balance',
-                      inr(d.balance),
-                      style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: _ink),
-                    ),
+                    for (final r in d.settleRows)
+                      totalRow(
+                        r.$1,
+                        r.$2,
+                        style: r.$1 == 'Balance'
+                            ? pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: _ink)
+                            : null,
+                      ),
                   ],
                 ],
               ),
@@ -1034,7 +1134,7 @@ pw.Page _modernPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
                   : card(
                       child: pw.Row(
                         children: [
-                          _qr(d.upiData, 64),
+                          _qr(d.upiData!, 64),
                           pw.SizedBox(width: 12),
                           pw.Expanded(
                             child: pw.Column(
@@ -1046,7 +1146,7 @@ pw.Page _modernPage(_DocData d, PdfFonts fonts, PdfPageFormat format) {
                                 pw.SizedBox(height: 2),
                                 pw.Text(b.upiId, style: bold),
                                 pw.SizedBox(height: 2),
-                                pw.Text(inr(d.balance > 0 ? d.balance : t.total), style: small),
+                                pw.Text(inr(d.balance), style: small),
                               ],
                             ),
                           ),
@@ -1174,12 +1274,14 @@ pw.Page _compactPage(_DocData d, PdfFonts fonts, PdfPageFormat format, {required
     dash(),
     centred(d.title, pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: _ink, letterSpacing: 0.8)),
     if (type == TxnType.saleInvoice) centred('Original for recipient', small),
+    if (d.voidMark != null) centred(d.voidMark!, pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: _ink)),
     pw.SizedBox(height: 3),
     kv('No', d.number, style: bold),
     kv('Date', dateShort(t.date)),
     if (t.dueDate != null) kv(d.dueLabel, dateShort(t.dueDate!)),
     if (t.refNo.isNotEmpty) kv('Ref', t.refNo),
     if (d.placeOfSupply.isNotEmpty) kv('Place of supply', d.placeOfSupply),
+    for (final r in d.transport.rows) kv(r.$1, r.$2),
     dash(),
     pw.Text('${d.partyHeading}: ${d.partyName}', style: bold),
     if (t.billingAddress.isNotEmpty) pw.Text(t.billingAddress, style: body),
@@ -1279,7 +1381,7 @@ pw.Page _compactPage(_DocData d, PdfFonts fonts, PdfPageFormat format, {required
       inr(t.total),
       style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: _ink),
     ),
-    if (d.showPaid) ...[kv(type.paidLabel, inr(t.paid)), kv('Balance', inr(d.balance), style: bold)],
+    for (final r in d.settleRows) kv(r.$1, r.$2, style: r.$1 == 'Balance' ? bold : null),
     pw.SizedBox(height: 3),
     pw.Text('Amount in words', style: small),
     pw.Text(amountInWords(t.total), style: bold),
@@ -1290,7 +1392,7 @@ pw.Page _compactPage(_DocData d, PdfFonts fonts, PdfPageFormat format, {required
     ],
     if (d.showUpi) ...[
       dash(),
-      pw.Center(child: _qr(d.upiData, 60)),
+      pw.Center(child: _qr(d.upiData!, 60)),
       pw.SizedBox(height: 2),
       centred('Scan to pay via UPI', small),
       centred(b.upiId, body),
@@ -1321,17 +1423,22 @@ pw.Page _compactPage(_DocData d, PdfFonts fonts, PdfPageFormat format, {required
       pageFormat: pageFormat,
       theme: fonts.theme,
       margin: margin,
-      build: (ctx) => pw.Column(
-        mainAxisSize: pw.MainAxisSize.min,
-        crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-        children: [...children, footer(ctx)],
+      build: (ctx) => pw.Stack(
+        children: [
+          pw.Column(
+            mainAxisSize: pw.MainAxisSize.min,
+            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+            children: [...children, footer(ctx)],
+          ),
+          // The page grows with its content, so it can't take a page theme's
+          // foreground.
+          if (d.voidMark != null) pw.Positioned.fill(child: _voidMark(d.voidMark!, width)),
+        ],
       ),
     );
   }
   return pw.MultiPage(
-    pageFormat: pageFormat,
-    theme: fonts.theme,
-    margin: margin,
+    pageTheme: _pageTheme(d, fonts, pageFormat, margin),
     maxPages: 1000,
     crossAxisAlignment: pw.CrossAxisAlignment.stretch,
     footer: footer,
