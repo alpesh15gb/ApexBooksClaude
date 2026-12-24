@@ -390,6 +390,7 @@ class _CashBalances extends StatelessWidget {
         ? const <Txn>[]
         : d.books.txns.where((t) => inRange(t.date, first, p.to)).toList();
     final at = byAccount ? accountBalances(d.books.allAccounts, until) : const <int, double>{};
+    final loose = byAccount ? round2(c.closing - at.values.sum) : 0.0;
     return ReportSection(
       key: const Key('cash-balances'),
       title: 'Cash and bank',
@@ -399,6 +400,7 @@ class _CashBalances extends StatelessWidget {
         for (final a in d.books.allAccounts)
           if (byAccount && (a.isActive || at[a.id]!.abs() > 0.009))
             StatementRow(shownName(a.name, a.isActive), at[a.id]!, indent: true),
+        if (loose.abs() > 0.009) StatementRow('Entries without an account', loose, indent: true),
       ]),
     );
   }
@@ -624,9 +626,9 @@ class _PartyBalancesBody extends StatelessWidget {
               ),
               const SizedBox(height: Space.sm),
               Row(children: [
-                Expanded(child: ChartLegend(color: AppColors.positive, label: 'Customers owe you', value: inrShort(receivable))),
+                Expanded(child: ChartLegend(color: AppColors.positive, label: 'To collect', value: inrShort(receivable))),
                 const SizedBox(width: Space.lg),
-                Expanded(child: ChartLegend(color: AppColors.negative, label: 'You owe suppliers', value: inrShort(payable))),
+                Expanded(child: ChartLegend(color: AppColors.negative, label: 'To pay', value: inrShort(payable))),
               ]),
             ]),
           ),

@@ -599,7 +599,7 @@ List<InsightTip> buildTips(Insights s, {int max = 5}) {
       TipKind.margin,
       margin >= 0 ? (margin >= 10 ? TipTone.good : TipTone.info) : TipTone.bad,
       margin >= 0 ? 'You keep about ${_pct(margin)} of sales as profit' : 'This month is running at a loss',
-      'Estimated net profit so far is ${inrRound(s.profitMonth)} on ${inrRound(s.netSalesMonth)} of sales before GST.',
+      'Estimated net profit so far is ${inrRound(s.profitMonth)} on ${inrRound(s.netSalesMonth)} of sales${s.gstDue.isEmpty ? '' : ' before GST'}.',
     ));
   }
 

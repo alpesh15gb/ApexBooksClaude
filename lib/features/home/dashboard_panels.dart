@@ -580,7 +580,7 @@ class _DueTile extends StatelessWidget {
             Text('For ${d.period}', maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
             const SizedBox(height: 2),
             Text(d.either ? 'Due on the 22nd or 24th, by state' : d.when,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: context.tt.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w700)),
           ]),

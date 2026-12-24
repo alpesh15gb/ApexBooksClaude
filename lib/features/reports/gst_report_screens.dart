@@ -245,7 +245,7 @@ class _Gstr1Checks extends StatelessWidget {
           ListRow(
             title: '${docNumber(i.txn)} · ${i.txn.partyName.isEmpty ? 'Cash sale' : i.txn.partyName}',
             subtitle: i.problem,
-            subtitleLines: 2,
+            subtitleLines: MediaQuery.textScalerOf(context).scale(1) > 1.15 ? 3 : 2,
             onTap: () => openTxn(context, i.txn),
           ),
         if (issues.length > 8)
@@ -404,15 +404,20 @@ class Gstr1Screen extends StatelessWidget {
                           title: 'Documents issued',
                           subtitle: 'Cancelled counts documents you cancelled or deleted',
                           child: ReportTable(
-                            columns: const [
-                              ReportCol('Numbers', flex: 5),
-                              ReportCol('Total', flex: 2, numeric: true),
-                              ReportCol('Cancelled', flex: 3, numeric: true),
-                              ReportCol('Net', flex: 2, numeric: true),
+                            columns: [
+                              const ReportCol('Numbers', flex: 5),
+                              if (!isPhone(context)) const ReportCol('Total', flex: 2, numeric: true),
+                              const ReportCol('Cancelled', flex: 4, numeric: true),
+                              const ReportCol('Net', flex: 2, numeric: true),
                             ],
                             rows: [
                               for (final x in r.series)
-                                ['${x.label}\n${x.firstNumber} to ${x.lastNumber}', '${x.total}', '${x.cancelled}', '${x.net}'],
+                                [
+                                  '${x.label}\n${x.firstNumber} to ${x.lastNumber}${isPhone(context) ? ' · ${x.total} in all' : ''}',
+                                  if (!isPhone(context)) '${x.total}',
+                                  '${x.cancelled}',
+                                  '${x.net}',
+                                ],
                             ],
                           ),
                         ),
@@ -623,10 +628,16 @@ class Gstr3bScreen extends StatelessWidget {
                   for (final v in [t.igst, t.cgst, t.sgst])
                     Expanded(
                       flex: 3,
-                      child: Text(inrPlain(v),
-                          textAlign: TextAlign.right,
-                          style: context.tt.bodyMedium?.copyWith(
-                              fontFeatures: tabular, fontWeight: strong ? FontWeight.w700 : null, color: color)),
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Text(inrPlain(v),
+                              style: context.tt.bodyMedium?.copyWith(
+                                  fontFeatures: tabular, fontWeight: strong ? FontWeight.w700 : null, color: color)),
+                        ),
+                      ),
                     ),
                 ]),
               );

@@ -561,6 +561,13 @@ class ReportTable extends StatelessWidget {
             style: base?.copyWith(fontSize: 11.5, color: base.color?.withValues(alpha: 0.6))),
       ]);
     }
+    // An amount is never broken over two lines; it shrinks to fit instead.
+    if (!head && numeric && !text.contains(' ')) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: FittedBox(fit: BoxFit.scaleDown, child: Text(text, style: base)),
+      );
+    }
     return Text(text,
         textAlign: numeric ? TextAlign.right : TextAlign.left,
         maxLines: head ? 1 : null,

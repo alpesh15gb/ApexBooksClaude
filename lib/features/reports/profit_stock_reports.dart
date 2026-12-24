@@ -235,7 +235,7 @@ class _StockOnDateReportState extends State<StockOnDateReport> {
             columns: const [
               ReportCol('Item', flex: 5),
               ReportCol('Stock', flex: 3, numeric: true),
-              ReportCol('Value', flex: 3, numeric: true),
+              ReportCol('Value', flex: 4, numeric: true),
             ],
             rows: [
               for (final i in items)
