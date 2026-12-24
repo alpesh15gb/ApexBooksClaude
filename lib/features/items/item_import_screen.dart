@@ -103,6 +103,9 @@ class _ItemImportScreenState extends ConsumerState<ItemImportScreen> {
     final fresh = good.where((r) => r.isNew).toList();
     final known = good.where((r) => !r.isNew).toList();
     final save = _update ? good : fresh;
+    // Without a rate an item is billed with no GST, which a registered shop
+    // should know before importing.
+    final noRate = (ref.watch(businessProvider).value?.isGstRegistered ?? false) ? fresh.where((r) => !r.item.taxRate.present).length : 0;
     // Rows to look at first.
     final shown = [...bad, ...fresh, ...known];
     return AppPage(
@@ -152,6 +155,11 @@ class _ItemImportScreenState extends ConsumerState<ItemImportScreen> {
                         ? 'Prices and details change to the file\'s. Empty cells, stock and past profit stay as they are.'
                         : 'They stay as they are.',
                     style: context.tt.bodySmall),
+              ],
+              if (noRate > 0) ...[
+                const SizedBox(height: Space.lg),
+                Text('${_items(noRate)} without a GST rate will be added at 0%. Add a "GST rate" column if you charge GST on them.',
+                    style: context.tt.bodyMedium),
               ],
               if (bad.isNotEmpty) ...[
                 const SizedBox(height: Space.lg),
