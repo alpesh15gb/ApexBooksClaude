@@ -20,7 +20,7 @@ StatusChip? purchaseStatusChip(Txn t, double due) {
   if (t.status == 'cancelled') return const StatusChip('Cancelled');
   if (t.status == 'converted') return const StatusChip('Converted', tone: StatusTone.success);
   if (type == TxnType.purchaseOrder) return const StatusChip('Open', tone: StatusTone.info);
-  if (type != TxnType.purchaseBill) return null;
+  if (!canBeOwed(t)) return null;
   return switch (payStatus(t, due)) {
     PayStatus.paid => const StatusChip('Paid', tone: StatusTone.success),
     PayStatus.partial => StatusChip('Due ${inrShort(due)}', tone: StatusTone.info),
@@ -37,7 +37,7 @@ String purchaseSubtitle(Txn t) {
   return [
     if (type == TxnType.expense && t.partyName.isNotEmpty && t.category.isNotEmpty) t.category,
     if (number.isNotEmpty) number,
-    if (t.refNo.isNotEmpty && t.number != 0 && type == TxnType.purchaseBill) 'Bill ${t.refNo}',
+    if (t.refNo.isNotEmpty && t.number != 0 && takesBill(t)) 'Bill ${t.refNo}',
     if (type == TxnType.expense || type == TxnType.paymentOut)
       if (t.paymentMode.isNotEmpty) t.paymentMode,
   ].join(' · ');
@@ -52,11 +52,9 @@ class PurchasePhoneRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final type = typeOf(txn);
     final due = snapshot.dueOf(txn);
     final active = txn.status == 'active';
-    final isBill = type == TxnType.purchaseBill;
-    final files = isBill && BillAttachments.supported
+    final files = takesBill(txn) && BillAttachments.supported
         ? (ref.watch(billAttachmentsProvider(txn.id)).value?.length ?? 0)
         : 0;
     final sub = purchaseSubtitle(txn);
@@ -78,17 +76,16 @@ class PurchasePhoneRow extends ConsumerWidget {
 Future<void> showPurchaseActions(BuildContext context, WidgetRef ref, Txn txn, double due) {
   final type = typeOf(txn);
   final active = txn.status == 'active';
-  final isBill = type == TxnType.purchaseBill;
   return showActionSheet(
     context,
     title: '${purchaseTitle(txn)}${docNumber(txn).isEmpty ? '' : ' · ${docNumber(txn)}'}',
     actions: [
       SheetAction(Icons.open_in_new_rounded, 'Open', () => openTxn(context, txn)),
-      if (isBill && active && due > 0.009 && txn.partyId != null)
+      if (canBeOwed(txn) && active && due > 0.009 && txn.partyId != null)
         SheetAction(Icons.north_east_rounded, 'Record payment',
             () => openNewTxn(context, TxnType.paymentOut, partyId: txn.partyId),
             color: AppColors.positive),
-      if (isBill && BillAttachments.supported)
+      if (takesBill(txn) && BillAttachments.supported)
         SheetAction(Icons.add_a_photo_outlined, 'Attach supplier bill', () => attachBill(context, ref, txn.id)),
       if (active && type.convertsTo != null)
         SheetAction(Icons.swap_horiz_rounded, 'Convert to ${type.convertsTo!.shortLabel.toLowerCase()}',
@@ -124,6 +121,9 @@ class PurchasesPhoneView extends ConsumerWidget {
   final ValueChanged<String?> onCategory;
   final ValueChanged<String> onSearch;
   final VoidCallback onClear;
+
+  /// The unpaid expenses among the choices of the category filter.
+  static const _unpaid = '\u0000unpaid';
 
   String get _newLabel => switch (tab) {
         PurchaseTab.bills => 'New purchase',
@@ -217,7 +217,7 @@ class PurchasesPhoneView extends ConsumerWidget {
     );
     Widget? second;
     final filters = PurchaseFilter.forTab(tab);
-    if (filters.length > 1) {
+    if (tab != PurchaseTab.expenses && filters.length > 1) {
       second = FilterDropdownButton<PurchaseFilter>(
         key: const Key('purchase-status'),
         title: 'Status',
@@ -235,14 +235,22 @@ class PurchasesPhoneView extends ConsumerWidget {
           if (t.type == TxnType.expense.name) t.category.isEmpty ? 'Uncategorised' : t.category,
       }.toList()
         ..sort();
-      if (cats.length > 1) {
+      final unpaid = s.txns
+          .where((t) => t.type == TxnType.expense.name && matchesFilter(t, PurchaseFilter.unpaid, s.dueOf(t)))
+          .length;
+      if (cats.length > 1 || unpaid > 0) {
         second = FilterDropdownButton<String>(
           key: const Key('expense-category-filter'),
           title: 'Category',
-          value: category ?? '',
-          onChanged: (c) => onCategory(c.isEmpty ? null : c),
+          value: filter == PurchaseFilter.unpaid ? _unpaid : category ?? '',
+          onChanged: (c) {
+            // Both clear the other, so the button always says what is shown.
+            onFilter(tab, c == _unpaid ? PurchaseFilter.unpaid : PurchaseFilter.all);
+            if (c != _unpaid && c.isNotEmpty) onCategory(c);
+          },
           options: [
             const ChoiceOption('', 'All categories'),
+            if (unpaid > 0) ChoiceOption(_unpaid, 'Not paid yet', subtitle: 'Owed to a supplier', count: unpaid),
             for (final c in cats)
               ChoiceOption(c, c,
                   count: s.txns

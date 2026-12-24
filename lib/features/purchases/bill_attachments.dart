@@ -100,7 +100,8 @@ class BillFiles {
   final String company;
 
   /// Done once files from before companies had their own folders are sorted.
-  static Future<void> _sorted = Future.value();
+  /// Null when nothing had to be sorted (tests).
+  static Future<void>? _sorted;
 
   /// Runs [moveSharedBillFiles] at app start. The app doesn't wait for it,
   /// but reading and adding files does.
@@ -109,7 +110,7 @@ class BillFiles {
           .catchError((Object e) => debugPrint('Could not sort bill files by company: $e'));
 
   Future<Directory> _dir(int txnId) async {
-    await _sorted;
+    if (_sorted case final sorting?) await sorting;
     return Directory(p.join((await BillAttachments.rootDir()).path, company, '$txnId'));
   }
 

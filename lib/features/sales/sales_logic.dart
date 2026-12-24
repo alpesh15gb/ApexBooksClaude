@@ -64,12 +64,15 @@ enum StatusFilter {
 /// True for documents that carry a balance due (invoices and bills).
 bool hasDue(TxnType t) => t == TxnType.saleInvoice || t == TxnType.purchaseBill;
 
+/// Whether [t] can have money outstanding: [hasDue] or an unpaid expense.
+bool canOwe(Txn t) => hasDue(typeOf(t)) || isUnpaidExpense(t);
+
 DocStatus docStatus(Txn t, double due, {DateTime? today}) {
   if (t.status == 'cancelled') return DocStatus.cancelled;
   if (t.status == 'converted') return DocStatus.converted;
   final type = typeOf(t);
   if (type.isDraftLike) return DocStatus.open;
-  if (!hasDue(type)) return DocStatus.done;
+  if (!canOwe(t)) return DocStatus.done;
   return switch (payStatus(t, due, today: today)) {
     PayStatus.paid => DocStatus.paid,
     PayStatus.partial => DocStatus.partial,
@@ -303,7 +306,7 @@ String dueSentence(Txn t, double due, {DateTime? today}) {
     if (left < 0) return 'Expired ${dateFmt(t.dueDate!)}';
     return left == 0 ? 'Valid till today' : 'Valid for $left more ${left == 1 ? 'day' : 'days'}';
   }
-  if (!hasDue(type)) return type.paidLabel;
+  if (!canOwe(t)) return type.paidLabel;
   if (due <= 0.009) return 'Paid in full';
   if (t.dueDate == null) return '${inr(due)} due';
   final left = dateOnly(t.dueDate!).difference(now).inDays;

@@ -41,6 +41,7 @@ enum PurchaseFilter {
   static List<PurchaseFilter> forTab(PurchaseTab tab) => switch (tab) {
         PurchaseTab.bills => const [all, unpaid, partial, overdue, paid],
         PurchaseTab.orders => const [all, open, converted, cancelled],
+        PurchaseTab.expenses => const [all, unpaid, paid],
         _ => const [all],
       };
 }
@@ -112,6 +113,13 @@ double? percentChange(double current, double previous) {
   if (previous.abs() < 0.005) return null;
   return (current - previous) / previous.abs() * 100;
 }
+
+/// Whether money can be owed on [t]: a purchase bill, or an expense saved as
+/// not paid yet.
+bool canBeOwed(Txn t) => t.type == TxnType.purchaseBill.name || isUnpaidExpense(t);
+
+/// Whether the supplier's bill can be attached to [t].
+bool takesBill(Txn t) => t.type == TxnType.purchaseBill.name || t.type == TxnType.expense.name;
 
 /// Sum of what is still owed on active purchase bills.
 double billsToPay(List<Txn> txns, Map<int, double> dues) => round2(txns

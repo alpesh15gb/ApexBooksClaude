@@ -17,6 +17,11 @@ const deletedPrefix = 'deleted:';
 
 bool isDeleted(Txn t) => t.status.startsWith(deletedPrefix);
 
+/// An expense still owed to a supplier: it has a party and no money has left
+/// an account for it.
+bool isUnpaidExpense(Txn t) =>
+    t.type == TxnType.expense.name && t.partyId != null && t.accountId == null && t.paid < t.total - 0.009;
+
 TxnType typeOf(Txn t) => TxnType.parse(t.type);
 
 String docNumber(Txn t) =>
@@ -24,8 +29,10 @@ String docNumber(Txn t) =>
 
 /// Change to the party's receivable balance caused by [t].
 double partyDelta(Txn t) {
+  if (!isActive(t)) return 0;
+  if (isUnpaidExpense(t)) return -round2(t.total - t.paid);
   final type = typeOf(t);
-  if (!isActive(t) || type.partySign == 0) return 0;
+  if (type.partySign == 0) return 0;
   final amount = type.hasItems ? t.total - t.paid : t.total;
   return type.partySign * amount;
 }
@@ -34,6 +41,7 @@ double partyDelta(Txn t) {
 /// payment can settle more than the money received when a discount was
 /// allowed on it (kept in [Txn.discount]).
 double cashAmount(Txn t) {
+  if (isUnpaidExpense(t)) return t.paid;
   final type = typeOf(t);
   if (type.hasItems) return t.paid;
   if (type.isPayment) return round2(t.total - t.discount);
@@ -114,7 +122,8 @@ Map<int, double> documentDues(List<Party> parties, List<Txn> txns) {
     // Opening balance is the oldest debt.
     pool -= openingDebit;
     for (final t in list) {
-      if (typeOf(t) != debitType) continue;
+      final owed = debitType == TxnType.purchaseBill && isUnpaidExpense(t);
+      if (typeOf(t) != debitType && !owed) continue;
       final amount = round2(t.total - t.paid);
       if (amount <= 0) {
         dues[t.id] = 0;
@@ -171,7 +180,7 @@ List<LedgerEntry> partyLedger(Party party, List<Txn> txns,
     {DateTime? from, DateTime? to}) {
   final entries = <LedgerEntry>[];
   final rows = txns
-      .where((t) => t.partyId == party.id && isActive(t) && typeOf(t).partySign != 0)
+      .where((t) => t.partyId == party.id && isActive(t) && (typeOf(t).partySign != 0 || isUnpaidExpense(t)))
       .sorted((a, b) {
     final c = a.date.compareTo(b.date);
     return c != 0 ? c : a.id.compareTo(b.id);
@@ -182,7 +191,9 @@ List<LedgerEntry> partyLedger(Party party, List<Txn> txns,
     final type = typeOf(t);
     final gen = <LedgerEntry>[];
     final label = '${type.shortLabel} ${docNumber(t)}'.trim();
-    if (type.hasItems) {
+    if (isUnpaidExpense(t)) {
+      gen.add(LedgerEntry(date: t.date, label: label, txn: t, credit: round2(t.total - t.paid)));
+    } else if (type.hasItems) {
       gen.add(LedgerEntry(
           date: t.date,
           label: label,

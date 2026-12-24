@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../core/gst.dart';
+import '../../data/books.dart' show isUnpaidExpense;
 import '../../data/db.dart';
 import '../../data/providers.dart';
 import '../../data/txn_type.dart';
@@ -53,8 +54,12 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   final _categoryFocus = FocusNode();
   final _party = TextEditingController();
   final _notes = TextEditingController();
+  final _refNo = TextEditingController();
   bool _showNotes = false;
   int? _accountId;
+
+  /// Bought on credit: owed to the supplier until a payment out settles it.
+  bool _unpaid = false;
   String _mode = 'Cash';
   int? _partyId;
   bool _interState = false;
@@ -78,13 +83,16 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   String _signature() => jsonEncode([
         _category.text.trim(), _party.text.trim(), _partyId, _notes.text.trim(),
         _prefix, _number, _date.toIso8601String(), _accountId, _mode, _interState,
+        _refNo.text.trim(), _unpaid,
         if (_itemized) ...[for (final l in _realLines) l.toJson()] else ...[_amount.text.trim(), _simpleGst],
         _newFiles.length, _dropFiles.length,
       ]);
 
-  /// Whether GST shows: the business is registered, or this entry already
-  /// has tax in it.
+  /// Whether GST shows: for the expenses of a registered business, or when
+  /// this entry already has tax in it. Income with GST is a sale and belongs
+  /// on an invoice, as GST returns leave other income out.
   bool _gst = true;
+  bool _registered = false;
 
   /// Date and tax of the entry being edited, as it was saved.
   DateTime? _savedDate;
@@ -103,7 +111,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
 
   @override
   void dispose() {
-    for (final c in [_category, _party, _notes, _amount]) {
+    for (final c in [_category, _party, _notes, _refNo, _amount]) {
       c.dispose();
     }
     _categoryFocus.dispose();
@@ -117,7 +125,8 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     final repo = ref.read(txnRepoProvider);
     final business = await ref.read(businessProvider.future);
     _ownState = business.stateCode;
-    _gst = business.isGstRegistered;
+    _registered = business.isGstRegistered;
+    _gst = _registered && isExpense;
     _accountId = await ref.read(databaseProvider).cashAccountId();
     if (widget.editId != null) {
       final doc = (await repo.load(widget.editId!))!;
@@ -130,7 +139,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       _partyId = t.partyId;
       _notes.text = t.notes;
       _accountId = t.accountId ?? _accountId;
-      _mode = t.paymentMode;
+      _refNo.text = t.refNo;
+      _unpaid = isUnpaidExpense(t);
+      if (!_unpaid) _mode = t.paymentMode;
       _interState = t.igst > 0 || t.interState;
       _hadTax = t.cgst + t.sgst + t.igst > 0;
       if (_hadTax) {
@@ -160,9 +171,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     } else {
       _prefix = prefs.prefixFor(type);
       _number = await repo.nextNumber(type, prefix: _prefix);
-      final last = (await repo.byType(type)).firstOrNull;
+      final last = (await repo.byType(type)).where((t) => t.accountId != null).firstOrNull;
       if (last != null) {
-        _accountId = last.accountId ?? _accountId;
+        _accountId = last.accountId;
         _mode = last.paymentMode;
       }
     }
@@ -260,6 +271,10 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       showSnack(context, 'Enter an amount');
       return;
     }
+    if (_unpaid && _partyId == null) {
+      showSnack(context, _party.text.trim().isEmpty ? 'Pick who you owe this to' : 'Pick "${_party.text.trim()}" from the list or add them, so it shows as owed');
+      return;
+    }
     if (totals.cgst + totals.sgst + totals.igst > 0 || _hadTax) {
       final ok = await confirmFiled(context, ref, type, {_date, ?_savedDate},
           doing: 'Saving this', confirm: 'Save anyway');
@@ -276,6 +291,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       prefix: Value(_prefix),
       number: Value(_number),
       date: Value(_date),
+      refNo: isExpense ? Value(_refNo.text.trim()) : const Value.absent(),
       category: Value(category),
       partyId: Value(party != null && name.isNotEmpty ? party.id : null),
       partyName: Value(name),
@@ -288,12 +304,20 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       sgst: Value(totals.sgst),
       igst: Value(totals.igst),
       total: Value(totals.total),
-      paid: Value(totals.total),
-      accountId: Value(_accountId),
-      paymentMode: Value(_mode),
+      paid: Value(_unpaid ? 0 : totals.total),
+      accountId: Value(_unpaid ? null : _accountId),
+      paymentMode: Value(_unpaid ? '' : _mode),
       notes: Value(_notes.text.trim()),
     );
-    final id = await repo.save(c, [for (final l in lines) l.toCompanion(_interState)]);
+    final int id;
+    try {
+      id = await repo.save(c, [for (final l in lines) l.toCompanion(_interState)]);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showSnack(context, 'Could not save. Nothing was changed: $e');
+      return;
+    }
     if (BillAttachments.supported && (_newFiles.isNotEmpty || _dropFiles.isNotEmpty)) {
       try {
         for (final f in _dropFiles) {
@@ -302,6 +326,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
         for (final f in _newFiles) {
           await ref.read(billFilesProvider).add(id, f.name, f.bytes);
         }
+        refreshAttachments(ref);
       } catch (_) {
         if (mounted) showSnack(context, 'Saved, but the attached bill could not be stored');
       }
@@ -317,6 +342,8 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
         _lines.clear();
         _formKey++;
         _notes.clear();
+        _refNo.clear();
+        _unpaid = false;
         _showNotes = false;
         _party.clear();
         _partyId = null;
@@ -394,6 +421,11 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
               label: 'Date',
               child: MetaDate(value: _date, onChanged: (d) => setState(() => _date = dateOnly(d))),
             ),
+            if (isExpense)
+              MetaRow(
+                label: 'Supplier Bill No.',
+                child: MetaText(controller: _refNo, hint: 'Optional', fieldKey: const Key('expense-ref-no')),
+              ),
           ],
         ),
         const SizedBox(height: Space.lg),
@@ -426,6 +458,25 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                 decoration: boxDecoration(context, 'Description'),
               ),
             ),
+            if (BillAttachments.supported) ...[
+              Wrap(spacing: Space.md, runSpacing: Space.md, children: [
+                AddOnSection(
+                  label: isExpense ? 'Add bill photo' : 'Add image',
+                  icon: Icons.add_a_photo_outlined,
+                  open: false,
+                  onOpen: () => _pickFiles(images: true),
+                  child: const SizedBox.shrink(),
+                ),
+                AddOnSection(
+                  label: 'Add document',
+                  icon: Icons.description_outlined,
+                  open: false,
+                  onOpen: () => _pickFiles(images: false),
+                  child: const SizedBox.shrink(),
+                ),
+              ]),
+              ?_fileChips(),
+            ],
           ],
           totals: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -458,7 +509,12 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
               ]),
               if (_gst || totals.discount > 0) const Divider(height: Space.lg),
               TotalLine('Total', inr(totals.total), strong: true),
-              TotalLine(isExpense ? 'Paid' : 'Received', inr(totals.total)),
+              TotalLine(_unpaid ? 'Still to pay' : (isExpense ? 'Paid' : 'Received'), inr(totals.total)),
+              if (_gstNote(s, totals) case final note?)
+                Padding(
+                  padding: const EdgeInsets.only(top: Space.xs),
+                  child: Text(note, key: const Key('gst-note'), style: context.tt.bodySmall),
+                ),
               if (_itemized && count > 0)
                 Padding(
                   padding: const EdgeInsets.only(top: Space.xs),
@@ -470,6 +526,53 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
         ),
       ],
     );
+  }
+
+  /// What the GST in this entry means for the returns, or null without any.
+  /// Input tax can only be claimed on a bill from a registered supplier.
+  String? _gstNote(BooksSnapshot s, DocTotals totals) {
+    final tax = totals.cgst + totals.sgst + totals.igst;
+    if (tax <= 0) return null;
+    if (!isExpense) return 'GST in other income is not part of your GST returns.';
+    if (!_registered) return null;
+    final gstin = s.partyById[_partyId]?.gstin.trim() ?? '';
+    return gstin.isEmpty ? 'Pick a supplier with a GSTIN to claim this' : 'You can claim ${inr(tax)} as input tax';
+  }
+
+  /// Where income with GST belongs, for a registered business.
+  static const _incomeHint = 'Sold goods or services with GST? Make a sale invoice instead';
+  bool get _showIncomeHint => !isExpense && _registered;
+
+  Future<void> _pickFiles({required bool images}) async {
+    try {
+      final picked = await BillAttachments.pick(images: images);
+      if (picked.isNotEmpty && mounted) setState(() => _newFiles.addAll(picked));
+    } catch (_) {
+      if (mounted) showSnack(context, 'Could not open the file picker');
+    }
+  }
+
+  /// Files on this entry, or null when there are none.
+  Widget? _fileChips() {
+    final kept = _oldFiles.where((f) => !_dropFiles.contains(f)).toList();
+    if (_newFiles.isEmpty && kept.isEmpty) return null;
+    return Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
+      for (final f in kept)
+        InputChip(
+          avatar: Icon(BillAttachments.isImage(f) ? Icons.image_outlined : Icons.picture_as_pdf_outlined, size: 18),
+          label: Text(BillAttachments.displayName(f), overflow: TextOverflow.ellipsis),
+          onDeleted: () async {
+            if (await confirmRemoveFile(context) && mounted) setState(() => _dropFiles.add(f));
+          },
+        ),
+      for (final f in _newFiles)
+        InputChip(
+          avatar: Icon(f.name.toLowerCase().endsWith('.pdf') ? Icons.picture_as_pdf_outlined : Icons.image_outlined,
+              size: 18),
+          label: Text(f.name, overflow: TextOverflow.ellipsis),
+          onDeleted: () => setState(() => _newFiles.remove(f)),
+        ),
+    ]);
   }
 
   /// Most expenses are one amount; lines are for bills with several things.
@@ -488,7 +591,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: amountFormatters,
                 style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-                decoration: boxDecoration(context, isExpense ? 'Amount paid *' : 'Amount received *')
+                decoration: boxDecoration(context, isExpense ? (_unpaid ? 'Amount owed *' : 'Amount paid *') : 'Amount received *')
                     .copyWith(prefixText: '₹ '),
                 onChanged: (_) => setState(() {}),
               ),
@@ -581,7 +684,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       },
     );
     final party = PartyField(
-      label: isExpense ? 'Paid to (optional)' : 'Received from (optional)',
+      label: isExpense ? (_unpaid ? 'Owed to *' : 'Paid to (optional)') : 'Received from (optional)',
       controller: _party,
       parties: parties,
       balances: s.partyBalance,
@@ -625,9 +728,17 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
             padding: const EdgeInsets.only(top: Space.xs),
             child: Text('GSTIN $gstin', style: context.tt.bodySmall),
           ),
+        if (_showIncomeHint)
+          Padding(
+            padding: const EdgeInsets.only(top: Space.sm),
+            child: Text(_incomeHint, style: context.tt.bodySmall),
+          ),
       ]);
     });
   }
+
+  /// The "Not paid yet" choice among the account ids, which start at 1.
+  static const _notPaid = 0;
 
   Widget _paymentBlock(BuildContext context, BooksSnapshot s) {
     final accounts = s.accounts;
@@ -646,17 +757,21 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
           type.accountLabel,
           SmallDropdown<int>(
             key: const Key('payment-account'),
-            value: account?.id ?? accounts.first.id,
-            items: [for (final a in accounts) a.id],
-            labelOf: (id) => s.accountById[id]?.name ?? '',
+            value: _unpaid ? _notPaid : account?.id ?? accounts.first.id,
+            items: [for (final a in accounts) a.id, if (isExpense) _notPaid],
+            labelOf: (id) => id == _notPaid ? 'Not paid yet' : s.accountById[id]?.name ?? '',
             onChanged: (id) => setState(() {
+              _unpaid = id == _notPaid;
+              if (_unpaid) return;
               _accountId = id;
               final a = s.accountById[id];
               _mode = a?.kind == 'cash' ? 'Cash' : (_mode == 'Cash' ? 'UPI' : _mode);
             }),
           ),
         ),
-      row(
+      if (_unpaid)
+        Text('It shows as owed to the supplier until you record a payment.', style: context.tt.bodySmall)
+      else row(
         'Mode',
         SmallDropdown<String>(
           key: const Key('payment-mode'),

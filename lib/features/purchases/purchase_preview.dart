@@ -10,6 +10,7 @@ import '../../ui/ui.dart';
 import '../nav.dart';
 import '../transactions/txn_form_screen.dart';
 import 'bill_attachments.dart';
+import 'purchase_logic.dart';
 import 'purchase_row.dart';
 
 /// Right-hand preview of the selected document on wide windows: the key
@@ -32,7 +33,7 @@ class PurchasePreview extends ConsumerWidget {
     final tax = txn.cgst + txn.sgst + txn.igst;
     final color = colorFor(type);
     final badge = purchaseBadge(txn, due);
-    final canPay = type == TxnType.purchaseBill && active && due > 0.009 && txn.partyId != null;
+    final canPay = canBeOwed(txn) && active && due > 0.009 && txn.partyId != null;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.lg, Space.xxxl),
@@ -79,7 +80,7 @@ class PurchasePreview extends ConsumerWidget {
                 Text(
                   [
                     dateFmt(txn.date),
-                    if (type == TxnType.purchaseBill && active && due > 0.009) 'To pay ${inr(due)}',
+                    if (canBeOwed(txn) && active && due > 0.009) 'To pay ${inr(due)}',
                     if (txn.dueDate != null && type == TxnType.purchaseBill) 'Due ${dateFmt(txn.dueDate!)}',
                   ].join(' · '),
                   style: TextStyle(color: Colors.white.withValues(alpha: 0.85)),
@@ -178,6 +179,7 @@ class PurchasePreview extends ConsumerWidget {
               if (txn.sgst > 0) InfoRow('SGST', inr(txn.sgst)),
             ],
             if (txn.category.isNotEmpty) InfoRow('Category', txn.category),
+            if (type == TxnType.expense && txn.refNo.isNotEmpty) InfoRow('Supplier bill number', txn.refNo),
             if (account != null && (type.hasItems ? txn.paid > 0 : true))
               InfoRow(type.cashSign > 0 ? 'Received in' : 'Paid from', '${account.name} · ${txn.paymentMode}'),
             if (type.hasItems && txn.paid > 0) InfoRow('Paid at purchase', inr(txn.paid)),
@@ -188,7 +190,7 @@ class PurchasePreview extends ConsumerWidget {
           const SizedBox(height: Space.md),
           Panel(child: Text(txn.notes, style: context.tt.bodyMedium)),
         ],
-        if (type == TxnType.purchaseBill) ...[
+        if (takesBill(txn)) ...[
           const SizedBox(height: Space.md),
           BillAttachmentsPanel(txnId: txn.id, compact: true),
         ],

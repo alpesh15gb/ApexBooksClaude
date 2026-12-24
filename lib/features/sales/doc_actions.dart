@@ -75,7 +75,7 @@ Future<void> whatsAppDoc(BuildContext context, WidgetRef ref, TxnWithLines doc) 
 Future<void> recordPaymentFor(BuildContext context, TxnWithLines doc, double due) => push(
       context,
       PaymentFormScreen(
-        type: doc.type == TxnType.purchaseBill ? TxnType.paymentOut : TxnType.paymentIn,
+        type: doc.type.side != TxnSide.sale ? TxnType.paymentOut : TxnType.paymentIn,
         partyId: doc.txn.partyId,
         amount: due,
         note: 'Against ${docNumber(doc.txn)}',
@@ -201,7 +201,7 @@ Future<void> uncancelDoc(BuildContext context, WidgetRef ref, Txn txn) async {
 /// WhatsApp, Record payment, Duplicate and Delete, where they apply.
 Future<void> showDocQuickActions(BuildContext context, WidgetRef ref, Txn txn, double due) async {
   final type = typeOf(txn);
-  final canPay = hasDue(type) && txn.status == 'active' && txn.partyId != null && due > 0.009;
+  final canPay = canOwe(txn) && txn.status == 'active' && txn.partyId != null && due > 0.009;
   final canShare = type.hasItems && txn.status != 'cancelled';
   Future<void> withDoc(Future<void> Function(TxnWithLines doc) run) async {
     final doc = await ref.read(txnRepoProvider).load(txn.id);
@@ -220,7 +220,7 @@ Future<void> showDocQuickActions(BuildContext context, WidgetRef ref, Txn txn, d
         SheetAction(Icons.chat_rounded, 'Share on WhatsApp', () => withDoc((d) => whatsAppDoc(context, ref, d)),
             color: AppColors.accent),
       if (canPay)
-        SheetAction(Icons.payments_rounded, type == TxnType.purchaseBill ? 'Record payment made' : 'Record payment',
+        SheetAction(Icons.payments_rounded, type != TxnType.saleInvoice ? 'Record payment made' : 'Record payment',
             () => withDoc((d) => recordPaymentFor(context, d, due)),
             color: AppColors.positive),
       if (type.hasItems)
