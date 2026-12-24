@@ -156,6 +156,41 @@ void main() {
     });
   }
 
+  testWidgets('a new bill names the advance that paid it, which can be taken off', (tester) async {
+    final db = memoryDb();
+    final p = await PartyRepo(db).save(PartiesCompanion.insert(name: 'Asha'));
+    final repo = TxnRepo(db);
+    Future<int> add(String type, double total, int day) => repo.save(
+        TxnsCompanion.insert(
+            type: type, number: Value(day), date: DateTime(2026, 11, day), total: Value(total), partyId: Value(p)),
+        const []);
+    final first = await add('saleInvoice', 200, 1);
+    final pay = await add('paymentIn', 700, 2);
+    final bill = await add('saleInvoice', 500, 5);
+    for (final size in [const Size(360, 2400), desktop]) {
+      await pumpPhone(tester, db, TxnDetailScreen(txnId: bill), size: size);
+      expect(find.textContaining('settled later'), findsNothing);
+      expect(find.text('₹500.00 from Payment In 2'), findsOneWidget);
+      expect(find.textContaining('Advance from before this invoice'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      final off = find.byKey(const Key('take-off'));
+      await tester.ensureVisible(off);
+      await tester.pumpAndSettle();
+      await tester.tap(off);
+      await tester.pumpAndSettle();
+      final s = await books(db);
+      expect((s.dues[first], s.dues[bill], s.settled.free[pay]), (0, 500, 500));
+      // The bill offers it again.
+      await tester.ensureVisible(find.byKey(const Key('use-advance')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('use-advance')));
+      await tester.pumpAndSettle();
+      expect((await books(db)).dues[bill], 0);
+      await tester.pumpWidget(const SizedBox());
+    }
+    await done(tester, db);
+  });
+
   testWidgets('changing the split keeps the money typed and the other lines', (tester) async {
     final db = memoryDb();
     final ids = await seed(db);

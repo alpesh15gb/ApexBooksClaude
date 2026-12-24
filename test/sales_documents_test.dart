@@ -67,7 +67,7 @@ void main() {
     final ids = await seed(db);
     await addPayment(db, ids.party, 500);
     await pumpPhone(tester, db, TxnDetailScreen(txnId: ids.inv1), size: const Size(360, 2400));
-    final row = find.widgetWithText(AmountLine, 'Received later');
+    final row = find.widgetWithText(AmountLine, 'From payments and credits');
     expect(find.descendant(of: row, matching: find.text('₹500.00')), findsOneWidget);
     expect(find.descendant(of: find.widgetWithText(AmountLine, 'Balance due'), matching: find.text('₹680.00')),
         findsOneWidget);

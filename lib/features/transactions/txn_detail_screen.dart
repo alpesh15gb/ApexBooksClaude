@@ -66,7 +66,7 @@ List<(String, String)> _receivedRows(Txn t, TxnType type, double due) {
   final later = round2(t.total - t.paid - due);
   return [
     if (t.paid > 0) (type.paidLabel, inr(t.paid)),
-    if (hasDue(type) && later > 0.009) ('${type.paidLabel} later', inr(later)),
+    if (hasDue(type) && later > 0.009) ('From payments and credits', inr(later)),
     if (hasDue(type) && later < -0.009) ('Extra, kept as advance', inr(-later)),
   ];
 }
@@ -708,7 +708,8 @@ class _Timeline extends ConsumerWidget {
           onTap: () => openTxn(context, returned)));
     }
     if (hasDue(type)) {
-      for (final n in returnsOf(snapshot.txns, txn, snapshot.settlements).reversed) {
+      final notes = returnsOf(snapshot.txns, txn, snapshot.settlements);
+      for (final n in notes.reversed) {
         events.add(_Event(Icons.assignment_return_rounded, AppColors.violet,
             '${inr(n.total)} returned on ${typeOf(n).shortLabel.toLowerCase()} ${docNumber(n)}', dateFmt(n.date),
             onTap: () => openTxn(context, n)));
@@ -718,10 +719,23 @@ class _Timeline extends ConsumerWidget {
         events.add(_Event(Icons.payments_rounded, AppColors.positive, '${inr(txn.paid)} ${type.paidLabel.toLowerCase()}',
             [txn.paymentMode, ?acc, 'with the ${type.shortLabel.toLowerCase()}'].join(' · ')));
       }
-      final later = round2(txn.total - txn.paid - due);
-      if (txn.status == 'active' && later > 0.009) {
-        events.add(_Event(Icons.task_alt_rounded, AppColors.positive, '${inr(later)} settled later',
-            'By payments or returns'));
+      // Each payment or note that settles it, by name.
+      final from = <int?, double>{};
+      for (final l in isActive(txn) ? snapshot.settledBy(txn.id) : const <SettledLink>[]) {
+        from[l.sourceId] = round2((from[l.sourceId] ?? 0) + l.amount);
+      }
+      for (final e in from.entries) {
+        final other = snapshot.txnById[e.key];
+        if (other == null) {
+          events.add(_Event(Icons.task_alt_rounded, AppColors.positive, '${inr(e.value)} from the opening balance',
+              'Balance this party started with'));
+        } else if (!notes.any((n) => n.id == other.id)) {
+          final early = typeOf(other).isPayment && dateOnly(other.date).isBefore(dateOnly(txn.date));
+          events.add(_Event(Icons.task_alt_rounded, AppColors.positive,
+              '${inr(e.value)} from ${typeOf(other).shortLabel} ${docNumber(other)}'.trim(),
+              '${dateFmt(other.date)}${early ? ' · Advance from before this ${type == TxnType.saleInvoice ? 'invoice' : 'bill'}' : ''}',
+              onTap: () => openTxn(context, other)));
+        }
       }
       if (txn.status == 'active') {
         events.add(due > 0.009

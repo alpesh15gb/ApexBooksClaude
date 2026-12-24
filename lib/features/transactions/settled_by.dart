@@ -5,6 +5,7 @@ import '../../core/format.dart';
 import '../../data/books.dart';
 import '../../data/db.dart';
 import '../../data/providers.dart';
+import '../../data/repos.dart' show SettleLink;
 import '../../data/txn_type.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
@@ -49,6 +50,12 @@ class SettledBySection extends ConsumerWidget {
     for (final l in to) {
       byId[l.docId] = round2((byId[l.docId] ?? 0) + l.amount);
     }
+    // Payments that can be taken off again and kept as an advance.
+    final payments = [
+      if (isDoc)
+        for (final id in byId.keys)
+          if (snapshot.txnById[id] case final t? when typeOf(t).isPayment) t.id,
+    ];
     final phone = isPhone(context);
     final children = <Widget>[
       for (final e in byId.entries) _row(context, e.key, e.value),
@@ -56,6 +63,9 @@ class SettledBySection extends ConsumerWidget {
       if (usable > 0.009)
         _action(context, Icons.savings_outlined, 'Use advance ${inr(usable)}', () => _useAdvance(context, ref, parts),
             key: const Key('use-advance')),
+      if (payments.isNotEmpty)
+        _action(context, Icons.link_off_rounded, 'Keep this money as advance', () => _takeOff(context, ref, payments),
+            key: const Key('take-off')),
       if (type.isPayment)
         _action(context, Icons.tune_rounded, 'Change what it settles',
             () => push(context, PaymentFormScreen(type: type, editId: txn.id)),
@@ -82,6 +92,17 @@ class SettledBySection extends ConsumerWidget {
       BuildContext context, WidgetRef ref, List<({int sourceId, double amount})> parts) async {
     await ref.read(txnRepoProvider).useAdvance(txn.id, parts);
     if (context.mounted) showSnack(context, 'Advance used');
+  }
+
+  Future<void> _takeOff(BuildContext context, WidgetRef ref, List<int> payments) async {
+    await ref.read(txnRepoProvider).takeOff(txn.id, {
+      for (final id in payments)
+        id: <SettleLink>[
+          for (final l in snapshot.settles(id))
+            if (l.docId != txn.id) (docId: l.docId, amount: l.amount),
+        ],
+    });
+    if (context.mounted) showSnack(context, 'Taken off and kept as an advance');
   }
 
   Widget _action(BuildContext context, IconData icon, String label, VoidCallback onTap, {Key? key}) => Align(
