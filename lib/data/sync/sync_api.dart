@@ -76,11 +76,15 @@ class RemoteCompany {
     required this.gstin,
     required this.version,
     this.updatedBy = '',
+    this.format = 1,
   });
   final String id;
   final String name;
   final String gstin;
   final int version;
+
+  /// Format of the app's data in the books on the server.
+  final int format;
   final String updatedBy;
 
   factory RemoteCompany.fromJson(Map<String, dynamic> j) => RemoteCompany(
@@ -89,6 +93,39 @@ class RemoteCompany {
     gstin: (j['gstin'] as String?) ?? '',
     version: (j['version'] as num?)?.toInt() ?? 0,
     updatedBy: (j['updatedBy'] as String?) ?? '',
+    format: (j['format'] as num?)?.toInt() ?? 1,
+  );
+}
+
+/// An older copy of a company's books that the server still has.
+class ServerCopy {
+  const ServerCopy({
+    required this.id,
+    required this.version,
+    required this.at,
+    this.device = '',
+    this.replaced = false,
+    this.format = 1,
+  });
+  final int id;
+  final int version;
+  final DateTime at;
+
+  /// The device that sent it.
+  final String device;
+
+  /// Set aside when two devices had changed the books and the user kept the
+  /// other copy.
+  final bool replaced;
+  final int format;
+
+  factory ServerCopy.fromJson(Map<String, dynamic> j) => ServerCopy(
+    id: (j['id'] as num).toInt(),
+    version: (j['version'] as num?)?.toInt() ?? 0,
+    at: DateTime.parse(j['createdAt'] as String).toLocal(),
+    device: (j['device'] as String?) ?? '',
+    replaced: j['kind'] == 'conflict',
+    format: (j['format'] as num?)?.toInt() ?? 1,
   );
 }
 
@@ -151,9 +188,13 @@ abstract class SyncApi {
     required Uint8List data,
     required String name,
     required String gstin,
-    bool force = false,
+    required int format,
   });
-  Future<void> uploadConflictCopy(String token, String id, Uint8List data);
+  Future<void> uploadConflictCopy(String token, String id, Uint8List data, {required int format});
+
+  /// The copies of a company's books the server keeps, newest first.
+  Future<List<ServerCopy>> history(String token, String id);
+  Future<Uint8List> oldCopy(String token, String id, int copyId);
 }
 
 class HttpSyncApi implements SyncApi {
@@ -318,11 +359,16 @@ class HttpSyncApi implements SyncApi {
     required Uint8List data,
     required String name,
     required String gstin,
-    bool force = false,
+    required int format,
   }) async {
     final r = await _send(
       () => _client.put(
-        _u('/companies/$id/snapshot', {'base': '$base', 'name': name, 'gstin': gstin, if (force) 'force': '1'}),
+        _u('/companies/$id/snapshot', {
+          'base': '$base',
+          'format': '$format',
+          'name': name,
+          'gstin': gstin,
+        }),
         headers: {..._headers(token), 'Content-Type': 'application/octet-stream'},
         body: data,
       ),
@@ -333,13 +379,23 @@ class HttpSyncApi implements SyncApi {
   }
 
   @override
-  Future<void> uploadConflictCopy(String token, String id, Uint8List data) async {
+  Future<void> uploadConflictCopy(String token, String id, Uint8List data, {required int format}) async {
     await _send(
       () => _client.post(
-        _u('/companies/$id/conflict-copy'),
+        _u('/companies/$id/conflict-copy', {'format': '$format'}),
         headers: {..._headers(token), 'Content-Type': 'application/octet-stream'},
         body: data,
       ),
     );
   }
+
+  @override
+  Future<List<ServerCopy>> history(String token, String id) async {
+    final j = _json(await _send(() => _client.get(_u('/companies/$id/history'), headers: _headers(token))));
+    return [for (final c in j['snapshots'] as List) ServerCopy.fromJson(c as Map<String, dynamic>)];
+  }
+
+  @override
+  Future<Uint8List> oldCopy(String token, String id, int copyId) async =>
+      (await _send(() => _client.get(_u('/companies/$id/history/$copyId'), headers: _headers(token)))).bodyBytes;
 }

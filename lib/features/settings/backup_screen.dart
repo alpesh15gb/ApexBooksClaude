@@ -25,7 +25,7 @@ Future<bool> runBackup(BuildContext context, WidgetRef ref) async {
     final companies = ref.read(companyManagerProvider);
     final name = (companies?.companies.length ?? 1) > 1 ? companies!.current.displayName : '';
     final ok = await shareTextFile(backupFileName(now, company: name), json, mime: 'application/json');
-    if (ok) await ref.read(settingsRepoProvider).set(lastBackupKey, now.toIso8601String());
+    if (ok) await ref.read(deviceSettingsProvider.notifier).set(lastBackupKey, now.toIso8601String());
     if (context.mounted) showSnack(context, ok ? 'Backup saved' : 'Backup cancelled');
     return ok;
   } catch (e) {

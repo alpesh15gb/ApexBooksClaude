@@ -224,7 +224,7 @@ class AppDatabase extends _$AppDatabase {
         },
         onUpgrade: (m, from, to) async {
           if (from < 2) {
-            await m.addColumn(txnLines, txnLines.unitCost);
+            await _addColumn(m, txnLines, txnLines.unitCost);
             await m.createTable(txnHistory);
           }
         },
@@ -232,6 +232,14 @@ class AppDatabase extends _$AppDatabase {
           await customStatement('PRAGMA foreign_keys = ON');
         },
       );
+
+  /// Adds a column unless it is there already, so an upgrade that was cut
+  /// short can simply run again. (Tables are only created when missing.)
+  Future<void> _addColumn(Migrator m, TableInfo<Table, dynamic> table, GeneratedColumn<Object> column) async {
+    final columns = await customSelect('PRAGMA table_info(${table.actualTableName})').get();
+    if (columns.any((c) => c.read<String>('name') == column.name)) return;
+    await m.addColumn(table, column);
+  }
 
   /// Id of the default cash account (created on first run).
   Future<int> cashAccountId() async {

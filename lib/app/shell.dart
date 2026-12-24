@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/backup.dart' show themeKey;
 import '../data/providers.dart';
 import '../data/txn_type.dart';
 import '../features/account/account_menu.dart';
@@ -408,8 +409,8 @@ class _Sidebar extends ConsumerWidget {
                 extended: extended,
                 short: short,
                 onTap: () => ref
-                    .read(settingsRepoProvider)
-                    .set('app.theme', dark ? 'light' : 'dark'),
+                    .read(deviceSettingsProvider.notifier)
+                    .set(themeKey, dark ? 'light' : 'dark'),
                 trailing: prefs?.themeMode == 'system' ? 'Auto' : null,
               ),
             ]),

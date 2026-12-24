@@ -291,7 +291,7 @@ class _SettingsBody extends ConsumerWidget {
                   label: m.$2,
                   icon: m.$3,
                   selected: prefs.themeMode == m.$1,
-                  onTap: () => _set(ref, 'app.theme', m.$1),
+                  onTap: () => ref.read(deviceSettingsProvider.notifier).set(themeKey, m.$1),
                 ),
               ),
             ],

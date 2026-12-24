@@ -104,7 +104,7 @@ Future<void> deleteCompanyFlow(BuildContext context, CompanyManager manager, Syn
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) =>
-        _DeleteDialog(company: company, onServer: sync?.isSynced(company) ?? false, opensNext: next?.displayName),
+        _DeleteDialog(company: company, onServer: sync?.isOnServer(company) ?? false, opensNext: next?.displayName),
   );
   if (ok != true) return;
   final name = company.displayName;
@@ -269,10 +269,14 @@ class _CompanySwitcherSheetState extends State<CompanySwitcherSheet> {
   Widget? _where(Company c) {
     final s = sync;
     if (s == null || !s.signedIn || c.name.trim().isEmpty) return null;
-    if (s.isSynced(c)) return const Badge2('Synced', color: AppColors.positive, icon: Icons.cloud_done_rounded);
-    return s.linkFor(c.id) == null
-        ? const Badge2('This device only', color: AppColors.warning, icon: Icons.devices_rounded)
-        : const Badge2('Another account', color: AppColors.muted, icon: Icons.cloud_off_rounded);
+    return switch (s.statusOf(c)) {
+      CompanySync.synced => const Badge2('Synced', color: AppColors.positive, icon: Icons.cloud_done_rounded),
+      CompanySync.waiting =>
+        const Badge2('Waiting to upload', color: AppColors.warning, icon: Icons.cloud_upload_rounded),
+      CompanySync.inAccount => const Badge2('In your account', color: AppColors.brand, icon: Icons.cloud_rounded),
+      CompanySync.notKept => const Badge2('This device only', color: AppColors.warning, icon: Icons.devices_rounded),
+      CompanySync.otherAccount => const Badge2('Another account', color: AppColors.muted, icon: Icons.cloud_off_rounded),
+    };
   }
 
   @override
