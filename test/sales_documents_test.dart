@@ -2,7 +2,6 @@
 // the cancel reason, sharing on WhatsApp, and lists that keep their place.
 import 'package:apexbooks/data/books.dart';
 import 'package:apexbooks/data/db.dart';
-import 'package:apexbooks/data/providers.dart';
 import 'package:apexbooks/data/repos.dart';
 import 'package:apexbooks/data/txn_type.dart';
 import 'package:apexbooks/features/sales/sales_home.dart';

@@ -1299,8 +1299,7 @@ class QtyStepper extends StatelessWidget {
   final VoidCallback onPlus;
 
   @override
-  Widget build(BuildContext context) => Container(
-    height: 36,
+  Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
       border: Border.all(color: context.line),
       borderRadius: BorderRadius.circular(Radii.pill),
@@ -1310,7 +1309,7 @@ class QtyStepper extends StatelessWidget {
       children: [
         _btn(context, Icons.remove_rounded, onMinus, 'Less'),
         ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 28),
+          constraints: const BoxConstraints(minWidth: 20),
           child: Text(
             label,
             textAlign: TextAlign.center,
@@ -1328,8 +1327,8 @@ class QtyStepper extends StatelessWidget {
       onTap: onTap,
       radius: 22,
       child: SizedBox(
-        width: 36,
-        height: 36,
+        width: kTapTarget,
+        height: kTapTarget,
         child: Icon(icon, size: 18, color: onTap == null ? context.cs.outline : context.cs.primary),
       ),
     ),

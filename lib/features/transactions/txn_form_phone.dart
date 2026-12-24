@@ -19,8 +19,8 @@ extension _PhoneDocForm on _TxnFormState {
     final count = _realLines.length;
     final caption = !_hasPayment || count == 0
         ? '$count ${count == 1 ? 'item' : 'items'}'
-        : due > 0.009
-            ? 'Balance ${inr(due)}'
+        : due.abs() > 0.009
+            ? '${_balanceRow(due).$1} ${inr(_balanceRow(due).$2)}'
             : 'Fully ${type.paidLabel.toLowerCase()}';
     return PhoneFormScaffold(
       title: spec.editId != null ? 'Edit ${formTitle(type).toLowerCase()}' : 'New ${formTitle(type).toLowerCase()}',
@@ -35,11 +35,19 @@ extension _PhoneDocForm on _TxnFormState {
             icon: Icons.share_outlined, key: const Key('save-share')),
         primary: BarButton('Save', () => _save(), key: const Key('save')),
         more: spec.editId == null
-            ? [SheetAction(Icons.add_rounded, 'Save and start a new one', () => _save(andNew: true))]
-            : null,
+            ? [
+                SheetAction(Icons.print_outlined, 'Save and print', () => _save(print: true)),
+                SheetAction(Icons.add_rounded, 'Save and start a new one', () => _save(andNew: true)),
+              ]
+            : [SheetAction(Icons.print_outlined, 'Save and print', () => _save(print: true))],
       ),
       children: [
         _unsaved(const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.sm)),
+        if (_returnNote != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.sm),
+            child: _InfoNote(_returnNote!, key: const Key('return-note')),
+          ),
         _phoneParty(context, snap),
         _phoneDetails(context),
         _phoneItems(context, items),
@@ -53,8 +61,19 @@ extension _PhoneDocForm on _TxnFormState {
   // ------------------------------------------------------------ customer
 
   Future<void> _phonePickParty() async {
-    final pick = await showPartyPicker(context, type: type);
+    // A name from an estimate is searched for, ready to add as a customer.
+    final pick = await showPartyPicker(context,
+        type: type, query: _party == null && !_partyOptional ? _partyText.text.trim() : '');
     if (pick == null || !mounted) return;
+    if (pick.name != null) {
+      _update(() {
+        _party = null;
+        _partyText.text = pick.name!;
+        _phone.clear();
+        _placeOfSupply = _business.stateCode;
+      });
+      return;
+    }
     if (pick.cashSale) {
       _update(() {
         _party = null;
@@ -143,11 +162,32 @@ extension _PhoneDocForm on _TxnFormState {
         ),
       ]);
     }
+    if (_nameOnly) {
+      return FormSection(title: role, children: [
+        FieldTile(
+          key: const Key('pick-party'),
+          label: role,
+          value: _partyText.text,
+          caption: 'Name only, no account',
+          leading: IconBadge(Icons.person_outline_rounded, color: AppColors.brand, size: 40),
+          trailing: TextButton(onPressed: _phonePickParty, child: const Text('Change')),
+          onTap: _phonePickParty,
+        ),
+        PhoneTextField(
+          label: 'Phone (optional)',
+          controller: _phone,
+          fieldKey: const Key('party-phone'),
+          keyboardType: TextInputType.phone,
+        ),
+      ]);
+    }
     return FormSection(title: role, children: [
       FieldTile(
         key: const Key('pick-party'),
         label: '$role *',
-        placeholder: 'Select ${role.toLowerCase()}${_canBeCash ? ' or ${type.cashName.toLowerCase()}' : ''}',
+        placeholder: _partyText.text.trim().isNotEmpty
+            ? 'Pick or add ${_partyText.text.trim()}'
+            : 'Select ${role.toLowerCase()}${_canBeCash ? ' or ${type.cashName.toLowerCase()}' : ''}',
         leading: IconBadge(Icons.person_add_alt_1_rounded, color: AppColors.brand, size: 40),
         onTap: _phonePickParty,
       ),
@@ -157,13 +197,16 @@ extension _PhoneDocForm on _TxnFormState {
   // ------------------------------------------------------------ details
 
   Future<void> _phoneEditNumber() async {
-    final prefix = TextEditingController(text: _prefix);
-    final number = TextEditingController(text: '$_number');
+    // The zeros of INV-0012 belong to the number as far as the user can see.
+    final base = _basePrefix;
+    final prefix = TextEditingController(text: base);
+    final number = TextEditingController(text: '${_prefix.substring(base.length)}$_number');
+    int? valid() => switch (int.tryParse(number.text.trim())) { final n? when n > 0 => n, _ => null };
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => StatefulBuilder(builder: (ctx, rebuild) => AlertDialog(
         title: Text(_numberLabel.replaceAll('.', '')),
-        content: Row(children: [
+        content: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
             child: TextField(
               controller: prefix,
@@ -177,21 +220,27 @@ extension _PhoneDocForm on _TxnFormState {
               controller: number,
               autofocus: true,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Number'),
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: InputDecoration(
+                  labelText: 'Number', errorText: valid() == null ? 'Enter a number above 0' : null, errorMaxLines: 2),
+              onChanged: (_) => rebuild(() {}),
             ),
           ),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Done')),
+          FilledButton(
+              onPressed: valid() == null ? null : () => Navigator.pop(ctx, true), child: const Text('Done')),
         ],
-      ),
+      )),
     );
-    final n = int.tryParse(number.text.trim());
-    if (ok == true && n != null && n > 0 && mounted) {
+    final n = valid();
+    if (ok == true && n != null && mounted) {
+      final zeros = RegExp('^0*').stringMatch(number.text.trim())!;
       _update(() {
-        _prefix = prefix.text.trim();
+        _prefix = '${prefix.text.trim()}$zeros';
         _number = n;
+        _numberTyped = true;
       });
     }
     prefix.dispose();
@@ -304,6 +353,7 @@ extension _PhoneDocForm on _TxnFormState {
   Future<void> _phoneAddItems(List<Item> items) async {
     final picked = await showItemPicker(context, type: type, gst: _gst);
     if (picked == null || picked.isEmpty || !mounted) return;
+    if (picked.length == 1 && picked.first.itemId == null) return _phoneAddCustom(picked.first);
     _update(() {
       _lines.removeWhere((l) => l.isBlank);
       for (final p in picked) {
@@ -321,11 +371,14 @@ extension _PhoneDocForm on _TxnFormState {
         }
       }
     });
-    if (picked.length == 1 && picked.first.itemId == null) await _phoneEditLine(picked.first);
   }
 
-  Future<void> _phoneAddCustom() async {
-    final res = await showLineEditor(context, LineDraft(name: '', priceIncludesTax: _priceIncl), interState: _inter, gst: _gst);
+  /// Fills in a line that isn't one of the items. It joins the bill only
+  /// when the editor is closed with Done.
+  Future<void> _phoneAddCustom([LineDraft? started]) async {
+    final line = started ?? LineDraft(name: '', taxRate: typedLineTaxRate(gst: _gst));
+    line.priceIncludesTax = _priceIncl;
+    final res = await showLineEditor(context, line, interState: _inter, gst: _gst, isNew: true);
     if (res?.line == null || res!.deleted || !mounted) return;
     _update(() {
       _lines.removeWhere((l) => l.isBlank);
@@ -334,7 +387,13 @@ extension _PhoneDocForm on _TxnFormState {
   }
 
   Future<void> _phoneEditLine(LineDraft line) async {
-    final res = await showLineEditor(context, line, interState: _inter, gst: _gst);
+    final res = await showLineEditor(context, line,
+        interState: _inter,
+        gst: _gst,
+        pastRates: line.itemId == null || _party == null
+            ? null
+            : lastRates(ref.read(databaseProvider),
+                itemId: line.itemId!, partyId: _party!.id, side: type.side));
     if (res == null || !mounted) return;
     final i = _lines.indexOf(line);
     if (i < 0) return;
@@ -428,7 +487,7 @@ extension _PhoneDocForm on _TxnFormState {
             ),
             TextButton(
               key: const Key('add-custom-line'),
-              onPressed: _phoneAddCustom,
+              onPressed: () => _phoneAddCustom(),
               style: TextButton.styleFrom(minimumSize: const Size(0, kTapTarget)),
               child: const Text('New line'),
             ),
@@ -449,14 +508,35 @@ extension _PhoneDocForm on _TxnFormState {
     final due = round2(totals.total - paid);
     return FormSection(title: 'Summary', dividers: false, children: [
       const SizedBox(height: Space.xs),
-      AmountLine(_gst ? 'Taxable amount' : 'Subtotal', inr(totals.taxable)),
-      if (totals.discount > 0) AmountLine('Discount', '− ${inr(totals.discount)}'),
-      if (_gst && _inter)
-        AmountLine('IGST', inr(totals.igst))
-      else if (_gst) ...[
-        AmountLine('CGST', inr(totals.cgst)),
-        AmountLine('SGST', inr(totals.sgst)),
-      ],
+      for (final (label, value) in _summaryRows(totals)) AmountLine(label, value),
+      AmountLine(
+        'Discount on the bill',
+        '',
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          _discountUnit(context),
+          const SizedBox(width: Space.sm),
+          SizedBox(
+            width: 72,
+            child: TextField(
+              key: const Key('bill-discount'),
+              controller: _billDisc,
+              textAlign: TextAlign.right,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: amountFormatters,
+              style: context.tt.bodyMedium?.copyWith(fontFeatures: tabular, fontWeight: FontWeight.w600),
+              decoration: const InputDecoration(
+                  hintText: '0', isDense: true, contentPadding: EdgeInsets.symmetric(vertical: 8)),
+              onChanged: (_) => _update(() {}),
+            ),
+          ),
+        ]),
+      ),
+      if (_billDiscountNote != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(kPhonePad, 0, kPhonePad, Space.xs),
+          child: Text(_billDiscountNote!,
+              style: context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant)),
+        ),
       AmountLine(
         'Additional charges',
         '',
@@ -495,7 +575,7 @@ extension _PhoneDocForm on _TxnFormState {
       Divider(height: 1, indent: kPhonePad, endIndent: kPhonePad, color: context.line),
       AmountLine('Total', inr(totals.total), strong: true),
       if (_hasPayment && paid > 0)
-        AmountLine('Balance due', inr(due), color: due > 0.009 ? AppColors.negative : AppColors.positive),
+        AmountLine(due < -0.009 ? _balanceRow(due).$1 : 'Balance due', inr(_balanceRow(due).$2), color: due > 0.009 ? AppColors.negative : AppColors.positive),
     ]);
   }
 
@@ -611,6 +691,24 @@ extension _PhoneDocForm on _TxnFormState {
           controller: _refNo,
           fieldKey: const Key('ref-no'),
         ),
+      if (hasTransport(type))
+        if (_showTransport) ...[
+          PhoneTextField(
+            label: 'Vehicle number',
+            controller: _vehicle,
+            fieldKey: const Key('vehicle'),
+            textCapitalization: TextCapitalization.characters,
+          ),
+          PhoneTextField(
+            label: 'Transporter',
+            controller: _transporter,
+            fieldKey: const Key('transporter'),
+            textCapitalization: TextCapitalization.words,
+          ),
+        ] else
+          add('Add vehicle and transporter', Icons.local_shipping_outlined,
+              () => _update(() => _showTransport = true),
+              key: const Key('add-transport')),
       if (_showNotes)
         PhoneTextField(
           label: 'Note for the ${type.partyRole.toLowerCase()} (printed)',

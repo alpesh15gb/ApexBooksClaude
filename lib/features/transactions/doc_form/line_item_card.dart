@@ -72,12 +72,19 @@ class LineItemCard extends StatelessWidget {
             const SizedBox(height: 6),
             Row(children: [
               Expanded(
-                child: Text(
-                  [
+                child: Text.rich(
+                  TextSpan(text: [
                     '${qtyFmt(line.qty)}${line.unit.isEmpty ? '' : ' ${line.unit}'} × ${inr(line.rate)}',
                     if (line.discountPercent > 0) '${numInput(round2(line.discountPercent))}% off',
-                    if (line.taxRate > 0) 'GST ${rateLabel(line.taxRate)}' else if (gst) 'No GST',
-                  ].join(' · '),
+                    if (line.taxRate > 0) 'GST ${rateLabel(line.taxRate)}',
+                  ].join(' · '), children: [
+                    if (gst && line.taxRate <= 0) ...[
+                      const TextSpan(text: ' · '),
+                      const TextSpan(
+                          text: 'No GST',
+                          style: TextStyle(color: AppColors.warning, fontWeight: FontWeight.w700)),
+                    ],
+                  ]),
                   maxLines: 2,
                   style: muted,
                 ),
