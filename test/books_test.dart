@@ -146,14 +146,15 @@ void main() {
   Future<BooksSnapshot> snapshot(AppDatabase d) =>
       ProviderContainer(overrides: [databaseProvider.overrideWithValue(d)]).read(snapshotProvider.future);
 
-  test('party balances, FIFO dues, stock and cash', () async {
+  test('party balances, dues, stock and cash', () async {
     final s = await snapshot(db);
     expect(s.partyBalance[customer], 390);
     expect(s.partyBalance[supplier], -1770);
     final invoices = s.txns.where((t) => t.type == TxnType.saleInvoice.name).toList()
       ..sort((a, b) => a.date.compareTo(b.date));
-    expect(s.dueOf(invoices[0]), 0);
-    expect(s.dueOf(invoices[1]), 390);
+    // The payment was not put on an invoice, so both stay open.
+    expect(s.dueOf(invoices[0]), 1000);
+    expect(s.dueOf(invoices[1]), 590);
     expect(s.stock[item], 12);
     expect(s.accountBalance[cash], 1380);
   });

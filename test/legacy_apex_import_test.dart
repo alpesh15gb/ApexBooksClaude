@@ -208,10 +208,10 @@ void main() {
     expect(balances[parties.firstWhere((p) => p.name == 'Sunrise Stores').id], 1650);
     expect(balances[parties.firstWhere((p) => p.name == 'Bluefin Supplies').id], -720);
 
-    // The receipt stays on the second invoice; the rest goes to the oldest.
+    // Only the linked receipt counts on an invoice; the rest is an advance.
     final dues = documentDues(parties, txns, await db.select(db.settlements).get());
     expect(dues[txns.firstWhere((t) => t.refNo == 'INV/26-27/0002').id], 0);
-    expect(dues[txns.firstWhere((t) => t.type == 'saleInvoice' && t.number == 1).id], 1650);
+    expect(dues[txns.firstWhere((t) => t.type == 'saleInvoice' && t.number == 1).id], 2360);
 
     final accounts = await db.select(db.accounts).get();
     final money = accountBalances(accounts, txns);

@@ -357,7 +357,7 @@ class _PurchasesHomeState extends ConsumerState<PurchasesHome> {
           'Add a supplier bill to track stock coming in and what you owe.'
         ),
       PurchaseTab.orders => ('No purchase orders', 'Send suppliers an order, then turn it into a bill when goods arrive.'),
-      PurchaseTab.paymentsOut => ('No payments yet', 'Payments to suppliers settle their oldest bills first.'),
+      PurchaseTab.paymentsOut => ('No payments yet', 'Record a payment and choose the bills it is for.'),
       PurchaseTab.debitNotes => ('No debit notes', 'Use a debit note when you return goods to a supplier.'),
       PurchaseTab.expenses => (
           anyOfType ? 'No expenses in ${monthYear(_month)}' : 'Track your first expense',

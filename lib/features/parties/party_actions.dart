@@ -108,6 +108,27 @@ Future<void> setOffDues(BuildContext context, WidgetRef ref, Party p, BooksSnaps
     ));
 }
 
+/// What putting [p]'s spare money on their oldest dues would settle, as links
+/// to save. Empty when there is nothing to put anywhere.
+List<SettledLink> oldestFirstLinks(BooksSnapshot s, Party p) => [
+      for (final l in settleBooks([p], [for (final t in s.txns) if (t.partyId == p.id) t], s.settlements, true).links)
+        if (!l.chosen) l,
+    ];
+
+/// Puts [p]'s spare money on their oldest dues, after asking.
+Future<void> allocateOldest(BuildContext context, WidgetRef ref, Party p, List<SettledLink> links) async {
+  final total = round2(links.fold(0, (a, l) => a + l.amount));
+  final ok = await confirmDialog(context,
+      title: 'Put ${inr(total)} on the oldest dues?',
+      message: 'Payments and credits of ${p.name} that are not on any invoice or bill go to the oldest ones. '
+          'The balance stays the same, and you can take it off again from each one.',
+      confirm: 'Put on oldest',
+      destructive: false);
+  if (!ok) return;
+  await ref.read(txnRepoProvider).allocate(links);
+  if (context.mounted) showSnack(context, '${inr(total)} put on the oldest dues');
+}
+
 /// What can be set off for a party with open invoices and bills, else 0.
 double setOffAmount(BooksSnapshot s, List<Txn> invoices, List<Txn> bills) {
   double due(List<Txn> l) => l.fold(0, (a, t) => a + s.dueOf(t));
@@ -122,7 +143,9 @@ List<({Party party, double amount, int count})> overdueParties(BooksSnapshot s, 
     if (!canRemind(s, p)) continue;
     final docs = overdueInvoices(s, p.id, today: today);
     if (docs.isEmpty) continue;
-    out.add((party: p, amount: round2(docs.fold(0, (a, t) => a + s.dueOf(t))), count: docs.length));
+    // Money not put on an invoice yet comes off what is overdue.
+    final late = round2(docs.fold(0, (a, t) => a + s.dueOf(t))), owed = s.partyBalance[p.id] ?? 0;
+    out.add((party: p, amount: late < owed ? late : owed, count: docs.length));
   }
   return out..sort((a, b) => b.amount.compareTo(a.amount));
 }

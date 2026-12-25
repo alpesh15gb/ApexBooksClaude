@@ -167,9 +167,11 @@ class TxnHistory extends Table {
 /// invoice, a payment out or debit note against a bill, or a bill against an
 /// invoice of the same party (a set-off).
 ///
-/// What is not linked here settles the oldest dues first (see `settleBooks`
-/// in books.dart). An [amount] of 0 is kept: it only records which invoice a
-/// return belongs to.
+/// Only what is linked here settles anything; the rest of a payment stays an
+/// advance (see `settleBooks` in books.dart). An [amount] of 0 is kept: with
+/// a document it only records which invoice a return belongs to, and without
+/// one it means nothing (an earlier version wrote it). An opening credit used
+/// on a document has that document as its source and no [docId].
 @DataClassName('Settlement')
 class Settlements extends Table {
   IntColumn get id => integer().autoIncrement()();

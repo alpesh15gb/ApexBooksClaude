@@ -94,11 +94,11 @@ void main() {
       expect(top.last.value, 60);
     });
 
-    test('bill status filters and amount to pay follow FIFO dues', () {
+    test('bill status filters and amount to pay follow the dues', () {
       final parties = <Party>[];
       final dues = documentDues(parties, txns);
-      // Payment of 1000 settles the oldest open bill (2000) first.
-      expect(billsToPay(txns, dues), 12800);
+      // The payment of 1000 was not put on a bill.
+      expect(billsToPay(txns, dues), 13800);
       final bills = txns.where((t) => t.type == TxnType.purchaseBill.name).toList();
       final paid = bills.where((t) => matchesFilter(t, PurchaseFilter.paid, dues[t.id] ?? 0, today: now));
       final overdue = bills.where((t) => matchesFilter(t, PurchaseFilter.overdue, dues[t.id] ?? 0, today: now));

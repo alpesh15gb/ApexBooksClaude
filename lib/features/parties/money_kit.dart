@@ -445,8 +445,10 @@ class QuickChip extends StatelessWidget {
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             if (icon != null) ...[Icon(icon, size: 14, color: context.cs.primary), const SizedBox(width: 5)],
-            Text(label,
-                style: context.tt.labelMedium?.copyWith(color: context.cs.primary, fontWeight: FontWeight.w700)),
+            Flexible(
+              child: Text(label,
+                  style: context.tt.labelMedium?.copyWith(color: context.cs.primary, fontWeight: FontWeight.w700)),
+            ),
           ]),
         ),
       );

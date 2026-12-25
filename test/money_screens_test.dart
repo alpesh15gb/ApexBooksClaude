@@ -67,7 +67,7 @@ void main() {
     await pumpPhone(tester, db, PaymentFormScreen(type: TxnType.paymentIn, editId: pay.id));
     await tester.scrollUntilVisible(find.byKey(const ValueKey('settle-row-1')), 200,
         scrollable: find.byType(Scrollable).first);
-    expect(tester.widget<Switch>(find.byKey(const ValueKey('settle-1'))).value, isTrue);
+    expect(tester.widget<Checkbox>(find.byKey(const ValueKey('settle-1'))).value, isTrue);
     await tapKey(tester, 'payment-save');
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
@@ -79,6 +79,200 @@ void main() {
     await tester.scrollUntilVisible(find.text('Payments'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.textContaining('Payment In'), findsWidgets);
     expect(tester.takeException(), isNull);
+    await done(tester, db);
+  });
+
+  /// Types what goes to open invoice [i].
+  Future<void> split(WidgetTester tester, int i, String v) async {
+    final f = find.byKey(ValueKey('settle-amount-$i'));
+    if (f.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(f, 200, scrollable: find.byType(Scrollable).first);
+    }
+    await tester.ensureVisible(f);
+    await tester.pumpAndSettle();
+    await tester.enterText(f, v);
+    await tester.pumpAndSettle();
+  }
+
+  String text(WidgetTester tester, String key) =>
+      tester.widget<TextField>(find.byKey(ValueKey(key))).controller!.text;
+
+  for (final phone in [true, false]) {
+    testWidgets('exact amounts per invoice, the rest kept and used later, ${phone ? 'phone' : 'desktop'}',
+        (tester) async {
+      final db = memoryDb();
+      final ids = await seed(db);
+      final invoices = await txnsOf(db, TxnType.saleInvoice);
+      final size = phone ? const Size(360, 780) : desktop;
+      Future<void> save() async {
+        phone ? await tapKey(tester, 'payment-save') : await tester.tap(find.text('Save').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Done'));
+        await tester.pumpAndSettle();
+      }
+
+      await pumpPhone(tester, db, PaymentFormScreen(type: TxnType.paymentIn, partyId: ids.customer), size: size);
+      await tester.enterText(find.byKey(const Key('payment-amount')), '900');
+      await tester.pumpAndSettle();
+      await split(tester, 0, '250');
+      await split(tester, 1, '150');
+      expect(text(tester, 'settle-amount-2'), '');
+      expect(find.textContaining('₹500.00 is not on any invoice'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await save();
+      var s = await books(db);
+      expect([for (final t in invoices) s.dues[t.id]], [750, 350, 300]);
+      final pay = (await txnsOf(db, TxnType.paymentIn)).single;
+      expect((pay.total, s.settled.free[pay.id]), (900, 500));
+
+      // An invoice offers the advance and takes no more than it needs.
+      await tester.pumpWidget(const SizedBox());
+      await pumpPhone(tester, db, TxnDetailScreen(txnId: invoices[2].id), size: size);
+      final use = find.byKey(const Key('use-advance'));
+      await tester.scrollUntilVisible(use, 200, scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(use);
+      await tester.pumpAndSettle();
+      expect(find.text('Use advance ₹300.00'), findsOneWidget);
+      await tester.tap(use);
+      await tester.pumpAndSettle();
+      s = await books(db);
+      expect([for (final t in invoices) s.dues[t.id]], [750, 350, 0]);
+      expect(s.settled.free[pay.id], 200);
+
+      // Opening it again shows the same split, and saving changes nothing.
+      await tester.pumpWidget(const SizedBox());
+      await pumpPhone(tester, db, PaymentFormScreen(type: TxnType.paymentIn, editId: pay.id), size: size);
+      await tester.scrollUntilVisible(find.byKey(const ValueKey('settle-amount-2')), 200,
+          scrollable: find.byType(Scrollable).first);
+      expect([for (var i = 0; i < 3; i++) text(tester, 'settle-amount-$i')], ['250', '150', '300']);
+      phone ? await tapKey(tester, 'payment-save') : await tester.tap(find.text('Save changes').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      s = await books(db);
+      expect([for (final t in invoices) s.dues[t.id]], [750, 350, 0]);
+      expect(s.settled.free[pay.id], 200);
+      await done(tester, db);
+    });
+  }
+
+  testWidgets('a new bill names the advance that paid it, which can be taken off', (tester) async {
+    final db = memoryDb();
+    final p = await PartyRepo(db).save(PartiesCompanion.insert(name: 'Asha'));
+    final repo = TxnRepo(db);
+    Future<int> add(String type, double total, int day, {int? on}) => repo.save(
+        TxnsCompanion.insert(
+            type: type, number: Value(day), date: DateTime(2026, 11, day), total: Value(total), partyId: Value(p)),
+        const [],
+        settles: on == null ? null : [(docId: on, amount: 200)]);
+    final first = await add('saleInvoice', 200, 1);
+    final pay = await add('paymentIn', 700, 2, on: first);
+    final bill = await add('saleInvoice', 500, 5);
+    // Nothing goes to it by itself.
+    expect((await books(db)).dues[bill], 500);
+    await repo.useAdvance(bill, [(sourceId: pay, amount: 500)]);
+    for (final size in [const Size(360, 2400), desktop]) {
+      await pumpPhone(tester, db, TxnDetailScreen(txnId: bill), size: size);
+      expect(find.textContaining('settled later'), findsNothing);
+      expect(find.text('₹500.00 from Payment In 2'), findsOneWidget);
+      expect(find.textContaining('advance from before this invoice'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      final off = find.byKey(const Key('take-off'));
+      await tester.ensureVisible(off);
+      await tester.pumpAndSettle();
+      await tester.tap(off);
+      await tester.pumpAndSettle();
+      final s = await books(db);
+      expect((s.dues[first], s.dues[bill], s.settled.free[pay]), (0, 500, 500));
+      // The bill offers it again.
+      await tester.ensureVisible(find.byKey(const Key('use-advance')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('use-advance')));
+      await tester.pumpAndSettle();
+      expect((await books(db)).dues[bill], 0);
+      await tester.pumpWidget(const SizedBox());
+    }
+    await done(tester, db);
+  });
+
+  testWidgets('changing the split keeps the money typed and the other lines', (tester) async {
+    final db = memoryDb();
+    final ids = await seed(db);
+    await pumpPhone(tester, db, PaymentFormScreen(type: TxnType.paymentIn, partyId: ids.customer), size: desktop);
+    // Nothing typed: the money follows the lines.
+    await split(tester, 1, '200');
+    expect(text(tester, 'payment-amount'), '200');
+    await split(tester, 0, '100');
+    expect(text(tester, 'payment-amount'), '300');
+    // More than is due is cut to what is due.
+    await split(tester, 2, '5000');
+    expect(text(tester, 'payment-amount'), '600');
+    await tester.tap(find.byKey(const Key('payment-notes')).evaluate().isEmpty
+        ? find.text('How this settles')
+        : find.byKey(const Key('payment-notes')));
+    // Typed money stays when a line is left out, and goes nowhere by itself.
+    await tester.tap(find.textContaining('Full due'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('payment-amount')), '1000');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Leave out').first);
+    await tester.pumpAndSettle();
+    expect(text(tester, 'payment-amount'), '1000');
+    expect([for (var i = 0; i < 3; i++) text(tester, 'settle-amount-$i')], ['', '', '']);
+    // A line takes no more than is left of it.
+    await split(tester, 1, '400');
+    await split(tester, 0, '800');
+    expect([for (var i = 0; i < 3; i++) text(tester, 'settle-amount-$i')], ['600', '400', '']);
+    await split(tester, 2, '50');
+    expect(find.textContaining('is already used'), findsOneWidget);
+    expect(text(tester, 'payment-amount'), '1000');
+    // All of it can stay as an advance, or go back to the oldest.
+    await tester.ensureVisible(find.byKey(const Key('settle-none')));
+    await tester.tap(find.byKey(const Key('settle-none')));
+    await tester.pumpAndSettle();
+    expect([for (var i = 0; i < 3; i++) text(tester, 'settle-amount-$i')], ['', '', '']);
+    await tester.tap(find.byKey(const Key('settle-oldest')));
+    await tester.pumpAndSettle();
+    expect([for (var i = 0; i < 3; i++) text(tester, 'settle-amount-$i')], ['1000', '', '']);
+    expect(text(tester, 'payment-amount'), '1000');
+    await done(tester, db);
+  });
+
+  testWidgets('a discount after Full due comes off the money, not onto an advance', (tester) async {
+    final db = memoryDb();
+    final ids = await seed(db);
+    await pumpPhone(tester, db, PaymentFormScreen(type: TxnType.paymentIn, partyId: ids.customer), size: desktop);
+    await tester.tap(find.textContaining('Full due'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('payment-discount')), '50');
+    await tester.pumpAndSettle();
+    expect(text(tester, 'payment-amount'), '1750');
+    await done(tester, db);
+  });
+
+  testWidgets('a saved payment stays on its invoice when an older one is entered', (tester) async {
+    final db = memoryDb();
+    final ids = await seed(db);
+    final invoices = await txnsOf(db, TxnType.saleInvoice);
+    await pumpPhone(tester, db, PaymentFormScreen(type: TxnType.paymentIn, partyId: ids.customer), size: desktop);
+    await tester.enterText(find.byKey(const Key('payment-amount')), '1000');
+    await tester.pumpAndSettle();
+    await split(tester, 0, '1000');
+    await tester.tap(find.text('Save').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    final old = await TxnRepo(db).save(
+        TxnsCompanion.insert(
+            type: 'saleInvoice', date: DateTime(2020), total: const Value(400), partyId: Value(ids.customer)),
+        const []);
+    final s = await books(db);
+    expect((s.dues[invoices.first.id], s.dues[old]), (0, 400));
+    // The party page has no advance to offer.
+    await tester.pumpWidget(const SizedBox());
+    await pumpPhone(tester, db, PartyDetailScreen(partyId: ids.customer));
+    expect(find.text('MONEY NOT ON ANY INVOICE'), findsNothing);
+    expect(find.byKey(const Key('party-oldest')), findsNothing);
     await done(tester, db);
   });
 
@@ -116,6 +310,8 @@ void main() {
         const []);
     final first = (await txnsOf(db, TxnType.paymentIn)).first;
     await pumpPhone(tester, db, PaymentFormScreen(type: TxnType.paymentIn, editId: first.id));
+    await tester.scrollUntilVisible(find.byKey(const Key('payment-number')), 100,
+        scrollable: find.byType(Scrollable).first);
     await tapKey(tester, 'payment-number');
     await tester.enterText(find.byKey(const Key('payment-number-phone')), '1');
     await tester.tap(find.text('Done'));
@@ -125,6 +321,8 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(find.byKey(const Key('payment-mode')), 100,
+        scrollable: find.byType(Scrollable).first);
     await tapKey(tester, 'payment-mode');
     await tester.tap(find.text('UPI').last);
     await tester.pumpAndSettle();
@@ -432,7 +630,8 @@ void main() {
     }
     await TxnRepo(db).save(
         TxnsCompanion.insert(type: 'paymentIn', date: DateTime(2026, 12, 2), total: const Value(400), partyId: Value(ids.customer)),
-        const []);
+        const [],
+        settles: [(docId: list[0].id, amount: 400)]);
     final s = await books(db);
     final overdue = overdueInvoices(s, ids.customer, today: today);
     expect([for (final t in overdue) t.id], [list[0].id]);
@@ -441,6 +640,12 @@ void main() {
     expect(text, contains('₹1,400.00'));
     expect(text, contains('₹600.00'));
     expect(text, isNot(contains('₹1,000.00')));
+
+    // Money not on an invoice yet is still taken off what is asked for.
+    final less = reminderMessage(const BusinessProfile(name: 'Shree Traders'),
+        partyName: 'Kaveri Stores', amount: 450, overdue: overdue, dues: s.dues, today: today);
+    expect(less, contains('Less ₹150.00 already on your account'));
+    expect(text, isNot(contains('Less')));
 
     // A supplier paid in advance owes goods, not money.
     await TxnRepo(db).save(

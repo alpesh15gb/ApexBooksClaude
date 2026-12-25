@@ -93,12 +93,17 @@ class AllocationPlan {
   /// What is left after every document is settled (kept as an advance).
   final double advance;
 
+  /// Some dues stay open although money is left.
+  bool get holds => advance > 0.009 && rows.any((r) => r.remaining > 0.009);
+
   int get cleared => rows.where((r) => r.applied > 0.009 && r.clears).length;
 }
 
-/// Mirrors how the books settle payments: the amounts in [chosen] (by index)
-/// first, then the oldest dues. [dues] must be ordered oldest first.
-AllocationPlan allocateOldestFirst(double amount, List<double> dues, {Map<int, double> chosen = const {}}) {
+/// Puts the amounts in [chosen] (by index) first and, unless [fill] is off,
+/// what is left on the oldest dues that weren't chosen. A chosen line gets no
+/// more than its amount. [dues] must be ordered oldest first.
+AllocationPlan allocateOldestFirst(double amount, List<double> dues, 
+    {Map<int, double> chosen = const {}, bool fill = true}) {
   var pool = amount < 0 ? 0.0 : amount;
   final applied = List.filled(dues.length, 0.0);
   void apply(int i, double most) {
@@ -111,8 +116,8 @@ AllocationPlan allocateOldestFirst(double amount, List<double> dues, {Map<int, d
   for (final e in chosen.entries) {
     if (e.key < dues.length) apply(e.key, e.value);
   }
-  for (var i = 0; i < dues.length; i++) {
-    apply(i, double.infinity);
+  for (var i = 0; fill && i < dues.length; i++) {
+    if (!chosen.containsKey(i)) apply(i, double.infinity);
   }
   return AllocationPlan([
     for (var i = 0; i < dues.length; i++) Allocation(due: round2(dues[i]), applied: applied[i]),

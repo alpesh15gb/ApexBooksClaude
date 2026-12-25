@@ -187,7 +187,7 @@ void main() {
     await done(tester, db);
   });
 
-  testWidgets('payment in on a phone: switches pay the chosen invoices in full', (tester) async {
+  testWidgets('payment in on a phone: ticks pay the chosen invoices in full', (tester) async {
     final db = memoryDb();
     final ids = await seed(db);
     await pumpPhone(tester, db, PaymentFormScreen(type: TxnType.paymentIn, partyId: ids.customer));
@@ -197,8 +197,8 @@ void main() {
     await tester.scrollUntilVisible(find.byKey(const ValueKey('settle-row-2')), 200,
         scrollable: find.byType(Scrollable).first);
     expect(find.text('Settle invoices'), findsOneWidget);
-    Switch sw(int i) => tester.widget<Switch>(find.descendant(
-        of: find.byKey(ValueKey('settle-row-$i')), matching: find.byType(Switch)));
+    Checkbox sw(int i) => tester.widget<Checkbox>(find.descendant(
+        of: find.byKey(ValueKey('settle-row-$i')), matching: find.byType(Checkbox)));
     for (var i = 0; i < 3; i++) {
       expect(sw(i).value, isFalse);
     }
@@ -229,15 +229,25 @@ void main() {
     await tapRow(1);
     expect(sw(1).value, isFalse);
 
-    // A typed amount goes to the oldest first and shows how far it reaches.
+    // A typed amount goes nowhere until it is put somewhere.
     await enter(tester, 'payment-amount', '1200', up: true);
     await tester.scrollUntilVisible(find.byKey(const ValueKey('settle-row-2')), 200,
         scrollable: find.byType(Scrollable).first);
+    for (var i = 0; i < 3; i++) {
+      expect(sw(i).value, isFalse);
+    }
+    // Ticks use it up in the order they are made.
+    await tapRow(0);
+    await tapRow(1);
     expect(sw(0).value, isTrue);
+    expect(sw(1).value, isNull);
+    expect(find.textContaining('₹300.00 left'), findsOneWidget);
+    await tapRow(1);
     expect(sw(1).value, isFalse);
-    expect(find.textContaining('₹200.00 of ₹500.00'), findsOneWidget);
     await enter(tester, 'payment-amount', '1500', up: true);
     expect(barAmount('₹1,500.00'), findsOneWidget);
+    await tapRow(1);
+    expect(sw(1).value, isTrue);
 
     await tapKey(tester, 'payment-save');
     await tester.tap(find.text('Done'));
@@ -249,7 +259,7 @@ void main() {
     expect(pay.partyId, ids.customer);
     final parties = await db.select(db.parties).get();
     expect(partyBalances(parties, txns)[ids.customer], closeTo(300, 0.001));
-    final dues = documentDues(parties, txns);
+    final dues = documentDues(parties, txns, await db.select(db.settlements).get());
     final invoices = txns.where((t) => t.type == 'saleInvoice').toList()..sort((a, b) => a.date.compareTo(b.date));
     expect(dues[invoices[0].id] ?? 0, closeTo(0, 0.001));
     expect(dues[invoices[1].id] ?? 0, closeTo(0, 0.001));

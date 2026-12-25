@@ -759,7 +759,7 @@ class _Builder {
     if (unlinked > 0) {
       plan.notes.add(
         '$unlinked link${unlinked == 1 ? '' : 's'} between payments and invoices could not be brought in. '
-        'Those payments settle the oldest unpaid invoices instead. Party balances are not affected.',
+        'Put those payments on their invoices yourself. Party balances are not affected.',
       );
     }
     if (advances > 0) {
