@@ -152,7 +152,7 @@ changes, so balances and reports are always in step with the latest entry.
 - A payment can settle several invoices. It counts only where you put it, with an amount for each;
   the rest stays as an advance until you use it on an invoice. Invoice status (paid, partial, unpaid, overdue) follows from this.
 - Additional charges on a document are treated as non-taxable.
-- Profit and loss values goods sold at each item's current purchase price, excluding GST.
+- Profit and loss values goods sold at the average cost of the stock at the time of each sale, excluding GST.
 - GST reports are working summaries to check before filing on the GST portal. They do not cover
   reverse charge, exports, imports or opening ITC.
 
