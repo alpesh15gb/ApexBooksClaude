@@ -125,6 +125,9 @@ class _AppShellState extends ConsumerState<AppShell> {
           SingleActivator(LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i), control: !meta, meta: meta):
               () => _go(order[i]),
       },
+      if (createShortcutsOn)
+        for (final e in createShortcuts.entries)
+          SingleActivator(e.value, alt: true): () => openNewTxn(_host, e.key),
     };
   }
 
@@ -170,6 +173,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                 onSelect: _go,
                 onSearch: _search,
                 onCreate: _create,
+                onAdd: (s, open) {
+                  ref.read(sectionProvider.notifier).go(s);
+                  // The section may be built for the first time.
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) open(_host);
+                  });
+                },
               ),
               Expanded(
                 key: const ValueKey('sections'),
@@ -275,10 +285,14 @@ class _Sidebar extends ConsumerWidget {
     required this.onSelect,
     required this.onSearch,
     required this.onCreate,
+    required this.onAdd,
   });
 
   final AppSection current;
   final bool extended;
+
+  /// Goes to a section and opens a new entry there.
+  final void Function(AppSection s, Future<Object?> Function(BuildContext) open) onAdd;
 
   /// Opens the sidebar (true) or folds it to an icon rail (false).
   final ValueChanged<bool> onToggle;
@@ -295,7 +309,18 @@ class _Sidebar extends ConsumerWidget {
     // Laptops at 768 px high: tighter rows, so every section stays in view.
     final short = MediaQuery.sizeOf(context).height < 860;
 
+    // What the + beside a section starts. Opens in that section.
+    (String, Future<Object?> Function(BuildContext))? starts(AppSection s) => switch (s) {
+          AppSection.sales => ('New sale', (c) => openNewTxn(c, TxnType.saleInvoice)),
+          AppSection.purchases => ('New purchase', (c) => openNewTxn(c, TxnType.purchaseBill)),
+          AppSection.parties => ('New party', (c) => openNewParty(c)),
+          AppSection.items => ('New item', (c) => openNewItem(c)),
+          _ => null,
+        };
+
     Widget item(AppSection s) => _NavItem(
+          add: extended ? starts(s)?.$1 : null,
+          onAdd: () => onAdd(s, starts(s)!.$2),
           section: s,
           selected: s == current,
           extended: extended,
@@ -478,7 +503,12 @@ bool get _touch =>
 
 class _NavItem extends StatelessWidget {
   const _NavItem(
-      {required this.section, required this.selected, required this.extended, required this.onTap, this.short = false});
+      {required this.section, required this.selected, required this.extended, required this.onTap, this.short = false,
+      this.add, this.onAdd});
+
+  /// Label of the + at the end of the row, null for none.
+  final String? add;
+  final VoidCallback? onAdd;
   final bool short;
   final AppSection section;
   final bool selected;
@@ -493,6 +523,8 @@ class _NavItem extends StatelessWidget {
         extended: extended,
         short: short,
         onTap: onTap,
+        add: add,
+        onAdd: onAdd,
       );
 }
 
@@ -505,7 +537,12 @@ class _NavButton extends StatelessWidget {
     this.selected = false,
     this.trailing,
     this.short = false,
+    this.add,
+    this.onAdd,
   });
+
+  final String? add;
+  final VoidCallback? onAdd;
 
   final bool short;
 
@@ -559,13 +596,27 @@ class _NavButton extends StatelessWidget {
         ),
       ),
     );
-    return Semantics(
+    final button = Semantics(
       container: true,
       button: true,
       selected: selected,
       label: extended ? null : label,
       child: extended ? tile : _RailTooltip(message: label, child: tile),
     );
+    if (add == null) return button;
+    return Stack(alignment: Alignment.centerRight, children: [
+      button,
+      Padding(
+        padding: const EdgeInsets.only(right: 4),
+        child: IconButton(
+          key: Key('nav-add-$label'),
+          tooltip: add,
+          visualDensity: VisualDensity.compact,
+          onPressed: onAdd,
+          icon: Icon(Icons.add_rounded, size: 18, color: fg),
+        ),
+      ),
+    ]);
   }
 }
 

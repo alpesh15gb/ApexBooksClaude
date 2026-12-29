@@ -72,6 +72,7 @@ void main() {
   );
 
   final line = TxnLine(
+    unitFactor: 1,
     id: 1,
     txnId: 1,
     itemId: 1,

@@ -19,6 +19,8 @@ Item _item(int id, String name, {String description = ''}) => Item(
       code: '',
       hsn: '',
       unit: 'PCS',
+      secondUnit: '',
+      secondUnitSize: 0,
       category: '',
       salePrice: 100,
       salePriceInclTax: false,

@@ -6,6 +6,7 @@ import 'books.dart';
 import 'business.dart';
 import 'companies.dart';
 import 'db.dart';
+import 'item_costs.dart';
 import 'repos.dart';
 import 'sync/sync_service.dart';
 
@@ -236,6 +237,18 @@ final stockAdjustmentsProvider = FutureProvider<List<StockAdjustment>>((ref) asy
   ref.watch(booksVersionProvider);
   final db = ref.watch(databaseProvider);
   return db.select(db.stockAdjustments).get();
+});
+
+/// What the goods cost, from the bills they came on.
+final itemCostsProvider = FutureProvider<ItemCosts>((ref) async {
+  final books = await ref.watch(snapshotProvider.future);
+  final registered = (await ref.watch(businessProvider.future)).isGstRegistered;
+  return ItemCosts.fromMoves(
+    await ref.watch(txnRepoProvider).costMoves(registered: registered),
+    books.allItems,
+    registered: registered,
+    adjustments: await ref.watch(stockAdjustmentsProvider.future),
+  );
 });
 
 /// What happened to one document, oldest first.

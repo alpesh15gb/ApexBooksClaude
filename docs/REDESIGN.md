@@ -22,7 +22,7 @@ What the leading Indian apps ship today, and what we take from it:
 | UPI QR and payment links on invoices | all three | Already in the PDF; reminders carry the UPI link too. |
 | Scan or photograph a purchase bill | myBillBook, Vyapar (AI purchase entry) | Attach a bill photo or PDF to a purchase. Automatic reading of the bill needs an online service, so it is out of scope for now; the flow is designed so it can be added later. |
 | Insights instead of raw numbers | modern fintech (Stripe, Razorpay dashboards) | Dashboard shows change vs last month, what needs attention, top customers and items, GST due dates. |
-| Search everywhere and keyboard first on desktop | Linear, Notion, Stripe | Command palette (Ctrl K) finds parties, items, documents and actions. Ctrl N new sale. Ctrl 1-7 sections. |
+| Search everywhere and keyboard first on desktop | Linear, Notion, Stripe | Command palette (Ctrl K) finds parties, items, documents and actions. Ctrl N new sale. Alt N, P, R, O, X, E for a new sale, purchase, payment in, payment out, expense, estimate. Ctrl 1-7 sections. |
 | Adaptive layouts | Swipe web, Zoho | Sidebar and content panes on desktop, bottom bar with a central Create button on phones. |
 | Gestures and motion | modern mobile apps | Swipe actions on list rows, press feedback, staggered entrance, counting numbers, skeleton loading. |
 
@@ -100,7 +100,7 @@ Import one file: `import '../../ui/ui.dart';` (re-exports theme tokens and all c
 **Screen recipe**
 - List screens: `AppPage` + toolbar with `SearchPill` and `FilterChipBar` + summary `StatCard`s at the top + rows grouped by date or letter + `EmptyIllustration` + skeleton.
 - Detail screens: `HeroCard` or `Panel` header with the key figure and status, an action row (share on WhatsApp, PDF, record payment, edit), then sections in `Panel`s. Two columns at >= 840 px.
-- Forms: sectioned `Panel`s, essentials first, "More details" collapsed, `StickyActionBar` with the total and the primary action. Validation inline. Keyboard: Enter moves on, Ctrl S saves on desktop.
+- Forms: sectioned `Panel`s, essentials first, "More details" collapsed, `StickyActionBar` with the total and the primary action. Validation inline. Keyboard: Enter moves on, Ctrl S saves, Ctrl Enter saves and starts the next, Ctrl P saves and prints. Party and item forms use two columns on desktop (`FormColumns`).
 
 ## 6. Flows by area
 

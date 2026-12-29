@@ -30,6 +30,7 @@ class ItemFormScreen extends ConsumerStatefulWidget {
 
 class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
   final _form = GlobalKey<FormState>();
+  final _nameFocus = FocusNode();
   late final TextEditingController _name, _code, _hsn, _category, _sale, _purchase, _mrp,
       _opening, _low, _desc;
   late String _type, _unit;
@@ -52,6 +53,11 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
   /// for rates or HSN codes.
   bool get _gst => ref.watch(businessProvider).value?.isGstRegistered ?? true;
 
+  /// A second unit the item is bought or sold in, and how many of the main
+  /// one it holds.
+  String _second = '';
+  late final TextEditingController _secondSize;
+
   /// HSN code whose usual rate was taken over.
   String? _rateFrom;
 
@@ -73,6 +79,8 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
     _desc = TextEditingController(text: i?.description ?? '');
     _type = i?.itemType ?? 'product';
     _unit = i?.unit ?? 'PCS';
+    _second = i?.secondUnit ?? '';
+    _secondSize = TextEditingController(text: _sizeText(i?.secondUnitSize ?? 0));
     final registered = ref.read(businessProvider).value?.isGstRegistered ?? true;
     _tax = i?.taxRate ?? (registered ? 18 : 0);
     _saleIncl = i?.salePriceInclTax ?? false;
@@ -82,10 +90,28 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
     for (final c in [_name, _hsn, _sale, _purchase]) {
       c.addListener(_refresh);
     }
-    for (final c in [_name, _code, _hsn, _category, _sale, _purchase, _mrp, _opening, _low, _desc]) {
-      c.addListener(() => _dirty = true);
+    for (final c in [_name, _code, _hsn, _category, _sale, _purchase, _mrp, _opening, _low, _desc, _secondSize]) {
+      // Also called when only the cursor moves, which changes nothing.
+      var was = c.text;
+      c.addListener(() {
+        if (c.text == was) return;
+        was = c.text;
+        _dirty = true;
+      });
     }
   }
+
+  /// All the decimals a size needs: one PCS of a BOX of 12 is 0.0833333.
+  static String _sizeText(double v) =>
+      v == 0 ? '' : v == v.roundToDouble() ? '${v.toInt()}' : v.toStringAsFixed(7).replaceFirst(RegExp(r'0+$'), '');
+
+  /// The size typed, or the exact one saved when the box wasn't changed.
+  double get _secondSizeValue {
+    final was = widget.item?.secondUnitSize ?? 0;
+    return _secondSize.text == _sizeText(was) ? was : parseAmount(_secondSize.text);
+  }
+
+  bool get _hasSecond => _type != 'service' && _second.isNotEmpty && _second != _unit && _secondSizeValue > 0;
 
   void _change(VoidCallback fn) => setState(() {
         fn();
@@ -122,27 +148,54 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
 
   @override
   void dispose() {
-    for (final c in [_name, _code, _hsn, _category, _sale, _purchase, _mrp, _opening, _low, _desc]) {
+    for (final c in [_name, _code, _hsn, _category, _sale, _purchase, _mrp, _opening, _low, _desc, _secondSize]) {
       c.dispose();
     }
+    _nameFocus.dispose();
     super.dispose();
   }
 
-  Future<void> _save() async {
+  /// Not while adding an item from a bill, which waits for that one item.
+  bool get _canAddAnother => !_isEdit && widget.initialName == null;
+
+  Future<void> _save({bool another = false}) async {
     if (_saving || !_form.currentState!.validate()) return;
-    await _persist();
+    await _persist(another: another);
   }
 
-  Future<void> _phoneSave() async {
+  Future<void> _phoneSave({bool another = false}) async {
     if (_saving) return;
     if (_name.text.trim().isEmpty) {
       setState(() => _nameError = 'Enter a name');
       return;
     }
-    await _persist();
+    await _persist(another: another);
   }
 
-  Future<void> _persist() async {
+  /// Ready for the next item. Type, unit, GST and category stay, as items
+  /// added together are usually alike.
+  void _startAnother() {
+    final name = _name.text.trim();
+    for (final c in [_name, _code, _hsn, _sale, _purchase, _mrp, _opening, _low, _desc, _secondSize]) {
+      c.clear();
+    }
+    setState(() {
+      _saving = false;
+      _second = '';
+      _rateFrom = null;
+      _nameError = null;
+      _openingDate = dateOnly(DateTime.now());
+      _dirty = false;
+    });
+    _nameFocus.requestFocus();
+    showSnack(context, '$name saved. Add the next one.');
+  }
+
+  Future<void> _persist({bool another = false}) async {
+    if (_type != 'service' && _second.isNotEmpty && _second != _unit && _secondSizeValue <= 0) {
+      showSnack(context, 'Enter how many $_unit are in 1 $_second, or choose No other unit');
+      return;
+    }
     setState(() => _saving = true);
     // An existing item keeps its stock figures when it becomes a service.
     final noStock = _type == 'service' && !_isEdit;
@@ -154,6 +207,8 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
       code: Value(_code.text.trim()),
       hsn: Value(_hsn.text.trim()),
       unit: Value(_unit),
+      secondUnit: Value(_hasSecond ? _second : ''),
+      secondUnitSize: Value(_hasSecond ? _secondSizeValue : 0),
       category: Value(_category.text.trim()),
       salePrice: Value(parseAmount(_sale.text)),
       salePriceInclTax: Value(_saleIncl),
@@ -177,6 +232,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
     }
     if (!mounted) return;
     HapticFeedback.lightImpact();
+    if (another) return _startAnother();
     Navigator.pop(context, id);
     showSnack(context, _isEdit ? 'Item updated' : '${_name.text.trim()} added');
   }
@@ -245,7 +301,8 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _save,
       },
       child: Focus(
-        autofocus: true,
+        // A new item starts in its name.
+        autofocus: _isEdit || (widget.initialName ?? '').isNotEmpty,
         child: UnsavedGuard(
           isDirty: () => _dirty && !_saving,
           child: Scaffold(
@@ -273,6 +330,15 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                   ]),
                 ]),
               ),
+              if (_canAddAnother) ...[
+                OutlinedButton(
+                  key: const Key('item-save-new'),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                  onPressed: _saving ? null : () => _save(another: true),
+                  child: const Text('Save & add another'),
+                ),
+                const SizedBox(width: Space.md),
+              ],
               GradientButton(
                 label: _isEdit ? 'Save changes' : 'Save item',
                 icon: Icons.check_rounded,
@@ -283,10 +349,9 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
           ),
           body: Form(
             key: _form,
-            child: ListView(
+            child: FormColumns(
               padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.xxxl),
-              children: [
-                SegmentedButton<String>(
+              top: SegmentedButton<String>(
                   segments: const [
                     ButtonSegment(value: 'product', label: Text('Product'), icon: Icon(Icons.inventory_2_outlined)),
                     ButtonSegment(value: 'service', label: Text('Service'), icon: Icon(Icons.handyman_outlined)),
@@ -294,10 +359,11 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                   selected: {_type},
                   onSelectionChanged: (s) => _setType(s.first),
                 ),
-                const SizedBox(height: Space.lg),
+              left: [
                 _panel(context, 'Essentials', Icons.edit_note_rounded, [
                   TextFormField(
                     controller: _name,
+                    focusNode: _nameFocus,
                     autofocus: !_isEdit && (widget.initialName ?? '').isEmpty,
                     textCapitalization: TextCapitalization.sentences,
                     textInputAction: TextInputAction.next,
@@ -325,6 +391,37 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                       ),
                     ),
                   ]),
+                  if (!isService) ...[
+                    const SizedBox(height: Space.md),
+                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Expanded(
+                        child: PickerField(
+                          key: const Key('item-second-unit'),
+                          label: 'Also sold or bought in',
+                          valueText: _second.isEmpty ? 'No other unit' : _second,
+                          onTap: () async {
+                            final u = await showSearchPicker<String>(context,
+                                title: 'Second unit',
+                                options: ['', for (final u in units) if (u != _unit) u],
+                                labelOf: (u) => u.isEmpty ? 'No other unit' : u,
+                                selected: _second);
+                            if (u != null) _change(() => _second = u);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: Space.md),
+                      Expanded(
+                        child: _second.isEmpty
+                            ? const SizedBox.shrink()
+                            : AmountField(
+                                key: const Key('item-second-size'),
+                                controller: _secondSize,
+                                label: '$_unit in 1 $_second',
+                                prefix: null,
+                              ),
+                      ),
+                    ]),
+                  ],
                   if (_gst) ...[
                   const SizedBox(height: Space.sm),
                   _inclToggle(_saleIncl, (v) => _change(() => _saleIncl = v)),
@@ -341,8 +438,7 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                   ]),
                   ],
                 ]),
-                if (_gst) ...[
-                const SizedBox(height: Space.lg),
+                if (_gst)
                 _panel(context, isService ? 'SAC code' : 'HSN code', Icons.qr_code_2_rounded, [
                   TextFormField(
                     controller: _hsn,
@@ -371,8 +467,8 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                         style: context.tt.bodySmall),
                   ],
                 ]),
-                ],
-                const SizedBox(height: Space.lg),
+              ],
+              right: [
                 _panel(context, isService ? 'Cost' : 'Stock', isService ? Icons.payments_rounded : Icons.inventory_rounded, [
                   AmountField(controller: _purchase, label: 'Purchase price'),
                   if (_gst) const SizedBox(height: Space.sm),
@@ -397,14 +493,11 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                           onChanged: (d) => _change(() => _openingDate = dateOnly(d ?? _openingDate)),
                         ),
                       ),
-                      const SizedBox(width: Space.md),
-                      Expanded(
-                        child: AmountField(controller: _low, label: 'Alert when stock is at', prefix: null),
-                      ),
                     ]),
+                    const SizedBox(height: Space.md),
+                    AmountField(controller: _low, label: 'Alert when stock is at', prefix: null),
                   ],
                 ]),
-                const SizedBox(height: Space.lg),
                 Panel(
                   padding: EdgeInsets.zero,
                   child: Column(children: [
@@ -525,12 +618,16 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
         captionColor: hasPurchase && m.amount < 0 ? AppColors.negative : null,
         busy: _saving,
         primary: BarButton('Save', _saving ? null : _phoneSave, key: const Key('item-save')),
+        more: _canAddAnother
+            ? [SheetAction(Icons.add_rounded, 'Save and add another', () => _phoneSave(another: true))]
+            : null,
       ),
       children: [
         FormSection(title: 'Item', children: [
           PhoneTextField(
             label: 'Item name *',
             controller: _name,
+            focusNode: _nameFocus,
             fieldKey: const Key('item-name'),
             hint: isService ? 'For example, Installation charges' : 'For example, Basmati rice 5 kg',
             autofocus: !_isEdit && (widget.initialName ?? '').isEmpty,
@@ -599,6 +696,26 @@ class _ItemFormScreenState extends ConsumerState<ItemFormScreen> {
                   title: 'Unit', selected: _unit, options: [for (final u in units) ChoiceOption(u, u)]);
               if (u != null) _change(() => _unit = u);
             },
+          ),
+          if (!isService) FieldTile(
+            key: const Key('item-second-unit'),
+            label: 'Also sold or bought in',
+            value: _second.isEmpty ? 'No other unit' : _second,
+            onTap: () async {
+              final u = await showChoiceSheet<String>(context, title: 'Second unit', selected: _second, options: [
+                const ChoiceOption('', 'No other unit'),
+                for (final u in units) if (u != _unit) ChoiceOption(u, u),
+              ]);
+              if (u != null) _change(() => _second = u);
+            },
+          ),
+          if (!isService && _second.isNotEmpty) PhoneTextField(
+            label: '$_unit in 1 $_second',
+            controller: _secondSize,
+            fieldKey: const Key('item-second-size'),
+            hint: 'For example, 12',
+            keyboardType: money,
+            inputFormatters: amountFormatters,
           ),
           if (_gst) PhoneTextField(
             label: isService ? 'SAC code' : 'HSN code',

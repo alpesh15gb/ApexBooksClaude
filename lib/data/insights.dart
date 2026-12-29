@@ -5,6 +5,7 @@ import 'books.dart';
 import 'db.dart';
 import 'gst_filing.dart';
 import 'gst_reports.dart';
+import 'item_costs.dart';
 import 'txn_type.dart';
 
 /// Pure "insights" maths for the dashboard and reports: trends, what needs
@@ -346,6 +347,7 @@ Insights buildInsights({
   required Map<int, double> partyBalance,
   required Map<int, double> dues,
   List<StockAdjustment> adjustments = const [],
+  ItemCosts? costs,
   bool gstRegistered = false,
   Map<String, String> settings = const {},
   DateTime? now,
@@ -441,7 +443,7 @@ Insights buildInsights({
 
   // The whole month, as the profit and loss report counts it.
   final pl = buildProfitLoss(txns, lines, items,
-      from: monthStart, to: DateTime(today.year, today.month + 1, 0), registered: gstRegistered, adjustments: adjustments);
+      from: monthStart, to: DateTime(today.year, today.month + 1, 0), registered: gstRegistered, adjustments: adjustments, costs: costs);
 
   // ---- Balances ----
   final toCollect = round2(partyBalance.values.where((v) => v > 0).sum);

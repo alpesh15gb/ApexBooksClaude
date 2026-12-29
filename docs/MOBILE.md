@@ -14,7 +14,7 @@ Layout
 - Side padding is 16 (`kPhonePad`). Anything tappable is at least 48 high (`kTapTarget`).
 - Titles use a compact 56 px app bar on phones. `AppPage` does this for you, and `PhoneListScaffold` / `PhoneFormScaffold` too. Don't add large collapsing titles or subtitles that repeat the title.
 - Lists start near the top. Big gradient hero cards are for desktop. On phones, use a `SummaryStrip` with two or three figures. Each figure can filter the list on tap.
-- The list keeps room at the bottom so the FAB never covers the last row. `PhoneListScaffold` does this.
+- The "New …" button sits in its own bar under the list, so it never covers a name or an amount. `PhoneListScaffold` does this.
 - One column. Avoid side-by-side fields unless both are short, like number and date.
 - Nothing may clip at 360 px or at 130% text size. Use `Expanded` with `maxLines` and ellipsis on text in rows. Use `FittedBox(scaleDown)` on large amounts.
 
@@ -30,7 +30,7 @@ Lists
   - second line: number · date, with a `StatusChip` on the right
 - Filters use a `FilterDropdownButton` ("All invoices ▾"), which opens a choice sheet, pinned under the app bar. Don't use chip rows that scroll sideways.
 - Search is the search icon in the app bar. It turns the bar into a search field (`PhoneListScaffold(onSearch:)`).
-- Long-press a row for its quick actions (`showActionSheet`). Swipe is optional.
+- Long-press a row for its quick actions (`showActionSheet`). Document rows also show them behind a ⋮ button (`PhoneListRow.onMore`). Swipe is optional.
 - Pull to refresh where data can change (`onRefresh`).
 - Empty lists show `EmptyIllustration` with one clear action, such as "Create your first invoice".
 - Group long lists by date with `PhoneGroupHeader('Today', trailing: day total)`.
@@ -79,7 +79,7 @@ Dark mode and type
 | `FilterDropdownButton` + `ChoiceOption` | "All invoices ▾" filter that opens a choice sheet |
 | `showChoiceSheet<T>` | Bottom sheet with a single choice and a tick on the current one |
 | `showActionSheet` + `SheetAction` | Quick actions sheet (long-press, ⋮) |
-| `PhoneFab` | Extended "+ New …" button |
+| `PhoneFab` | "+ New …" button for the bar under a list |
 | `PhoneFormScaffold` | Full-screen form: X close with a discard check, accent line, `children`, `bottomBar` |
 | `FormSection` | Titled block with hairlines between rows |
 | `FieldTile` | Picked value: label, value, caption or error, chevron or trailing widget |

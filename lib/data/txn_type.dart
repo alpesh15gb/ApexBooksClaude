@@ -7,7 +7,7 @@
 enum TxnType {
   saleInvoice('Sale Invoice', 'INV', partySign: 1, cashSign: 1, stockSign: -1, hasItems: true, side: TxnSide.sale),
   estimate('Estimate / Quotation', 'EST', hasItems: true, side: TxnSide.sale),
-  deliveryChallan('Delivery Challan', 'DC', hasItems: true, side: TxnSide.sale),
+  deliveryChallan('Delivery Challan', 'DC', stockSign: -1, hasItems: true, side: TxnSide.sale),
   saleReturn('Credit Note (Sale Return)', 'CN', partySign: -1, cashSign: -1, stockSign: 1, hasItems: true, side: TxnSide.sale),
   paymentIn('Payment In', 'RCPT', partySign: -1, cashSign: 1, side: TxnSide.sale),
   purchaseBill('Purchase Bill', 'PB', partySign: -1, cashSign: -1, stockSign: 1, hasItems: true, side: TxnSide.purchase),
@@ -54,7 +54,8 @@ enum TxnType {
         TxnType.transfer => 'Transfer',
       };
 
-  /// Documents that only record an intent and never touch balances.
+  /// Documents that never touch balances. An open challan still takes its
+  /// goods out of stock, until the invoice made from it does.
   bool get isDraftLike =>
       this == TxnType.estimate ||
       this == TxnType.deliveryChallan ||

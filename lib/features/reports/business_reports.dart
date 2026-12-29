@@ -780,7 +780,7 @@ class StockSummaryReport extends StatelessWidget {
         title: lowOnly ? 'Low stock' : 'Stock summary',
         usePeriod: false,
         csv: (d, p) => [
-          ['Item', 'HSN', 'Unit', 'Stock qty', d.business.isGstRegistered ? 'Purchase price (ex-tax)' : 'Purchase price', 'Stock value', 'Sale price', 'Low stock level'],
+          ['Item', 'HSN', 'Unit', 'Stock qty', d.business.isGstRegistered ? 'Cost price (ex-tax)' : 'Cost price', 'Stock value', 'Sale price', 'Low stock level'],
           for (final i in _items(d))
             [
               i.name,
@@ -1018,13 +1018,13 @@ class ItemWiseReport extends StatelessWidget {
 // Profit and loss
 
 /// Cost of one unit: without GST the business can claim back.
-double _cost(ReportData d, Item i) => unitCostOf(i, registered: d.business.isGstRegistered);
+double _cost(ReportData d, Item i) => d.costs.of(i);
 
 double _stockValue(ReportData d, Iterable<Item> items, [Map<int, double>? stock]) =>
-    stockValueAtCost(items, stock ?? d.books.stock, registered: d.business.isGstRegistered);
+    stockValueAtCost(items, stock ?? d.books.stock, d.costs);
 
 ProfitLoss _profitLoss(ReportData d, DateTime from, DateTime to) => buildProfitLoss(d.books.txns, d.lines, d.books.allItems,
-    registered: d.business.isGstRegistered, adjustments: d.adjustments, from: from, to: to);
+    registered: d.business.isGstRegistered, adjustments: d.adjustments, costs: d.costs, from: from, to: to);
 
 /// Says that a figure is off because items have no purchase price, and opens
 /// the list of them.

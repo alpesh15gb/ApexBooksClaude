@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/format.dart';
 import '../../data/books.dart';
 import '../../data/db.dart';
+import '../../data/item_costs.dart' show StockQty;
 import '../../data/providers.dart';
 import '../../data/txn_type.dart';
 import '../../ui/ui.dart';
@@ -185,7 +186,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
 
   Widget _phone(BuildContext context, Item item, double stock, List<_Entry> entries) {
     final isService = item.itemType == 'service';
-    final value = stockValue([item], {item.id: stock}, registered: ref.watch(businessProvider).value?.isGstRegistered ?? true);
+    final value = stockValue([item], {item.id: stock}, ref.watch(itemCostsProvider).value);
     final chip = itemStockChip(item, stock);
     final m = margin(item);
     final muted = context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant, fontSize: 13);
@@ -335,7 +336,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
   Widget _hero(BuildContext context, Item item, double stock) {
     final st = stockState(item, stock);
     final isService = st == StockState.service;
-    final value = stockValue([item], {item.id: stock}, registered: ref.watch(businessProvider).value?.isGstRegistered ?? true);
+    final value = stockValue([item], {item.id: stock}, ref.watch(itemCostsProvider).value);
     return HeroCard(
       gradient: switch (st) {
         StockState.out => AppGradients.tint(AppColors.negative),
@@ -434,7 +435,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
     final moves = <StockMove>[
       if (h != null) ...[
         for (final (t, l) in h.lines)
-          if (isActive(t) && typeOf(t).stockSign != 0) StockMove(t.date, typeOf(t).stockSign * l.qty),
+          if (isActive(t) && typeOf(t).stockSign != 0) StockMove(t.date, typeOf(t).stockSign * l.stockQty),
         for (final a in h.adjustments) StockMove(a.date, a.qty),
       ],
     ];
@@ -466,6 +467,8 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
           if (_gst || item.taxRate > 0) InfoRow('GST rate', gstLabel(item.taxRate)),
           if (_gst || item.hsn.isNotEmpty) InfoRow(item.itemType == 'service' ? 'SAC code' : 'HSN code', item.hsn.ifEmpty('Not set')),
           InfoRow('Unit', item.unit),
+          if (item.secondUnitSize > 0)
+            InfoRow('Second unit', '1 ${item.secondUnit} is ${qtyFmt(item.secondUnitSize)} ${item.unit}'),
           if (item.mrp > 0) InfoRow('MRP', inr(item.mrp)),
           if (item.code.isNotEmpty) InfoRow('Item code', item.code),
           if (item.category.isNotEmpty) InfoRow('Category', item.category),
@@ -512,10 +515,10 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
         subtitle: [
           type.shortLabel,
           docNumber(t),
-          '${qtyFmt(l.qty)} × ${inr(l.rate)}',
+          '${qtyFmt(l.qty)}${l.unitFactor == 1 ? '' : ' ${l.unit}'} × ${inr(l.rate)}',
           if (t.status != 'active') t.status,
         ].where((x) => x.isNotEmpty).join(', '),
-        qty: sign == 0 ? null : sign * l.qty,
+        qty: sign == 0 ? null : sign * l.stockQty,
         icon: iconFor(type),
         color: colorFor(type),
       ));

@@ -43,7 +43,17 @@ class PartyField extends ConsumerStatefulWidget {
     required this.onTyped,
     required this.onPicked,
     required this.onAdded,
+    this.onDone,
+    this.optional = false,
+    this.autofocus = false,
   });
+
+  /// The party is settled, so the cursor can go to the items.
+  final VoidCallback? onDone;
+
+  /// Enter on an empty box goes on without a party.
+  final bool optional;
+  final bool autofocus;
 
   final String label;
   final TextEditingController controller;
@@ -66,6 +76,16 @@ class _PartyFieldState extends ConsumerState<PartyField> {
 
   bool get _supplier => widget.side == TxnSide.purchase;
   String get _role => _supplier ? 'supplier' : 'customer';
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autofocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -105,13 +125,17 @@ class _PartyFieldState extends ConsumerState<PartyField> {
           partyType: Value(_role),
           stateCode: Value(business.stateCode),
         ));
-    if (mounted) widget.onAdded(id);
+    if (!mounted) return;
+    widget.onAdded(id);
+    widget.onDone?.call();
   }
 
   Future<void> _fullForm(String name) async {
     final id = await push<int>(
         context, PartyFormScreen(initialName: name.isEmpty ? null : name, defaultType: _role, picking: true));
-    if (id != null && mounted) widget.onAdded(id);
+    if (id == null || !mounted) return;
+    widget.onAdded(id);
+    widget.onDone?.call();
   }
 
   @override
@@ -129,6 +153,7 @@ class _PartyFieldState extends ConsumerState<PartyField> {
         switch (o) {
           case _PartyOpt(:final party):
             widget.onPicked(party);
+            widget.onDone?.call();
           case _QuickAddOpt(:final name):
             _quickAdd(name);
           case _FullFormOpt(:final name):
@@ -151,7 +176,10 @@ class _PartyFieldState extends ConsumerState<PartyField> {
         ),
         onTap: widget.selected == null ? () => reopenSuggestions(focusNode) : null,
         onChanged: widget.onTyped,
-        onSubmitted: (_) => onSubmit(),
+        // Enter without a change keeps the party that is there.
+        onSubmitted: (v) => widget.selected != null || (widget.optional && v.trim().isEmpty)
+            ? widget.onDone?.call()
+            : onSubmit(),
       ),
       optionsViewBuilder: (context, onSelect, options) {
         final list = options.toList();

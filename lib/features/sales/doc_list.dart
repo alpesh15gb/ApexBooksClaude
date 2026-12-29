@@ -244,6 +244,7 @@ class _DocBrowserState extends ConsumerState<DocBrowser> {
           child: _SummaryHero(
             type: type!,
             summary: summary,
+            compact: split,
             onStatus: hasDue(type) ? (f) => setState(() => _status = f) : null,
           ),
         ),
@@ -255,14 +256,14 @@ class _DocBrowserState extends ConsumerState<DocBrowser> {
         ),
       ],
       if (statuses.length > 1) ...[
-        const SizedBox(height: Space.lg),
+        const SizedBox(height: Space.sm),
         FilterChipBar<StatusFilter>(
           options: [for (final f in statuses) FilterOption(f, f.label, count: counts[f] ?? 0)],
           selected: _status,
           onSelected: (f) => setState(() => _status = f),
         ),
       ],
-      const SizedBox(height: Space.md),
+      const SizedBox(height: Space.xs),
     ];
 
     if (docs.isEmpty) {
@@ -321,7 +322,7 @@ class _DocBrowserState extends ConsumerState<DocBrowser> {
             final e = entries[i];
             if (e is DateGroup) {
               return Padding(
-                padding: EdgeInsets.fromLTRB(Space.xs, i == 0 ? Space.xs : Space.lg, Space.xs, Space.xs),
+                padding: EdgeInsets.fromLTRB(Space.xs, i == 0 ? Space.xs : Space.sm, Space.xs, Space.xs),
                 child: Row(children: [
                   Text(e.label,
                       style: context.tt.labelSmall
@@ -435,9 +436,12 @@ String _heroLabel(TxnType t) => switch (t) {
 /// invoices and bills what is still unpaid and overdue (tap to filter).
 /// A neutral strip, so the list under it leads.
 class _SummaryHero extends StatelessWidget {
-  const _SummaryHero({required this.type, required this.summary, this.onStatus});
+  const _SummaryHero({required this.type, required this.summary, this.compact = false, this.onStatus});
   final TxnType type;
   final DocSummary summary;
+
+  /// In the narrow list beside an open document: one row of figures.
+  final bool compact;
   final ValueChanged<StatusFilter>? onStatus;
 
   @override
@@ -445,12 +449,12 @@ class _SummaryHero extends StatelessWidget {
     final s = summary;
     final noun = type.shortLabel.toLowerCase();
     String count(int n) => '$n ${n == 1 ? noun : '${noun}s'}';
-    return FigureStrip([
+    return FigureStrip(narrowBelow: compact ? 380 : 560, [
       Figure(
-        label: _heroLabel(type),
+        label: compact ? 'This month' : _heroLabel(type),
         value: inr(s.thisMonth),
         note: s.thisMonthCount == 0 ? 'None yet' : count(s.thisMonthCount),
-        trailing: DeltaChip(s.delta, goodWhenUp: type.side != TxnSide.purchase),
+        trailing: compact ? null : DeltaChip(s.delta, goodWhenUp: type.side != TxnSide.purchase),
       ),
       if (onStatus != null) ...[
         Figure(

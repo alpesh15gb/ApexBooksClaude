@@ -84,6 +84,8 @@ Item _item(int id, String name, {double lowStockAlert = 0}) => Item(
       code: '',
       hsn: '7323',
       unit: 'PCS',
+      secondUnit: '',
+      secondUnitSize: 0,
       category: '',
       salePrice: 100,
       salePriceInclTax: false,

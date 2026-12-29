@@ -54,7 +54,8 @@ class AppPage extends StatelessWidget {
         SliverAppBar(
           pinned: true,
           floating: false,
-          expandedHeight: subtitle == null ? 104 : 120,
+          // On a laptop screen the room goes to the list, not the title.
+          expandedHeight: MediaQuery.sizeOf(context).height < 860 ? null : (subtitle == null ? 104 : 120),
           leading: leading,
           automaticallyImplyLeading: canPop,
           actions: [...actions, const SizedBox(width: Space.sm)],
@@ -121,8 +122,8 @@ class _CollapsingTitle extends StatelessWidget {
     final min = (settings?.minExtent ?? kToolbarHeight);
     final max = (settings?.maxExtent ?? 104);
     final cur = settings?.currentExtent ?? max;
-    final t = ((cur - min) / (max - min)).clamp(0.0, 1.0);
-    final size = 17 + 11 * t;
+    final t = max <= min ? 0.0 : ((cur - min) / (max - min)).clamp(0.0, 1.0);
+    final size = (max <= min ? 21 : 17) + 11 * t;
     final left = Space.lg + (indent ? 40 * (1 - t) : 0);
     return SizedBox.expand(
         child: Stack(children: [
@@ -595,6 +596,7 @@ class AutoGrid extends StatelessWidget {
     this.minItemWidth = 160,
     this.spacing = Space.md,
     this.maxColumns = 6,
+    this.pairs = false,
   });
 
   final List<Widget> children;
@@ -602,15 +604,54 @@ class AutoGrid extends StatelessWidget {
   final double spacing;
   final int maxColumns;
 
+  /// Four cards make two rows of two, not three and one left over.
+  final bool pairs;
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
-        final cols = ((c.maxWidth + spacing) / (minItemWidth + spacing)).floor().clamp(1, maxColumns);
+        var cols = ((c.maxWidth + spacing) / (minItemWidth + spacing)).floor().clamp(1, maxColumns);
+        if (pairs && cols == 3) cols = 2;
         final w = (c.maxWidth - spacing * (cols - 1)) / cols;
         return Wrap(
           spacing: spacing,
           runSpacing: spacing,
           children: [for (final ch in children) SizedBox(width: w, child: ch)],
         );
+      });
+}
+
+/// The panels of a form: one column, or two side by side where there is room.
+/// Tab goes down the left column first.
+class FormColumns extends StatelessWidget {
+  const FormColumns({super.key, required this.top, required this.left, required this.right, required this.padding});
+  final Widget top;
+  final List<Widget> left;
+  final List<Widget> right;
+  final EdgeInsets padding;
+
+  static List<Widget> _spaced(List<Widget> xs) => [
+        for (final (i, x) in xs.indexed) ...[if (i > 0) const SizedBox(height: Space.lg), x],
+      ];
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
+        if (c.maxWidth < 860) {
+          return ListView(padding: padding, children: _spaced([top, ...left, ...right]));
+        }
+        Widget column(List<Widget> xs) => Expanded(
+              child: FocusTraversalGroup(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _spaced(xs)),
+              ),
+            );
+        return ListView(padding: padding, children: [
+          top,
+          const SizedBox(height: Space.lg),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            column(left),
+            const SizedBox(width: Space.lg),
+            column(right),
+          ]),
+        ]);
       });
 }
 

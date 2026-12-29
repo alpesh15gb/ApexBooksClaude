@@ -1,6 +1,7 @@
 import '../../core/format.dart';
 import '../../data/books.dart';
 import '../../data/db.dart';
+import '../../data/item_costs.dart' show StockQty;
 import '../../data/repos.dart';
 import '../../data/txn_type.dart';
 import 'doc_draft.dart';
@@ -55,13 +56,13 @@ Txn? returnSourceOf(Iterable<Txn> txns, {required TxnType noteType, required Str
 String returnKey(int? itemId, String name) => itemId != null ? '#$itemId' : name.trim().toLowerCase();
 
 /// Quantity per [returnKey] already returned of [source], leaving out the
-/// note [except] (the one being edited).
+/// note [except] (the one being edited). In the item's own unit.
 Future<Map<String, double>> returnedSoFar(TxnRepo repo, Txn source, {int? except}) async {
   final notes = returnsOf(await repo.byType(returnTypeOf(typeOf(source))), source, await repo.settlements())
       .where((t) => t.id != except);
   final out = <String, double>{};
   for (final l in await repo.linesFor([for (final n in notes) n.id])) {
-    out.update(returnKey(l.itemId, l.name), (v) => v + l.qty, ifAbsent: () => l.qty);
+    out.update(returnKey(l.itemId, l.name), (v) => v + l.stockQty, ifAbsent: () => l.stockQty);
   }
   return out;
 }
@@ -73,9 +74,9 @@ List<LineDraft> linesToReturn(List<LineDraft> source, Map<String, double> return
   final out = <LineDraft>[];
   for (final l in source) {
     final key = returnKey(l.itemId, l.name);
-    final gone = (left[key] ?? 0).clamp(0.0, l.qty).toDouble();
+    final gone = (left[key] ?? 0).clamp(0.0, l.stockQty).toDouble();
     if (gone > 0) left[key] = left[key]! - gone;
-    final qty = _round3(l.qty - gone);
+    final qty = _round3(l.qty - gone / l.unitFactor);
     if (qty > 0) out.add(l.copy()..qty = qty);
   }
   return out;
@@ -88,7 +89,7 @@ List<String> returnedTooMuch(List<LineDraft> source, Map<String, double> returne
   Map<String, double> sum(List<LineDraft> lines) {
     final m = <String, double>{};
     for (final l in lines) {
-      m.update(returnKey(l.itemId, l.name), (v) => v + l.qty, ifAbsent: () => l.qty);
+      m.update(returnKey(l.itemId, l.name), (v) => v + l.stockQty, ifAbsent: () => l.stockQty);
     }
     return m;
   }

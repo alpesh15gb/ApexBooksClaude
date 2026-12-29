@@ -10,7 +10,7 @@ const backupVersion = 1;
 /// The format of the books this app writes: the version of the database. It
 /// goes with every upload, so the server can stop an older app from replacing
 /// books it doesn't fully understand.
-const booksFormat = 2;
+const booksFormat = 3;
 
 const themeKey = 'app.theme';
 
@@ -35,15 +35,15 @@ Future<Map<String, dynamic>> backupData(AppDatabase db, {bool deviceSettings = f
     'version': backupVersion,
     // Not the database's own version: a book that hasn't changed must give
     // the same data before and after an app update, or two synced devices
-    // would each think the other had changed it. What version 2 added is
-    // left out below while it is empty, for the same reason.
+    // would each think the other had changed it. What later versions added is
+    // left out below while it says nothing, for the same reason.
     'schemaVersion': 1,
     'parties': [for (final r in await db.select(db.parties).get()) r.toJson()],
-    'items': [for (final r in await db.select(db.items).get()) r.toJson()],
+    'items': [for (final r in await db.select(db.items).get()) _withoutDefaults(r.toJson(), _itemDefaults)],
     'accounts': [for (final r in await db.select(db.accounts).get()) r.toJson()],
     'txns': [for (final r in await db.select(db.txns).get()) r.toJson()],
     'txnLines': [
-      for (final r in await db.select(db.txnLines).get()) r.toJson()..removeWhere((k, v) => k == 'unitCost' && v == null),
+      for (final r in await db.select(db.txnLines).get()) _withoutDefaults(r.toJson(), _lineDefaults),
     ],
     if (history.isNotEmpty) 'txnHistory': [for (final r in history) r.toJson()],
     if (settlements.isNotEmpty) 'settlements': [for (final r in settlements) r.toJson()],
@@ -54,6 +54,14 @@ Future<Map<String, dynamic>> backupData(AppDatabase db, {bool deviceSettings = f
     ],
   };
 }
+
+/// Columns added after version 1 and the value that says nothing. They are
+/// left out of a backup while they hold it, and filled in when it is read.
+const _itemDefaults = <String, Object?>{'secondUnit': '', 'secondUnitSize': 0, 'openingCost': null};
+const _lineDefaults = <String, Object?>{'unitCost': null, 'unitFactor': 1};
+
+Map<String, dynamic> _withoutDefaults(Map<String, dynamic> row, Map<String, Object?> defaults) =>
+    row..removeWhere((k, v) => defaults.containsKey(k) && v == defaults[k]);
 
 /// [books] written the same way whichever device or app version packed them:
 /// without device settings, with settings in order, and with whole numbers as
@@ -120,10 +128,10 @@ Future<void> restoreBackup(AppDatabase db, String json) async {
     await _clear(db, keepDeviceSettings: true);
     await db.batch((b) {
       b.insertAll(db.parties, [for (final r in _rows(m, 'parties')) Party.fromJson(r)]);
-      b.insertAll(db.items, [for (final r in _rows(m, 'items')) Item.fromJson(r)]);
+      b.insertAll(db.items, [for (final r in _rows(m, 'items')) Item.fromJson({..._itemDefaults, ...r})]);
       b.insertAll(db.accounts, [for (final r in _rows(m, 'accounts')) Account.fromJson(r)]);
       b.insertAll(db.txns, [for (final r in _rows(m, 'txns')) Txn.fromJson(r)]);
-      b.insertAll(db.txnLines, [for (final r in _rows(m, 'txnLines')) TxnLine.fromJson(r)]);
+      b.insertAll(db.txnLines, [for (final r in _rows(m, 'txnLines')) TxnLine.fromJson({..._lineDefaults, ...r})]);
       // Backups made before edit history was kept don't have it.
       if (m['txnHistory'] is List) {
         b.insertAll(db.txnHistory, [for (final r in _rows(m, 'txnHistory')) TxnEvent.fromJson(r)]);

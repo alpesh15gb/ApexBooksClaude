@@ -4,6 +4,7 @@ import '../../core/format.dart';
 import '../books.dart';
 import '../business.dart';
 import '../db.dart';
+import '../item_costs.dart' show StockQty;
 import '../txn_type.dart';
 
 /// What an import from another app (Vyapar, or the old server-based
@@ -202,7 +203,7 @@ Future<ImportReport> checkImport(AppDatabase db, ImportPlan plan) async {
     final t = byId[l.txnId];
     if (t == null || l.itemId == null || !isActive(t)) continue;
     final sign = typeOf(t).stockSign;
-    if (sign != 0) movements[l.itemId!] = (movements[l.itemId!] ?? 0) + sign * l.qty;
+    if (sign != 0) movements[l.itemId!] = (movements[l.itemId!] ?? 0) + sign * l.stockQty;
   }
   final stock = stockLevels(items, movements, const {});
   final stockMismatches = <ImportMismatch>[];
