@@ -249,17 +249,11 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
     final wide = MediaQuery.sizeOf(context).width >= 840;
     final body = Form(
       key: _form,
-      child: ListView(
+      child: FormColumns(
         padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, Space.xxxl),
-        children: [
-          _typePicker(),
-          const SizedBox(height: Space.lg),
-          _essentials(),
-          const SizedBox(height: Space.lg),
-          _balance(),
-          const SizedBox(height: Space.lg),
-          _more(),
-        ],
+        top: _typePicker(),
+        left: [_essentials(), _more()],
+        right: [_balance()],
       ),
     );
     return CallbackShortcuts(
@@ -274,7 +268,7 @@ class _PartyFormScreenState extends ConsumerState<PartyFormScreen> {
         body: wide
             ? Align(
                 alignment: Alignment.topCenter,
-                child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: body),
+                child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1000), child: body),
               )
             : body,
         bottomNavigationBar: StickyActionBar(

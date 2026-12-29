@@ -19,6 +19,7 @@ class LineDraft {
     this.taxRate = 0,
     this.priceIncludesTax = false,
     this.rateFromItem = false,
+    this.unitFactor = 1,
   });
 
   int? itemId;
@@ -27,6 +28,9 @@ class LineDraft {
   String hsn;
   String unit;
   double qty;
+
+  /// How many of the item's own unit are in one [unit].
+  double unitFactor;
   double rate;
   double discountPercent;
   double taxRate;
@@ -45,6 +49,16 @@ class LineDraft {
         priceIncludesTax: priceIncludesTax,
       );
 
+  /// Quantity in the item's own unit, as stock counts it.
+  double get stockQty => qty * unitFactor;
+
+  /// Changes the unit; the item's price follows, a typed one stays.
+  void setUnit(String to, double factor) {
+    if (rateFromItem && itemId != null) rate = rate * factor / unitFactor;
+    unit = to;
+    unitFactor = factor;
+  }
+
   LineCalc calc(bool interState) => calcLine(input, interState: interState);
 
   Map<String, Object?> toJson() => {
@@ -59,6 +73,7 @@ class LineDraft {
         'taxRate': taxRate,
         'priceIncludesTax': priceIncludesTax,
         'rateFromItem': rateFromItem,
+        'unitFactor': unitFactor,
       };
 
   factory LineDraft.fromJson(Map<String, dynamic> m) => LineDraft(
@@ -73,6 +88,7 @@ class LineDraft {
         taxRate: (m['taxRate'] as num?)?.toDouble() ?? 0,
         priceIncludesTax: m['priceIncludesTax'] as bool? ?? false,
         rateFromItem: m['rateFromItem'] as bool? ?? false,
+        unitFactor: (m['unitFactor'] as num?)?.toDouble() ?? 1,
       );
 
   LineDraft copy() => LineDraft(
@@ -87,6 +103,7 @@ class LineDraft {
         taxRate: taxRate,
         priceIncludesTax: priceIncludesTax,
         rateFromItem: rateFromItem,
+        unitFactor: unitFactor,
       );
 
   factory LineDraft.fromItem(Item i, {required bool salePrice, double qty = 1}) => LineDraft(
@@ -126,6 +143,7 @@ class LineDraft {
     name = i.name;
     hsn = i.hsn;
     unit = i.unit;
+    unitFactor = 1;
     taxRate = taxed ? i.taxRate : 0;
     final price = salePrice ? i.salePrice : i.purchasePrice;
     final itemIncl = salePrice ? i.salePriceInclTax : i.purchasePriceInclTax;
@@ -150,6 +168,7 @@ class LineDraft {
         taxRate: l.taxRate,
         priceIncludesTax: l.priceIncludesTax,
         rateFromItem: true,
+        unitFactor: l.unitFactor,
       );
 
   TxnLinesCompanion toCompanion(bool interState) {
@@ -162,6 +181,7 @@ class LineDraft {
       hsn: Value(hsn),
       unit: Value(unit),
       qty: Value(qty),
+      unitFactor: Value(unitFactor),
       rate: Value(rate),
       discountPercent: Value(discountPercent),
       discount: Value(c.discount),

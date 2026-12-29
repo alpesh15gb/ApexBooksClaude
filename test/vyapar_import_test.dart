@@ -36,7 +36,7 @@ class _NoUser extends QueryExecutorUser {
   Future<void> beforeOpen(QueryExecutor executor, OpeningDetails details) async {}
 }
 
-const _schema = [
+const vyaparSchema = [
   '''CREATE TABLE kb_firms (firm_id integer primary key autoincrement, firm_name varchar(256) UNIQUE,
       firm_email varchar(256), firm_phone varchar(20), firm_address varchar(256), firm_gstin_number varchar(32) default '',
       firm_state varchar(32) default '', firm_bank_name VARCHAR(32) DEFAULT '', firm_bank_account_number VARCHAR(32) DEFAULT '',
@@ -179,7 +179,7 @@ void main() {
 
   group('Vyapar import', () {
     late Uint8List vyp;
-    setUpAll(() async => vyp = await buildSqlite([..._schema, ..._data()]));
+    setUpAll(() async => vyp = await buildSqlite([...vyaparSchema, ..._data()]));
 
     test('reads a .vyb zip and a bare .vyp the same way', () {
       final zip = Uint8List.fromList(ZipEncoder().encode(Archive()..add(ArchiveFile.bytes('Demo Traders.vyp', vyp))));

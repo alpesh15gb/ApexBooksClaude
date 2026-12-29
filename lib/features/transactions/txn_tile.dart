@@ -128,6 +128,7 @@ class PhoneTxnRow extends StatelessWidget {
     this.showType = false,
     this.onTap,
     this.onLongPress,
+    this.onMore,
   });
 
   final Txn txn;
@@ -135,11 +136,16 @@ class PhoneTxnRow extends StatelessWidget {
   final bool showType;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final VoidCallback? onMore;
 
   @override
   Widget build(BuildContext context) {
     final type = typeOf(txn);
-    final status = docStatus(txn, snapshot.dueOf(txn));
+    final due = snapshot.dueOf(txn);
+    final status = docStatus(txn, due);
+    final chip = docChip(status);
+    // What is left to collect, once part of it has been paid.
+    final partDue = canOwe(txn) && txn.status == 'active' && due > 0.009 && due < txn.total - 0.009;
     final number = docNumber(txn);
     final cancelled = txn.status == 'cancelled';
     return PhoneListRow(
@@ -151,9 +157,17 @@ class PhoneTxnRow extends StatelessWidget {
       ].join(', '),
       amount: inr(txn.total),
       amountColor: cancelled ? context.cs.onSurfaceVariant : null,
-      status: docChip(status),
+      status: !partDue
+          ? chip
+          : Row(mainAxisSize: MainAxisSize.min, children: [
+              Text('${inrRound(due)} due',
+                  style: context.tt.bodySmall?.copyWith(
+                      color: AppColors.warning, fontWeight: FontWeight.w600, fontFeatures: tabular)),
+              if (chip != null) ...[const SizedBox(width: 6), chip],
+            ]),
       onTap: onTap ?? () => openTxn(context, txn),
       onLongPress: onLongPress,
+      onMore: onMore,
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'package:collection/collection.dart';
 
 import '../../core/format.dart';
+import '../../core/gst.dart' show halfTax;
 import '../../data/books.dart';
 import '../../data/db.dart';
 import '../../data/txn_type.dart';
@@ -193,6 +194,7 @@ List<(DateTime, List<Txn>)> groupByDay(List<Txn> txns) {
   final taxable = round2(amount * 100 / (100 + rate));
   final tax = round2(amount - taxable);
   if (interState) return (taxable: taxable, cgst: 0, sgst: 0, igst: tax);
-  final half = round2(tax / 2);
-  return (taxable: taxable, cgst: half, sgst: round2(tax - half), igst: 0);
+  // CGST and SGST are always equal; an odd paisa stays in the taxable value.
+  final half = halfTax(tax);
+  return (taxable: round2(amount - 2 * half), cgst: half, sgst: half, igst: 0);
 }

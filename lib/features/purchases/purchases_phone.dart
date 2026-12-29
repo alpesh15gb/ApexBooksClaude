@@ -67,6 +67,7 @@ class PurchasePhoneRow extends ConsumerWidget {
       status: purchaseStatusChip(txn, due),
       onTap: () => openTxn(context, txn),
       onLongPress: () => showPurchaseActions(context, ref, txn, due),
+      onMore: () => showPurchaseActions(context, ref, txn, due),
     );
   }
 }

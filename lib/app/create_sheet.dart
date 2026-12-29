@@ -4,7 +4,7 @@ import '../data/txn_type.dart';
 import '../features/nav.dart';
 import '../ui/ui.dart';
 import '../widgets/responsive.dart';
-import 'command_palette.dart' show newSaleShortcut, shortcutLabel;
+import 'command_palette.dart' show createShortcutLabel;
 
 /// The one place to start anything: every document type, plus a new party
 /// or item. A bottom sheet on phones, a centred dialog on desktop.
@@ -196,7 +196,8 @@ class _CreateMenu extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(child: Text('Create', style: context.tt.headlineSmall)),
-            if (newSaleShortcut) Text('${shortcutLabel('N')} for a sale', style: context.tt.bodySmall),
+            if (createShortcutLabel(TxnType.saleInvoice) case final key?)
+              Text('$key for a sale', style: context.tt.bodySmall),
           ]),
           const SizedBox(height: Space.md),
           // Hero action: the most common job, one tap.
@@ -234,11 +235,14 @@ class _CreateMenu extends StatelessWidget {
               spacing: Space.sm,
               children: [
                 for (final t in types)
-                  ActionTile(
-                    icon: iconFor(t),
-                    color: colorFor(t),
-                    label: t.shortLabel,
-                    onTap: () => go((c) => openNewTxn(c, t)),
+                  Tooltip(
+                    message: createShortcutLabel(t) ?? '',
+                    child: ActionTile(
+                      icon: iconFor(t),
+                      color: colorFor(t),
+                      label: t.shortLabel,
+                      onTap: () => go((c) => openNewTxn(c, t)),
+                    ),
                   ),
                 if (types.contains(TxnType.transfer)) ...[
                   ActionTile(

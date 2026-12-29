@@ -38,9 +38,9 @@ class PurchasePreview extends ConsumerWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.lg, Space.xxxl),
       children: [
-        Row(children: [
-          Expanded(child: Text('Preview', style: context.tt.labelLarge?.copyWith(color: context.cs.onSurfaceVariant))),
-          if (onClose != null)
+        if (onClose != null)
+          Row(children: [
+            Expanded(child: Text('Preview', style: context.tt.labelLarge?.copyWith(color: context.cs.onSurfaceVariant))),
             IconButton(
               tooltip: 'Close preview',
               icon: const Icon(Icons.close_rounded, size: 20),

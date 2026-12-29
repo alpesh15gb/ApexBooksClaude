@@ -1,15 +1,18 @@
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/format.dart';
 import '../../../core/gst.dart';
 import '../../../data/db.dart';
+import '../../../data/providers.dart';
 import '../../../data/txn_type.dart';
 import '../../../ui/ui.dart';
 import '../doc_draft.dart';
 import '../last_rates.dart';
 import '../line_editor_sheet.dart';
 import '../pickers.dart';
+import '../unit_choice.dart';
 import 'doc_frame.dart';
 
 /// Optional columns of the grid, switched on with the + button.
@@ -27,9 +30,17 @@ enum GridColumn {
   final String label;
 }
 
-/// Columns shown for each kind of document, kept for the session so a
-/// column switched on stays on for the next document.
+/// Columns shown for each kind of document. Also kept on the device, so a
+/// column switched on stays on.
 final Map<String, Set<GridColumn>> _columnMemory = {};
+
+String _columnsPref(TxnType type) => 'grid.columns.${type.name}';
+
+/// Lets the form around a [LinesEditor] put the cursor in its first row.
+class LinesFocus {
+  VoidCallback? _first;
+  void first() => _first?.call();
+}
 
 Set<GridColumn> defaultColumns(TxnType type) => switch (type) {
       TxnType.expense || TxnType.otherIncome => {GridColumn.tax},
@@ -40,7 +51,7 @@ Set<GridColumn> defaultColumns(TxnType type) => switch (type) {
 /// The line items of a document: a spreadsheet-style grid on wide screens,
 /// compact cards on phones. Edits change [lines] in place and call
 /// [onChanged] so the totals follow.
-class LinesEditor extends StatefulWidget {
+class LinesEditor extends ConsumerStatefulWidget {
   const LinesEditor({
     super.key,
     required this.type,
@@ -56,7 +67,14 @@ class LinesEditor extends StatefulWidget {
     this.onNewItem,
     this.pastRates,
     this.gst = true,
+    this.focus,
+    this.onFinished,
   });
+
+  final LinesFocus? focus;
+
+  /// Enter was pressed on an empty row: the last item is in.
+  final VoidCallback? onFinished;
 
   final TxnType type;
   final List<LineDraft> lines;
@@ -86,7 +104,7 @@ class LinesEditor extends StatefulWidget {
   final bool gst;
 
   @override
-  State<LinesEditor> createState() => _LinesEditorState();
+  ConsumerState<LinesEditor> createState() => _LinesEditorState();
 }
 
 class _RowCtl {
@@ -103,6 +121,10 @@ class _RowCtl {
   final TextEditingController name, hsn, desc, qty, price, discPct, discAmt, amount;
   final nameFocus = FocusNode();
   final qtyFocus = FocusNode();
+  final priceFocus = FocusNode();
+
+  /// An arrow key was used, so Enter on an empty name means the suggestion.
+  bool arrowed = false;
 
   void dispose() {
     for (final c in [name, hsn, desc, qty, price, discPct, discAmt, amount]) {
@@ -110,6 +132,7 @@ class _RowCtl {
     }
     nameFocus.dispose();
     qtyFocus.dispose();
+    priceFocus.dispose();
   }
 }
 
@@ -131,13 +154,48 @@ class _NewItemOpt extends _Opt {
   final String name;
 }
 
-class _LinesEditorState extends State<LinesEditor> {
+class _LinesEditorState extends ConsumerState<LinesEditor> {
   final Map<LineDraft, _RowCtl> _ctl = Map.identity();
   late final Set<GridColumn> _cols = {...(_columnMemory[widget.type.name] ?? defaultColumns(widget.type))};
 
   final _scroll = ScrollController();
 
   List<LineDraft> get lines => widget.lines;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.focus?._first = _focusFirst;
+    if (!_columnMemory.containsKey(widget.type.name)) _loadColumns();
+  }
+
+  Future<void> _loadColumns() async {
+    final saved = await ref.read(companyManagerProvider)?.devicePref(_columnsPref(widget.type));
+    if (saved == null) return;
+    final cols = {
+      for (final n in saved.split(','))
+        for (final c in GridColumn.values)
+          if (c.name == n) c,
+    };
+    _columnMemory[widget.type.name] = cols;
+    if (!mounted) return;
+    setState(() => _cols
+      ..clear()
+      ..addAll(cols));
+  }
+
+  /// The cursor goes to the first row still to be filled in.
+  void _focusFirst() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final blank = lines.where((l) => l.isBlank).firstOrNull;
+        if (blank == null) return _addRow();
+        _ctl[blank]?.nameFocus.requestFocus();
+      });
+
+  void _focusCell(FocusNode node, TextEditingController text) {
+    node.requestFocus();
+    text.selection = TextSelection(baseOffset: 0, extentOffset: text.text.length);
+  }
 
   @override
   void dispose() {
@@ -251,8 +309,7 @@ class _LinesEditorState extends State<LinesEditor> {
     _changed();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      c.qtyFocus.requestFocus();
-      c.qty.selection = TextSelection(baseOffset: 0, extentOffset: c.qty.text.length);
+      _focusCell(c.qtyFocus, c.qty);
     });
   }
 
@@ -266,6 +323,10 @@ class _LinesEditorState extends State<LinesEditor> {
       if (!_cols.remove(col)) _cols.add(col);
       _columnMemory[widget.type.name] = {..._cols};
     });
+    ref
+        .read(companyManagerProvider)
+        ?.setDevicePref(_columnsPref(widget.type), _cols.map((c) => c.name).join(','))
+        .ignore();
   }
 
   Iterable<_Opt> _options(String query) {
@@ -596,7 +657,8 @@ class _LinesEditorState extends State<LinesEditor> {
     final c = _row(l);
     final calc = l.calc(widget.interState);
     final zebra = i.isOdd ? context.cs.surfaceContainerLow : context.panel;
-    final units = {'', ...units0, if (l.unit.isNotEmpty) l.unit}.toList();
+    final item = l.itemId == null ? null : widget.items.where((i) => i.id == l.itemId).firstOrNull;
+    final units = ['', ...unitChoices(item, l.unit)];
     final rates = {...gstRates, l.taxRate}.toList()..sort();
 
     void edited(TextEditingController except) {
@@ -641,6 +703,7 @@ class _LinesEditorState extends State<LinesEditor> {
               key: ValueKey('qty-$i'),
               controller: c.qty,
               focusNode: c.qtyFocus,
+              onSubmit: () => _focusCell(c.priceFocus, c.price),
               onChanged: (v) {
                 l.qty = parseAmount(v);
                 edited(c.qty);
@@ -657,8 +720,9 @@ class _LinesEditorState extends State<LinesEditor> {
                   value: l.unit,
                   items: units,
                   labelOf: (u) => u.isEmpty ? 'NONE' : u,
-                  onChanged: (u) {
-                    l.unit = u;
+                  onChanged: (u) async {
+                    if (!await changeLineUnit(context, l, u) || !mounted) return;
+                    if (_ctl[l] case final c?) _refreshAll(l, c);
                     _changed();
                   },
                 ),
@@ -672,6 +736,8 @@ class _LinesEditorState extends State<LinesEditor> {
               label: 'Price, row ${i + 1}',
               key: ValueKey('price-$i'),
               controller: c.price,
+              focusNode: c.priceFocus,
+              onSubmit: () => _nextRow(i),
               onChanged: (v) {
                 if (l.qty <= 0 && v.isNotEmpty) {
                   l.qty = 1;
@@ -905,7 +971,7 @@ class _LinesEditorState extends State<LinesEditor> {
             if (l.qty <= 0) l.qty = 1;
             _refreshAll(l, c);
             _changed();
-            c.qtyFocus.requestFocus();
+            _focusCell(c.qtyFocus, c.qty);
           case _NewItemOpt(:final name):
             final item = await widget.onNewItem?.call(name);
             if (item != null && mounted) {
@@ -918,7 +984,16 @@ class _LinesEditorState extends State<LinesEditor> {
             }
         }
       },
-      fieldViewBuilder: (context, controller, focusNode, onSubmit) => _named('Item, row ${i + 1}', TextField(
+      fieldViewBuilder: (context, controller, focusNode, onSubmit) => Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: (_, e) {
+          if (e.logicalKey == LogicalKeyboardKey.arrowDown || e.logicalKey == LogicalKeyboardKey.arrowUp) {
+            c.arrowed = true;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: _named('Item, row ${i + 1}', TextField(
         key: ValueKey('item-$i'),
         controller: controller,
         focusNode: focusNode,
@@ -930,7 +1005,15 @@ class _LinesEditorState extends State<LinesEditor> {
           padding: compact ? const EdgeInsets.fromLTRB(Space.sm, 10, Space.sm, 2) : null,
         ),
         onTap: l.itemId == null ? () => reopenSuggestions(focusNode) : null,
-        onSubmitted: (_) => onSubmit(),
+        onSubmitted: (v) {
+          // Enter on the empty row after the last item doesn't add another.
+          if (v.trim().isEmpty && !c.arrowed && lines.any((x) => !x.isBlank)) {
+            widget.onFinished?.call();
+          } else {
+            onSubmit();
+          }
+          c.arrowed = false;
+        },
         onChanged: (v) {
           if (l.itemId != null && v != l.name) l.itemId = null;
           l.name = v;
@@ -941,13 +1024,15 @@ class _LinesEditorState extends State<LinesEditor> {
           _fillDerived(l, c);
           widget.onChanged();
         },
-      )),
-      optionsViewBuilder: (context, onSelect, options) => _OptionsView(
-        options: options.toList(),
-        onSelect: onSelect,
-        stock: widget.stock,
-        salePrice: widget.type.usesSalePrice,
-        gst: widget.gst,
+      ))),
+      optionsViewBuilder: (context, onSelect, options) => _WideOptions(
+        child: _OptionsView(
+          options: options.toList(),
+          onSelect: onSelect,
+          stock: widget.stock,
+          salePrice: widget.type.usesSalePrice,
+          gst: widget.gst,
+        ),
       ),
     );
   }
@@ -1044,7 +1129,7 @@ class _LinesEditorState extends State<LinesEditor> {
       }
       final same = p.itemId == null
           ? null
-          : lines.where((x) => x.itemId == p.itemId && x.rate == p.rate).firstOrNull;
+          : lines.where((x) => x.itemId == p.itemId && x.rate == p.rate && x.unit == p.unit).firstOrNull;
       if (same != null) {
         same.qty += p.qty;
       } else {
@@ -1241,8 +1326,46 @@ class ReorderHandle extends StatelessWidget {
       );
 }
 
-/// GST unit codes, renamed to avoid clashing with the local variable.
-const List<String> units0 = units;
+/// Lets the item suggestions be wider than the Item column, so names and
+/// stock can be read in full. The list Flutter lays out is as narrow as the
+/// field and only takes clicks inside it, so this one floats on its own.
+class _WideOptions extends StatefulWidget {
+  const _WideOptions({required this.child});
+  final Widget child;
+
+  @override
+  State<_WideOptions> createState() => _WideOptionsState();
+}
+
+class _WideOptionsState extends State<_WideOptions> {
+  static const _width = 440.0;
+  final _portal = OverlayPortalController()..show();
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, c) => OverlayPortal.overlayChildLayoutBuilder(
+          controller: _portal,
+          overlayChildBuilder: (context, at) => Transform(
+            transform: at.childPaintTransform,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: TextFieldTapRegion(
+                child: ExcludeFocus(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: c.maxWidth > _width ? c.maxWidth : _width,
+                      maxHeight: c.maxHeight,
+                    ),
+                    child: widget.child,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          child: const SizedBox(width: 1, height: 1),
+        ),
+      );
+}
 
 class _OptionsView extends StatelessWidget {
   const _OptionsView({required this.options, required this.onSelect, required this.stock, required this.salePrice, required this.gst});

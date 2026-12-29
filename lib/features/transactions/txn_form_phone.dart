@@ -99,6 +99,7 @@ extension _PhoneDocForm on _TxnFormState {
   Widget _phoneParty(BuildContext context, BooksSnapshot? snap) {
     final role = type.partyRole;
     final p = _party;
+    final toggle = _hasPayment ? CreditCashToggle(cash: _cash, onChanged: _setCash) : null;
     if (p != null) {
       final balance = snap?.partyBalance[p.id];
       final info = [
@@ -107,7 +108,7 @@ extension _PhoneDocForm on _TxnFormState {
       ].join(', ');
       final totals = _totals;
       final limit = _limitNote(context, _overLimit(snap, round2(totals.total - _paidFor(totals))));
-      return FormSection(title: role, children: [
+      return FormSection(title: role, trailing: toggle, children: [
         InkWell(
           key: const Key('pick-party'),
           onTap: _phonePickParty,
@@ -119,7 +120,7 @@ extension _PhoneDocForm on _TxnFormState {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(p.name,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: context.tt.titleSmall?.copyWith(fontSize: 15.5, fontWeight: FontWeight.w700)),
                   if (info.isNotEmpty) Text(info,
@@ -137,7 +138,7 @@ extension _PhoneDocForm on _TxnFormState {
       ]);
     }
     if (_partyOptional) {
-      return FormSection(title: role, children: [
+      return FormSection(title: role, trailing: toggle, children: [
         FieldTile(
           key: const Key('pick-party'),
           label: type.cashName,
@@ -163,7 +164,7 @@ extension _PhoneDocForm on _TxnFormState {
       ]);
     }
     if (_nameOnly) {
-      return FormSection(title: role, children: [
+      return FormSection(title: role, trailing: toggle, children: [
         FieldTile(
           key: const Key('pick-party'),
           label: role,
@@ -181,7 +182,7 @@ extension _PhoneDocForm on _TxnFormState {
         ),
       ]);
     }
-    return FormSection(title: role, children: [
+    return FormSection(title: role, trailing: toggle, children: [
       FieldTile(
         key: const Key('pick-party'),
         label: '$role *',
@@ -259,6 +260,32 @@ extension _PhoneDocForm on _TxnFormState {
   Widget _phoneDetails(BuildContext context) {
     final state = stateName(_placeOfSupply);
     final dueDays = _dueDate?.difference(_date).inDays;
+    final due = !_hasDueDate
+        ? null
+        : FieldTile(
+            key: const Key('due-date'),
+            label: type == TxnType.estimate ? 'Valid till' : 'Due date',
+            value: _dueDate == null ? null : dateFmt(_dueDate!),
+            placeholder: 'None',
+            caption: dueDays == null
+                ? null
+                : dueDays <= 0
+                    ? 'Due on receipt'
+                    : 'In $dueDays ${dueDays == 1 ? 'day' : 'days'}',
+            onTap: _phonePickDue,
+          );
+    final supply = !_gst
+        ? null
+        : FieldTile(
+            key: const Key('place-of-supply'),
+            label: 'Place of supply',
+            value: state.isEmpty ? null : state,
+            caption: state.isEmpty ? null : (_inter ? 'IGST applies' : 'CGST + SGST apply'),
+            onTap: () async {
+              final s = await pickState(context, current: _placeOfSupply);
+              if (s != null) _update(() => _placeOfSupply = s.code);
+            },
+          );
     return FormSection(title: 'Details', children: [
       Row(children: [
         Expanded(
@@ -280,19 +307,11 @@ extension _PhoneDocForm on _TxnFormState {
           ),
         ),
       ]),
-      if (_hasDueDate)
-        FieldTile(
-          key: const Key('due-date'),
-          label: type == TxnType.estimate ? 'Valid till' : 'Due date',
-          value: _dueDate == null ? null : dateFmt(_dueDate!),
-          placeholder: 'None',
-          caption: dueDays == null
-              ? null
-              : dueDays <= 0
-                  ? 'Due on receipt'
-                  : 'In $dueDays ${dueDays == 1 ? 'day' : 'days'}',
-          onTap: _phonePickDue,
-        ),
+      // Side by side, so the items come into view sooner.
+      if (due != null && supply != null)
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: due), Expanded(child: supply)])
+      else
+        ?(due ?? supply),
       // A customer's order number is rarely needed, so for sales it waits
       // under More details and the items come into view sooner.
       if (type.side == TxnSide.purchase)
@@ -302,16 +321,6 @@ extension _PhoneDocForm on _TxnFormState {
           controller: _refNo,
           fieldKey: const Key('ref-no'),
         ),
-      if (_gst) FieldTile(
-        key: const Key('place-of-supply'),
-        label: 'Place of supply',
-        value: state.isEmpty ? null : state,
-        caption: state.isEmpty ? null : (_inter ? 'Other state: IGST applies' : 'Same state: CGST + SGST apply'),
-        onTap: () async {
-          final s = await pickState(context, current: _placeOfSupply);
-          if (s != null) _update(() => _placeOfSupply = s.code);
-        },
-      ),
     ]);
   }
 
@@ -330,7 +339,7 @@ extension _PhoneDocForm on _TxnFormState {
         }
         p.priceIncludesTax = _priceIncl;
         final same =
-            p.itemId == null ? null : _lines.where((x) => x.itemId == p.itemId && x.rate == p.rate).firstOrNull;
+            p.itemId == null ? null : _lines.where((x) => x.itemId == p.itemId && x.rate == p.rate && x.unit == p.unit).firstOrNull;
         if (same != null) {
           same.qty += p.qty;
         } else {
@@ -345,12 +354,14 @@ extension _PhoneDocForm on _TxnFormState {
   Future<void> _phoneAddCustom([LineDraft? started]) async {
     final line = started ?? LineDraft(name: '', taxRate: typedLineTaxRate(gst: _gst));
     line.priceIncludesTax = _priceIncl;
-    final res = await showLineEditor(context, line, interState: _inter, gst: _gst, isNew: true);
+    final res = await showLineEditor(context, line,
+        interState: _inter, gst: _gst, isNew: true, canAddAnother: true);
     if (res?.line == null || res!.deleted || !mounted) return;
     _update(() {
       _lines.removeWhere((l) => l.isBlank);
       _lines.add(res.line!);
     });
+    if (res.another) await _phoneAddCustom();
   }
 
   Future<void> _phoneEditLine(LineDraft line) async {

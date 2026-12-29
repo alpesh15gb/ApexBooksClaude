@@ -76,7 +76,7 @@ class _PaletteState extends ConsumerState<_Palette> {
           title: 'New ${t.label.toLowerCase()}',
           icon: iconFor(t),
           color: colorFor(t),
-          trailing: t == TxnType.saleInvoice && newSaleShortcut ? shortcutLabel('N') : null,
+          trailing: createShortcutLabel(t),
           run: (h) => openNewTxn(h, t),
         ),
       _Cmd(group: 'Create', title: 'New party', icon: Icons.person_add_alt_1_rounded, color: AppColors.sky, run: (h) => openNewParty(h)),
@@ -342,8 +342,25 @@ class _Kbd extends StatelessWidget {
       );
 }
 
-/// Ctrl N opens a browser window on the web, so it can't start a sale there.
-const newSaleShortcut = !kIsWeb;
+/// Keys that start a document, with Alt: Ctrl N and Ctrl P belong to the
+/// browser on the web. Macs type letters with Option, so they have none.
+const createShortcuts = <TxnType, LogicalKeyboardKey>{
+  TxnType.saleInvoice: LogicalKeyboardKey.keyN,
+  TxnType.purchaseBill: LogicalKeyboardKey.keyP,
+  TxnType.paymentIn: LogicalKeyboardKey.keyR,
+  TxnType.paymentOut: LogicalKeyboardKey.keyO,
+  TxnType.expense: LogicalKeyboardKey.keyX,
+  TxnType.estimate: LogicalKeyboardKey.keyE,
+};
+
+bool get createShortcutsOn => defaultTargetPlatform != TargetPlatform.macOS;
+
+/// The shortcut for a new [t] as it is written on this computer, or null.
+String? createShortcutLabel(TxnType t) {
+  if (t == TxnType.saleInvoice && !kIsWeb) return shortcutLabel('N');
+  final key = createShortcutsOn ? createShortcuts[t] : null;
+  return key == null ? null : 'Alt ${key.keyLabel}';
+}
 
 /// A shortcut as it is written on this computer: "Ctrl K", or "⌘ K" on a Mac.
 String shortcutLabel(String key) => defaultTargetPlatform == TargetPlatform.macOS ? '⌘ $key' : 'Ctrl $key';

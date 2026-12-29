@@ -5,6 +5,7 @@ import '../core/gst.dart';
 import 'books.dart';
 import 'db.dart';
 import 'gst_reports.dart';
+import 'item_costs.dart';
 import 'insights.dart' show cashEffect;
 import 'txn_type.dart';
 
@@ -26,13 +27,13 @@ class ProfitRow {
 
 bool _isSale(Txn t) => t.type == TxnType.saleInvoice.name || t.type == TxnType.saleReturn.name;
 
-void _addCost(ProfitRow row, TxnLine l, double sign, Item? item, bool registered) {
+void _addCost(ProfitRow row, TxnLine l, double sign, Item? item, ItemCosts costs) {
   if (item == null || item.itemType != 'product') return;
-  final cost = soldCostOf(l, item, registered: registered);
+  final cost = costs.ofLine(l, item);
   if (cost == null) {
     row.costMissing = true;
   } else {
-    row.cost = row.cost + sign * l.qty * cost;
+    row.cost = row.cost + sign * l.stockQty * cost;
   }
 }
 
@@ -40,7 +41,7 @@ void _addCost(ProfitRow row, TxnLine l, double sign, Item? item, bool registered
 /// billed count as sales, so the total is net sales less the cost of items
 /// sold in the profit and loss.
 List<(Txn, ProfitRow)> billProfits(List<Txn> txns, List<TxnLine> lines, List<Item> items,
-    {required DateTime from, required DateTime to, required bool registered}) {
+    {required DateTime from, required DateTime to, required ItemCosts costs}) {
   final linesByTxn = groupBy(lines, (TxnLine l) => l.txnId);
   final itemById = {for (final i in items) i.id: i};
   final out = <(Txn, ProfitRow)>[];
@@ -49,7 +50,7 @@ List<(Txn, ProfitRow)> billProfits(List<Txn> txns, List<TxnLine> lines, List<Ite
     final sign = t.type == TxnType.saleReturn.name ? -1.0 : 1.0;
     final row = ProfitRow()..sales = round2(sign * (t.taxable + t.additionalCharges));
     for (final l in linesByTxn[t.id] ?? const <TxnLine>[]) {
-      _addCost(row, l, sign, itemById[l.itemId], registered);
+      _addCost(row, l, sign, itemById[l.itemId], costs);
     }
     row.cost = round2(row.cost);
     out.add((t, row));
@@ -60,7 +61,7 @@ List<(Txn, ProfitRow)> billProfits(List<Txn> txns, List<TxnLine> lines, List<Ite
 /// Profit on each item sold, net of returns. Lines typed in without an item
 /// are under [typedInLines].
 Map<int, ProfitRow> itemProfits(List<Txn> txns, List<TxnLine> lines, List<Item> items,
-    {required DateTime from, required DateTime to, required bool registered}) {
+    {required DateTime from, required DateTime to, required ItemCosts costs}) {
   final sales = {
     for (final t in txns)
       if (isActive(t) && _isSale(t) && inRange(t.date, from, to)) t.id: t.type == TxnType.saleReturn.name ? -1.0 : 1.0,
@@ -72,8 +73,8 @@ Map<int, ProfitRow> itemProfits(List<Txn> txns, List<TxnLine> lines, List<Item> 
     if (sign == null) continue;
     final row = out.putIfAbsent(l.itemId ?? typedInLines, ProfitRow.new);
     row.sales += sign * l.taxable;
-    row.qty += sign * l.qty;
-    _addCost(row, l, sign, itemById[l.itemId], registered);
+    row.qty += sign * l.stockQty;
+    _addCost(row, l, sign, itemById[l.itemId], costs);
   }
   for (final r in out.values) {
     r.sales = round2(r.sales);
@@ -97,7 +98,7 @@ Map<int, double> stockOn(DateTime date, Map<int, double> now, List<Txn> txns, Li
   }
 
   for (final l in lines) {
-    if (later[l.txnId] case final sign?) undo(l.itemId, sign * l.qty);
+    if (later[l.txnId] case final sign?) undo(l.itemId, sign * l.stockQty);
   }
   for (final a in adjustments) {
     if (!a.date.isBefore(end)) undo(a.itemId, a.qty);

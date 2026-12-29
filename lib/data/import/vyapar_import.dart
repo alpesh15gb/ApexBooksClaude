@@ -5,6 +5,7 @@ import 'package:collection/collection.dart';
 import 'package:drift/drift.dart';
 
 import '../../core/format.dart';
+import '../../core/gst.dart' show gstRates;
 import '../../core/gstin.dart';
 import '../../core/indian_states.dart';
 import '../business.dart';
@@ -652,11 +653,63 @@ class _Builder {
         }
       }
       if (cess != 0) cessDocs++;
-      if (_num(r['txn_tax_amount']) != 0) docTax++;
 
-      // Document totals. Anything Vyapar added on top of the lines (extra
-      // charges, bill discount, bill-level tax, cess, TCS) goes into
-      // additional charges, so the total matches Vyapar to the paisa.
+      // A discount or GST on the whole bill belongs to the goods on it, or
+      // the sale would have no GST in the returns. With GST on the lines
+      // already, Vyapar's bill discount doesn't lower it, so it stays out.
+      var billDiscount = type.hasItems ? round2(_num(r['txn_discount_amount'])) : 0.0;
+      var billTax = type.hasItems ? round2(_num(r['txn_tax_amount'])) : 0.0;
+      final spread = (billDiscount != 0 || billTax != 0) &&
+          billDiscount >= 0 &&
+          billTax >= 0 &&
+          billDiscount < taxable &&
+          cgst + sgst + igst == 0 &&
+          cess == 0;
+      if (spread) {
+        final after = round2(taxable - billDiscount);
+        final rate = billTax == 0 ? 0.0 : (txTax?.rate ?? _nearestSlab(billTax / after * 100));
+        final half = round2(billTax / 2);
+        var seen = 0.0, discGiven = 0.0, taxGiven = 0.0, halfGiven = 0.0;
+        final base = taxable;
+        for (final (i, l) in newLines.indexed) {
+          final was = l.taxable.present ? l.taxable.value : 0.0;
+          if (was <= 0) continue;
+          // Shares are cut from running totals, so they add up exactly.
+          seen += was;
+          final part = seen / base;
+          final d = round2(round2(billDiscount * part) - discGiven);
+          final x = round2(round2(billTax * part) - taxGiven);
+          final h = round2(round2(half * part) - halfGiven);
+          discGiven += d;
+          taxGiven += x;
+          halfGiven += h;
+          final now = round2(was - d), lineGross = l.qty.value * l.rate.value;
+          newLines[i] = l.copyWith(
+            discount: Value(round2(l.discount.value + d)),
+            discountPercent:
+                d == 0 || lineGross <= 0 ? l.discountPercent : Value((1 - now / lineGross).clamp(0, 1) * 100.0),
+            taxRate: billTax == 0 ? l.taxRate : Value(rate),
+            taxable: Value(now),
+            cgst: Value(interState ? 0 : h),
+            sgst: Value(interState ? 0 : round2(x - h)),
+            igst: Value(interState ? x : 0),
+            total: Value(round2(now + x)),
+          );
+        }
+        disc += billDiscount;
+        taxable = after;
+        cgst = interState ? 0 : half;
+        sgst = interState ? 0 : round2(billTax - half);
+        igst = interState ? billTax : 0;
+      } else {
+        if (billTax != 0) docTax++;
+        billTax = 0;
+        billDiscount = 0;
+      }
+
+      // Document totals. Anything else Vyapar added on top of the lines
+      // (extra charges, cess, TCS) goes into additional charges, so the
+      // total matches Vyapar to the paisa.
       final roundOff = round2(_num(r['txn_round_off_amount']));
       final lineSum = round2(taxable + cgst + sgst + igst);
       final isDoc = type.hasItems;
@@ -671,7 +724,7 @@ class _Builder {
       final noteParts = <String>[_str(r['txn_description'])];
       if (isDoc) {
         final d = round2(_num(r['txn_discount_amount']));
-        if (d != 0) noteParts.add('Bill discount ${inr(d)} (from Vyapar)');
+        if (d != 0 && !spread) noteParts.add('Bill discount ${inr(d)} (from Vyapar)');
         for (final n in [1, 2, 3]) {
           final a = round2(_num(r['txn_ac${n}_amount']));
           if (a != 0) {
@@ -770,7 +823,7 @@ class _Builder {
       }
       if (type == TxnType.saleInvoice && !cancelled) {
         plan.expectedSalesTax = round2(
-          plan.expectedSalesTax + vLines.fold(0.0, (x, l) => x + _num(l['lineitem_tax_amount'])),
+          plan.expectedSalesTax + billTax + vLines.fold(0.0, (x, l) => x + _num(l['lineitem_tax_amount'])),
         );
       }
 
@@ -935,3 +988,6 @@ Future<void> applyVyaparImport(AppDatabase db, ImportPlan plan) => applyImport(d
 
 /// Compares the books with the figures stored in the Vyapar file. See [checkImport].
 Future<ImportReport> checkVyaparImport(AppDatabase db, ImportPlan plan) => checkImport(db, plan);
+
+/// The GST slab closest to a rate worked out from rounded amounts.
+double _nearestSlab(double rate) => gstRates.reduce((a, b) => (b - rate).abs() < (a - rate).abs() ? b : a);

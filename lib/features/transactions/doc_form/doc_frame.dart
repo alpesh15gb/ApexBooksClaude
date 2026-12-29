@@ -27,6 +27,8 @@ class DocFrame extends StatelessWidget {
     this.toggle,
     this.tabs,
     this.onSave,
+    this.onSaveNew,
+    this.onSavePrint,
     this.trailing = const [],
     this.confirmClose,
   });
@@ -43,7 +45,8 @@ class DocFrame extends StatelessWidget {
   final Widget? tabs;
   final List<Widget> children;
   final Widget bottomBar;
-  final VoidCallback? onSave;
+  /// Ctrl S, Ctrl Enter and Ctrl P.
+  final VoidCallback? onSave, onSaveNew, onSavePrint;
   final List<Widget> trailing;
 
   @override
@@ -86,6 +89,14 @@ class DocFrame extends StatelessWidget {
         bindings: {
           const SingleActivator(LogicalKeyboardKey.keyS, control: true): save,
           const SingleActivator(LogicalKeyboardKey.keyS, meta: true): save,
+          if (onSavePrint case final print?) ...{
+            const SingleActivator(LogicalKeyboardKey.keyP, control: true): print,
+            const SingleActivator(LogicalKeyboardKey.keyP, meta: true): print,
+          },
+          if (onSaveNew case final next?) ...{
+            const SingleActivator(LogicalKeyboardKey.enter, control: true): next,
+            const SingleActivator(LogicalKeyboardKey.enter, meta: true): next,
+          },
         },
         child: Focus(autofocus: true, child: body),
       );
@@ -223,7 +234,7 @@ class DocTopSection extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (var i = 0; i < right.length; i++) ...[
-              if (i > 0) const SizedBox(height: Space.xs),
+              if (i > 0) const SizedBox(height: 2),
               right[i],
             ],
           ],
@@ -239,11 +250,11 @@ class DocTopSection extends StatelessWidget {
           );
         }
         return DocCard(
-          padding: const EdgeInsets.fromLTRB(Space.xl, Space.xl, Space.xl, Space.lg),
+          padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.md),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: Align(alignment: Alignment.topLeft, child: left)),
+              Expanded(child: Padding(padding: const EdgeInsets.only(top: Space.sm), child: Align(alignment: Alignment.topLeft, child: left))),
               const SizedBox(width: Space.xl),
               SizedBox(width: c.maxWidth >= 1100 ? 420 : 360, child: meta),
             ],
@@ -278,11 +289,11 @@ class MetaRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
+        constraints: const BoxConstraints(minHeight: 36),
         child: Row(
           children: [
             SizedBox(
-              width: 128,
+              width: 112,
               child: Text(
                 label,
                 textAlign: TextAlign.right,
@@ -667,26 +678,26 @@ class DocActionBar extends StatelessWidget {
             if (width < 1000)
               IconButton.outlined(
                 key: const Key('save-print'),
-                tooltip: 'Save and print',
+                tooltip: 'Save and print (${shortcutLabel('P')})',
                 onPressed: saving ? null : onSavePrint,
                 icon: const Icon(Icons.print_outlined),
               )
             else
-              OutlinedButton.icon(
+              Tooltip(message: shortcutLabel('P'), child: OutlinedButton.icon(
                 key: const Key('save-print'),
                 onPressed: saving ? null : onSavePrint,
                 icon: const Icon(Icons.print_outlined, size: 18),
                 label: const Text('Save and print'),
                 style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
-              ),
+              )),
             const SizedBox(width: Space.sm),
           ],
           if (onSaveNew != null && !narrow) ...[
-            OutlinedButton(
+            Tooltip(message: shortcutLabel('Enter'), child: OutlinedButton(
               onPressed: saving ? null : onSaveNew,
               style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
               child: const Text('Save and new'),
-            ),
+            )),
             const SizedBox(width: Space.sm),
           ],
           GradientButton(

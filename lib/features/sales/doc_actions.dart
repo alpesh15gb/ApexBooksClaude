@@ -280,6 +280,10 @@ Future<void> showDocQuickActions(BuildContext context, WidgetRef ref, Txn txn, d
       if (canShare)
         SheetAction(Icons.chat_rounded, 'Share on WhatsApp', () => withDoc((d) => whatsAppDoc(context, ref, d)),
             color: AppColors.accent),
+      if (canShare) ...[
+        SheetAction(Icons.picture_as_pdf_rounded, 'Share PDF', () => withDoc((d) => shareDocPdf(ref, d))),
+        SheetAction(Icons.print_rounded, 'Print', () => withDoc((d) => printDoc(ref, d))),
+      ],
       if (canPay)
         SheetAction(Icons.payments_rounded, type != TxnType.saleInvoice ? 'Record payment made' : 'Record payment',
             () => withDoc((d) => recordPaymentFor(context, d, due)),

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,6 +15,7 @@ import '../../core/transport.dart';
 import '../../data/books.dart';
 import '../../data/business.dart';
 import '../../data/db.dart';
+import '../../data/item_costs.dart' show StockQty;
 import '../../data/form_drafts.dart';
 import '../../data/providers.dart';
 import '../../data/repos.dart';
@@ -336,6 +338,13 @@ class _InfoNote extends StatelessWidget {
       ]);
 }
 
+/// A computer, where a form starts with the cursor in its first box. On
+/// phones and tablets that would open the on-screen keyboard.
+bool get _hasKeyboard => switch (defaultTargetPlatform) {
+      TargetPlatform.windows || TargetPlatform.linux || TargetPlatform.macOS => true,
+      _ => false,
+    };
+
 typedef _SavedCallback = bool Function(int id, String label, {required bool andNew});
 
 /// Setting that keeps the company's last choice of prices with or without
@@ -402,6 +411,8 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
   bool _showTransport = false;
   bool _roundOff = true;
   final _paid = TextEditingController();
+  final _paidFocus = FocusNode();
+  final _linesFocus = LinesFocus();
   bool _fullyPaid = false;
   int? _accountId;
   String _mode = 'Cash';
@@ -578,6 +589,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
     for (final c in _texts) {
       c.dispose();
     }
+    _paidFocus.dispose();
     super.dispose();
   }
 
@@ -1134,16 +1146,19 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
     if (type.stockSign < 0 && _prefs.lowStockWarning && mounted) {
       final snap = await ref.read(snapshotProvider.future);
       final previous = <int, double>{};
-      if (_originalId != null && _original?.status == 'active') {
-        final old = await repo.load(_originalId!);
-        for (final l in old?.lines ?? const <TxnLine>[]) {
-          if (l.itemId != null) previous[l.itemId!] = (previous[l.itemId!] ?? 0) + l.qty;
+      // What this document took out already, and what the challan it is made
+      // from did: that one stops counting when this is saved.
+      for (final id in [if (_original?.status == 'active') ?_originalId, ?spec.convertFromId]) {
+        final old = await repo.load(id);
+        if (old == null || old.type.stockSign >= 0 || !isActive(old.txn)) continue;
+        for (final l in old.lines) {
+          if (l.itemId != null) previous[l.itemId!] = (previous[l.itemId!] ?? 0) + l.stockQty;
         }
       }
       final short = <String>[];
       final need = <int, double>{};
       for (final l in lines) {
-        if (l.itemId != null) need[l.itemId!] = (need[l.itemId!] ?? 0) + l.qty;
+        if (l.itemId != null) need[l.itemId!] = (need[l.itemId!] ?? 0) + l.stockQty;
       }
       for (final e in need.entries) {
         final item = snap.itemById[e.key];
@@ -1169,7 +1184,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
       if (order != null && order.type == TxnType.purchaseOrder) {
         final got = <String, double>{};
         for (final l in lines) {
-          got.update(returnKey(l.itemId, l.name), (v) => v + l.qty, ifAbsent: () => l.qty);
+          got.update(returnKey(l.itemId, l.name), (v) => v + l.stockQty, ifAbsent: () => l.stockQty);
         }
         rest = linesToReturn(order.lines.map(LineDraft.fromLine).toList(), got);
       }
@@ -1305,6 +1320,8 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
       type: type,
       tabs: widget.tabs,
       onSave: () => _save(),
+      onSaveNew: spec.editId == null ? () => _save(andNew: true) : null,
+      onSavePrint: () => _save(print: true),
       toggle: _hasPayment ? CreditCashToggle(cash: _cash, onChanged: _setCash) : null,
       trailing: [
         if (badge != null) ...[Badge2(badge, color: colorFor(type)), const SizedBox(width: Space.md)],
@@ -1337,6 +1354,8 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
           interState: _inter,
           priceIncludesTax: _priceIncl,
           onPriceMode: _setPriceMode,
+          focus: _linesFocus,
+          onFinished: _hasPayment && !_cash && !_fullyPaid ? _paidFocus.requestFocus : null,
           onChanged: () => setState(() {}),
           items: items,
           stock: snap?.stock ?? const {},
@@ -1394,11 +1413,17 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
       onTyped: _partyTyped,
       onPicked: (p) => _usePartyId(p.id),
       onAdded: _usePartyId,
+      onDone: _linesFocus.first,
+      optional: _partyOptional,
+      autofocus: _hasKeyboard && spec.isPlainNew && _party == null,
     );
     final phone = TextField(
       key: const Key('party-phone'),
       controller: _phone,
       readOnly: _party != null,
+      // Tab passes by the phone of a saved party, which can't be changed here.
+      canRequestFocus: _party == null,
+      onSubmitted: (_) => _linesFocus.first(),
       keyboardType: TextInputType.phone,
       decoration: boxDecoration(context, 'Phone No.'),
     );
@@ -1745,6 +1770,7 @@ class _TxnFormState extends ConsumerState<_TxnForm> {
                     : TextField(
                         key: const Key('paid-amount'),
                         controller: _paid,
+                        focusNode: _paidFocus,
                         textAlign: TextAlign.right,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         decoration: metaDecoration(context, hint: '0'),

@@ -5,6 +5,7 @@ import 'books.dart';
 import 'business.dart';
 import 'db.dart';
 import 'gst_reports.dart' show unitCostOf;
+import 'item_costs.dart';
 import 'txn_type.dart';
 
 /// Removing a party or account is refused while it has a balance: hiding it
@@ -80,7 +81,7 @@ class ItemRepo {
 
   Future<int> save(ItemsCompanion c) async {
     if (c.id.present) {
-      await _keepOldCost(c);
+      c = await _keepOldCost(c);
       await (db.update(db.items)..where((i) => i.id.equals(c.id.value)))
           .write(c);
       return c.id.value;
@@ -90,22 +91,33 @@ class ItemRepo {
 
   /// Before an item's cost changes, writes the old cost on past sales that
   /// don't hold their own yet, so earlier profit stays as it was.
-  Future<void> _keepOldCost(ItemsCompanion c) async {
+  /// The opening stock of an item bought since keeps it too.
+  Future<ItemsCompanion> _keepOldCost(ItemsCompanion c) async {
     final old = await byId(c.id.value);
-    if (old == null || old.purchasePrice <= 0) return;
+    if (old == null || old.purchasePrice <= 0) return c;
     final now = old.copyWithCompanion(c);
     if (now.purchasePrice == old.purchasePrice &&
         now.purchasePriceInclTax == old.purchasePriceInclTax &&
         now.taxRate == old.taxRate) {
-      return;
+      return c;
     }
     final registered = (await SettingsRepo(db).business()).isGstRegistered;
+    final cost = unitCostOf(old, registered: registered);
     final sales = db.selectOnly(db.txns)
       ..addColumns([db.txns.id])
       ..where(db.txns.type.isIn([TxnType.saleInvoice.name, TxnType.saleReturn.name]));
     await (db.update(db.txnLines)
           ..where((l) => l.itemId.equals(old.id) & l.unitCost.isNull() & l.txnId.isInQuery(sales)))
-        .write(TxnLinesCompanion(unitCost: Value(unitCostOf(old, registered: registered))));
+        .write(TxnLinesCompanion(unitCost: Value(cost)));
+    if (old.openingCost != null || old.openingStock <= 0) return c;
+    final bills = db.selectOnly(db.txns)
+      ..addColumns([db.txns.id])
+      ..where(db.txns.type.equals(TxnType.purchaseBill.name));
+    final bought = await (db.select(db.txnLines)
+          ..where((l) => l.itemId.equals(old.id) & l.txnId.isInQuery(bills))
+          ..limit(1))
+        .getSingleOrNull();
+    return bought == null ? c : c.copyWith(openingCost: Value(cost));
   }
 
   /// Saves several items at once, each as [save] does.
@@ -537,8 +549,8 @@ class TxnRepo {
 
   /// Purchase price per item on a bill: the rate after the line discount,
   /// with GST only when the shop can't claim it back. An item on several
-  /// lines gets the average. Free lines and lines in another unit are left
-  /// out.
+  /// lines gets the average. Free lines, and lines in another unit whose size
+  /// isn't known, are left out.
   Future<List<PriceChange>> _billPrices(TxnWithLines bill) async {
     if (bill.type != TxnType.purchaseBill || !isActive(bill.txn)) return const [];
     final cost = <int, double>{}, qty = <int, double>{};
@@ -551,9 +563,11 @@ class TxnRepo {
       final item = byId[l.itemId];
       final value = claims ? l.taxable : l.total;
       if (item == null || l.qty <= 0 || value <= 0) continue;
-      if (l.unit.trim().isNotEmpty && l.unit.trim().toLowerCase() != item.unit.trim().toLowerCase()) continue;
+      if (l.unitFactor == 1 && l.unit.trim().isNotEmpty && l.unit.trim().toLowerCase() != item.unit.trim().toLowerCase()) {
+        continue;
+      }
       cost[item.id] = (cost[item.id] ?? 0) + value;
-      qty[item.id] = (qty[item.id] ?? 0) + l.qty;
+      qty[item.id] = (qty[item.id] ?? 0) + l.stockQty;
     }
     return [
       for (final e in cost.entries)
@@ -679,8 +693,8 @@ class TxnRepo {
     final outTypes = TxnType.values.where((t) => t.stockSign < 0).map((t) => "'${t.name}'").join(',');
     final rows = await db.customSelect(
       'SELECT l.item_id AS item_id, '
-      'SUM(CASE WHEN t.type IN ($inTypes) THEN l.qty '
-      'WHEN t.type IN ($outTypes) THEN -l.qty ELSE 0 END) AS qty '
+      'SUM(CASE WHEN t.type IN ($inTypes) THEN l.qty * l.unit_factor '
+      'WHEN t.type IN ($outTypes) THEN -l.qty * l.unit_factor ELSE 0 END) AS qty '
       'FROM txn_lines l JOIN txns t ON t.id = l.txn_id '
       "WHERE t.status = 'active' AND l.item_id IS NOT NULL "
       'GROUP BY l.item_id',
@@ -689,6 +703,40 @@ class TxnRepo {
     return {
       for (final r in rows) r.read<int>('item_id'): r.read<double?>('qty') ?? 0,
     };
+  }
+
+  /// Every line that moves stock, for [ItemCosts]: only the columns it
+  /// needs, so the home page doesn't load years of lines.
+  Future<List<CostMove>> costMoves({required bool registered}) async {
+    final types = TxnType.values.where((t) => t.stockSign != 0).map((t) => "'${t.name}'").join(',');
+    final rows = await db.customSelect(
+      'SELECT l.id AS line_id, l.item_id AS item_id, t.id AS txn_id, t.type AS type, t.date AS date, '
+      'l.qty * l.unit_factor AS qty, l.unit_factor AS factor, l.unit AS unit, i.unit AS item_unit, '
+      'l.taxable AS taxable, l.total AS total, t.party_gstin AS gstin, l.unit_cost AS unit_cost '
+      'FROM txn_lines l JOIN txns t ON t.id = l.txn_id JOIN items i ON i.id = l.item_id '
+      "WHERE t.status = 'active' AND i.item_type = 'product' AND t.type IN ($types) "
+      // Items never bought on a bill need no history.
+      "AND l.item_id IN (SELECT b.item_id FROM txn_lines b JOIN txns p ON p.id = b.txn_id "
+      "WHERE p.type = '${TxnType.purchaseBill.name}' AND p.status = 'active')",
+      readsFrom: {db.txnLines, db.txns, db.items},
+    ).get();
+    return [
+      for (final r in rows)
+        CostMove(
+          lineId: r.read<int>('line_id'),
+          itemId: r.read<int>('item_id'),
+          txnId: r.read<int>('txn_id'),
+          type: TxnType.parse(r.read<String>('type')),
+          date: r.read<DateTime>('date'),
+          qty: r.read<double>('qty'),
+          value: knowsUnitSize(r.read<double>('factor'), r.read<String>('unit'), r.read<String>('item_unit'))
+              ? (registered && r.read<String>('gstin').trim().isNotEmpty
+                  ? r.read<double>('taxable')
+                  : r.read<double>('total'))
+              : null,
+          storedCost: r.read<double?>('unit_cost'),
+        ),
+    ];
   }
 
   Future<Map<int, double>> adjustmentTotals() async {

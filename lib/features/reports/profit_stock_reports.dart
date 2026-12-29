@@ -24,7 +24,7 @@ String _margin(ProfitRow r) => r.margin == null ? '' : '${r.margin!.toStringAsFi
 }
 
 Set<int> _soldWithoutCostIn(ReportData d, Period p) => buildProfitLoss(d.books.txns, d.lines, d.books.allItems,
-        registered: d.business.isGstRegistered, from: p.from, to: p.to)
+        registered: d.business.isGstRegistered, costs: d.costs, from: p.from, to: p.to)
     .noCostItems;
 
 /// The figures at the top, and the warning when some costs aren't known.
@@ -88,7 +88,7 @@ class BillProfitReport extends StatelessWidget {
   const BillProfitReport({super.key});
 
   static List<(Txn, ProfitRow)> _rows(ReportData d, Period p) => billProfits(d.books.txns, d.lines, d.books.allItems,
-      from: p.from, to: p.to, registered: d.business.isGstRegistered);
+      from: p.from, to: p.to, costs: d.costs);
 
   @override
   Widget build(BuildContext context) => ReportPage(
@@ -132,7 +132,7 @@ class ItemProfitReport extends StatelessWidget {
 
   static List<(Item?, ProfitRow)> _rows(ReportData d, Period p) => [
         for (final e in itemProfits(d.books.txns, d.lines, d.books.allItems,
-                from: p.from, to: p.to, registered: d.business.isGstRegistered)
+                from: p.from, to: p.to, costs: d.costs)
             .entries)
           (d.books.itemById[e.key], e.value),
       ].sorted((a, b) => b.$2.profit.compareTo(a.$2.profit));
@@ -188,34 +188,33 @@ class _StockOnDateReportState extends State<StockOnDateReport> {
   // The last day of the month before, which is what is mostly asked for.
   late DateTime _date = DateTime(DateTime.now().year, DateTime.now().month, 0);
 
-  (List<Item>, Map<int, double>) _stock(ReportData d) {
+  (List<Item>, Map<int, double>, double Function(Iterable<Item>)) _stock(ReportData d) {
     final stock = stockOn(_date, d.books.stock, d.books.txns, d.lines, d.adjustments);
     final items = d.books.allItems
         .where((i) => i.itemType == 'product' && (i.isActive || (stock[i.id] ?? 0).abs() > 0.0001))
         .sortedBy((i) => i.name.toLowerCase());
-    return (items, stock);
+    final costs = d.costsUntil(_date);
+    return (items, stock, (of) => stockValueAtCost(of, stock, costs));
   }
 
   @override
   Widget build(BuildContext context) {
-    double value(ReportData d, Iterable<Item> items, Map<int, double> stock) =>
-        stockValueAtCost(items, stock, registered: d.business.isGstRegistered);
     return ReportPage(
       title: 'Stock on a date',
       usePeriod: false,
       asOn: _date,
       onAsOn: (v) => setState(() => _date = v),
       csv: (d, p) {
-        final (items, stock) = _stock(d);
+        final (items, stock, value) = _stock(d);
         return [
           ['Item', 'HSN', 'Unit', 'Stock qty', 'Stock value'],
           for (final i in items)
-            [shownName(i.name, i.isActive), i.hsn, i.unit, qtyPlain(stock[i.id] ?? 0), n2(value(d, [i], stock))],
-          ['Total', '', '', '', n2(value(d, items, stock))],
+            [shownName(i.name, i.isActive), i.hsn, i.unit, qtyPlain(stock[i.id] ?? 0), n2(value([i]))],
+          ['Total', '', '', '', n2(value(items))],
         ];
       },
       builder: (context, d, p) {
-        final (items, stock) = _stock(d);
+        final (items, stock, value) = _stock(d);
         if (items.isEmpty) {
           return const EmptyIllustration(
             icon: Icons.inventory_2_outlined,
@@ -223,7 +222,7 @@ class _StockOnDateReportState extends State<StockOnDateReport> {
             message: 'Add products to track stock and value.',
           );
         }
-        final total = value(d, items, stock);
+        final total = value(items);
         return ReportList(
           top: [
             StatStrip([
@@ -239,7 +238,7 @@ class _StockOnDateReportState extends State<StockOnDateReport> {
             ],
             rows: [
               for (final i in items)
-                [shownName(i.name, i.isActive), '${qtyFmt(stock[i.id] ?? 0)} ${i.unit}', inrPlain(value(d, [i], stock))],
+                [shownName(i.name, i.isActive), '${qtyFmt(stock[i.id] ?? 0)} ${i.unit}', inrPlain(value([i]))],
             ],
             footer: ['Total', '', inrPlain(total)],
             onTap: (k) => openItem(context, items[k].id),

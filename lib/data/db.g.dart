@@ -913,6 +913,30 @@ class $ItemsTable extends Items with TableInfo<$ItemsTable, Item> {
     requiredDuringInsert: false,
     defaultValue: const Constant('PCS'),
   );
+  static const VerificationMeta _secondUnitMeta = const VerificationMeta(
+    'secondUnit',
+  );
+  @override
+  late final GeneratedColumn<String> secondUnit = GeneratedColumn<String>(
+    'second_unit',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _secondUnitSizeMeta = const VerificationMeta(
+    'secondUnitSize',
+  );
+  @override
+  late final GeneratedColumn<double> secondUnitSize = GeneratedColumn<double>(
+    'second_unit_size',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _categoryMeta = const VerificationMeta(
     'category',
   );
@@ -1012,6 +1036,17 @@ class $ItemsTable extends Items with TableInfo<$ItemsTable, Item> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _openingCostMeta = const VerificationMeta(
+    'openingCost',
+  );
+  @override
+  late final GeneratedColumn<double> openingCost = GeneratedColumn<double>(
+    'opening_cost',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _lowStockAlertMeta = const VerificationMeta(
     'lowStockAlert',
   );
@@ -1071,6 +1106,8 @@ class $ItemsTable extends Items with TableInfo<$ItemsTable, Item> {
     code,
     hsn,
     unit,
+    secondUnit,
+    secondUnitSize,
     category,
     salePrice,
     salePriceInclTax,
@@ -1079,6 +1116,7 @@ class $ItemsTable extends Items with TableInfo<$ItemsTable, Item> {
     mrp,
     taxRate,
     openingStock,
+    openingCost,
     lowStockAlert,
     description,
     isActive,
@@ -1129,6 +1167,21 @@ class $ItemsTable extends Items with TableInfo<$ItemsTable, Item> {
       context.handle(
         _unitMeta,
         unit.isAcceptableOrUnknown(data['unit']!, _unitMeta),
+      );
+    }
+    if (data.containsKey('second_unit')) {
+      context.handle(
+        _secondUnitMeta,
+        secondUnit.isAcceptableOrUnknown(data['second_unit']!, _secondUnitMeta),
+      );
+    }
+    if (data.containsKey('second_unit_size')) {
+      context.handle(
+        _secondUnitSizeMeta,
+        secondUnitSize.isAcceptableOrUnknown(
+          data['second_unit_size']!,
+          _secondUnitSizeMeta,
+        ),
       );
     }
     if (data.containsKey('category')) {
@@ -1188,6 +1241,15 @@ class $ItemsTable extends Items with TableInfo<$ItemsTable, Item> {
         openingStock.isAcceptableOrUnknown(
           data['opening_stock']!,
           _openingStockMeta,
+        ),
+      );
+    }
+    if (data.containsKey('opening_cost')) {
+      context.handle(
+        _openingCostMeta,
+        openingCost.isAcceptableOrUnknown(
+          data['opening_cost']!,
+          _openingCostMeta,
         ),
       );
     }
@@ -1254,6 +1316,14 @@ class $ItemsTable extends Items with TableInfo<$ItemsTable, Item> {
         DriftSqlType.string,
         data['${effectivePrefix}unit'],
       )!,
+      secondUnit: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}second_unit'],
+      )!,
+      secondUnitSize: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}second_unit_size'],
+      )!,
       category: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}category'],
@@ -1286,6 +1356,10 @@ class $ItemsTable extends Items with TableInfo<$ItemsTable, Item> {
         DriftSqlType.double,
         data['${effectivePrefix}opening_stock'],
       )!,
+      openingCost: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}opening_cost'],
+      ),
       lowStockAlert: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}low_stock_alert'],
@@ -1320,6 +1394,11 @@ class Item extends DataClass implements Insertable<Item> {
   final String code;
   final String hsn;
   final String unit;
+
+  /// A bigger unit the item is also bought or sold in, and how many of
+  /// [unit] are in one: BOX and 12. Empty and 0 without one.
+  final String secondUnit;
+  final double secondUnitSize;
   final String category;
   final double salePrice;
   final bool salePriceInclTax;
@@ -1328,6 +1407,10 @@ class Item extends DataClass implements Insertable<Item> {
   final double mrp;
   final double taxRate;
   final double openingStock;
+
+  /// What one unit of the opening stock cost. Kept when the purchase price
+  /// changes; null until then, when the purchase price is the cost.
+  final double? openingCost;
   final double lowStockAlert;
   final String description;
   final bool isActive;
@@ -1339,6 +1422,8 @@ class Item extends DataClass implements Insertable<Item> {
     required this.code,
     required this.hsn,
     required this.unit,
+    required this.secondUnit,
+    required this.secondUnitSize,
     required this.category,
     required this.salePrice,
     required this.salePriceInclTax,
@@ -1347,6 +1432,7 @@ class Item extends DataClass implements Insertable<Item> {
     required this.mrp,
     required this.taxRate,
     required this.openingStock,
+    this.openingCost,
     required this.lowStockAlert,
     required this.description,
     required this.isActive,
@@ -1361,6 +1447,8 @@ class Item extends DataClass implements Insertable<Item> {
     map['code'] = Variable<String>(code);
     map['hsn'] = Variable<String>(hsn);
     map['unit'] = Variable<String>(unit);
+    map['second_unit'] = Variable<String>(secondUnit);
+    map['second_unit_size'] = Variable<double>(secondUnitSize);
     map['category'] = Variable<String>(category);
     map['sale_price'] = Variable<double>(salePrice);
     map['sale_price_incl_tax'] = Variable<bool>(salePriceInclTax);
@@ -1369,6 +1457,9 @@ class Item extends DataClass implements Insertable<Item> {
     map['mrp'] = Variable<double>(mrp);
     map['tax_rate'] = Variable<double>(taxRate);
     map['opening_stock'] = Variable<double>(openingStock);
+    if (!nullToAbsent || openingCost != null) {
+      map['opening_cost'] = Variable<double>(openingCost);
+    }
     map['low_stock_alert'] = Variable<double>(lowStockAlert);
     map['description'] = Variable<String>(description);
     map['is_active'] = Variable<bool>(isActive);
@@ -1384,6 +1475,8 @@ class Item extends DataClass implements Insertable<Item> {
       code: Value(code),
       hsn: Value(hsn),
       unit: Value(unit),
+      secondUnit: Value(secondUnit),
+      secondUnitSize: Value(secondUnitSize),
       category: Value(category),
       salePrice: Value(salePrice),
       salePriceInclTax: Value(salePriceInclTax),
@@ -1392,6 +1485,9 @@ class Item extends DataClass implements Insertable<Item> {
       mrp: Value(mrp),
       taxRate: Value(taxRate),
       openingStock: Value(openingStock),
+      openingCost: openingCost == null && nullToAbsent
+          ? const Value.absent()
+          : Value(openingCost),
       lowStockAlert: Value(lowStockAlert),
       description: Value(description),
       isActive: Value(isActive),
@@ -1411,6 +1507,8 @@ class Item extends DataClass implements Insertable<Item> {
       code: serializer.fromJson<String>(json['code']),
       hsn: serializer.fromJson<String>(json['hsn']),
       unit: serializer.fromJson<String>(json['unit']),
+      secondUnit: serializer.fromJson<String>(json['secondUnit']),
+      secondUnitSize: serializer.fromJson<double>(json['secondUnitSize']),
       category: serializer.fromJson<String>(json['category']),
       salePrice: serializer.fromJson<double>(json['salePrice']),
       salePriceInclTax: serializer.fromJson<bool>(json['salePriceInclTax']),
@@ -1421,6 +1519,7 @@ class Item extends DataClass implements Insertable<Item> {
       mrp: serializer.fromJson<double>(json['mrp']),
       taxRate: serializer.fromJson<double>(json['taxRate']),
       openingStock: serializer.fromJson<double>(json['openingStock']),
+      openingCost: serializer.fromJson<double?>(json['openingCost']),
       lowStockAlert: serializer.fromJson<double>(json['lowStockAlert']),
       description: serializer.fromJson<String>(json['description']),
       isActive: serializer.fromJson<bool>(json['isActive']),
@@ -1437,6 +1536,8 @@ class Item extends DataClass implements Insertable<Item> {
       'code': serializer.toJson<String>(code),
       'hsn': serializer.toJson<String>(hsn),
       'unit': serializer.toJson<String>(unit),
+      'secondUnit': serializer.toJson<String>(secondUnit),
+      'secondUnitSize': serializer.toJson<double>(secondUnitSize),
       'category': serializer.toJson<String>(category),
       'salePrice': serializer.toJson<double>(salePrice),
       'salePriceInclTax': serializer.toJson<bool>(salePriceInclTax),
@@ -1445,6 +1546,7 @@ class Item extends DataClass implements Insertable<Item> {
       'mrp': serializer.toJson<double>(mrp),
       'taxRate': serializer.toJson<double>(taxRate),
       'openingStock': serializer.toJson<double>(openingStock),
+      'openingCost': serializer.toJson<double?>(openingCost),
       'lowStockAlert': serializer.toJson<double>(lowStockAlert),
       'description': serializer.toJson<String>(description),
       'isActive': serializer.toJson<bool>(isActive),
@@ -1459,6 +1561,8 @@ class Item extends DataClass implements Insertable<Item> {
     String? code,
     String? hsn,
     String? unit,
+    String? secondUnit,
+    double? secondUnitSize,
     String? category,
     double? salePrice,
     bool? salePriceInclTax,
@@ -1467,6 +1571,7 @@ class Item extends DataClass implements Insertable<Item> {
     double? mrp,
     double? taxRate,
     double? openingStock,
+    Value<double?> openingCost = const Value.absent(),
     double? lowStockAlert,
     String? description,
     bool? isActive,
@@ -1478,6 +1583,8 @@ class Item extends DataClass implements Insertable<Item> {
     code: code ?? this.code,
     hsn: hsn ?? this.hsn,
     unit: unit ?? this.unit,
+    secondUnit: secondUnit ?? this.secondUnit,
+    secondUnitSize: secondUnitSize ?? this.secondUnitSize,
     category: category ?? this.category,
     salePrice: salePrice ?? this.salePrice,
     salePriceInclTax: salePriceInclTax ?? this.salePriceInclTax,
@@ -1486,6 +1593,7 @@ class Item extends DataClass implements Insertable<Item> {
     mrp: mrp ?? this.mrp,
     taxRate: taxRate ?? this.taxRate,
     openingStock: openingStock ?? this.openingStock,
+    openingCost: openingCost.present ? openingCost.value : this.openingCost,
     lowStockAlert: lowStockAlert ?? this.lowStockAlert,
     description: description ?? this.description,
     isActive: isActive ?? this.isActive,
@@ -1499,6 +1607,12 @@ class Item extends DataClass implements Insertable<Item> {
       code: data.code.present ? data.code.value : this.code,
       hsn: data.hsn.present ? data.hsn.value : this.hsn,
       unit: data.unit.present ? data.unit.value : this.unit,
+      secondUnit: data.secondUnit.present
+          ? data.secondUnit.value
+          : this.secondUnit,
+      secondUnitSize: data.secondUnitSize.present
+          ? data.secondUnitSize.value
+          : this.secondUnitSize,
       category: data.category.present ? data.category.value : this.category,
       salePrice: data.salePrice.present ? data.salePrice.value : this.salePrice,
       salePriceInclTax: data.salePriceInclTax.present
@@ -1515,6 +1629,9 @@ class Item extends DataClass implements Insertable<Item> {
       openingStock: data.openingStock.present
           ? data.openingStock.value
           : this.openingStock,
+      openingCost: data.openingCost.present
+          ? data.openingCost.value
+          : this.openingCost,
       lowStockAlert: data.lowStockAlert.present
           ? data.lowStockAlert.value
           : this.lowStockAlert,
@@ -1535,6 +1652,8 @@ class Item extends DataClass implements Insertable<Item> {
           ..write('code: $code, ')
           ..write('hsn: $hsn, ')
           ..write('unit: $unit, ')
+          ..write('secondUnit: $secondUnit, ')
+          ..write('secondUnitSize: $secondUnitSize, ')
           ..write('category: $category, ')
           ..write('salePrice: $salePrice, ')
           ..write('salePriceInclTax: $salePriceInclTax, ')
@@ -1543,6 +1662,7 @@ class Item extends DataClass implements Insertable<Item> {
           ..write('mrp: $mrp, ')
           ..write('taxRate: $taxRate, ')
           ..write('openingStock: $openingStock, ')
+          ..write('openingCost: $openingCost, ')
           ..write('lowStockAlert: $lowStockAlert, ')
           ..write('description: $description, ')
           ..write('isActive: $isActive, ')
@@ -1552,13 +1672,15 @@ class Item extends DataClass implements Insertable<Item> {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     name,
     itemType,
     code,
     hsn,
     unit,
+    secondUnit,
+    secondUnitSize,
     category,
     salePrice,
     salePriceInclTax,
@@ -1567,11 +1689,12 @@ class Item extends DataClass implements Insertable<Item> {
     mrp,
     taxRate,
     openingStock,
+    openingCost,
     lowStockAlert,
     description,
     isActive,
     createdAt,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1582,6 +1705,8 @@ class Item extends DataClass implements Insertable<Item> {
           other.code == this.code &&
           other.hsn == this.hsn &&
           other.unit == this.unit &&
+          other.secondUnit == this.secondUnit &&
+          other.secondUnitSize == this.secondUnitSize &&
           other.category == this.category &&
           other.salePrice == this.salePrice &&
           other.salePriceInclTax == this.salePriceInclTax &&
@@ -1590,6 +1715,7 @@ class Item extends DataClass implements Insertable<Item> {
           other.mrp == this.mrp &&
           other.taxRate == this.taxRate &&
           other.openingStock == this.openingStock &&
+          other.openingCost == this.openingCost &&
           other.lowStockAlert == this.lowStockAlert &&
           other.description == this.description &&
           other.isActive == this.isActive &&
@@ -1603,6 +1729,8 @@ class ItemsCompanion extends UpdateCompanion<Item> {
   final Value<String> code;
   final Value<String> hsn;
   final Value<String> unit;
+  final Value<String> secondUnit;
+  final Value<double> secondUnitSize;
   final Value<String> category;
   final Value<double> salePrice;
   final Value<bool> salePriceInclTax;
@@ -1611,6 +1739,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
   final Value<double> mrp;
   final Value<double> taxRate;
   final Value<double> openingStock;
+  final Value<double?> openingCost;
   final Value<double> lowStockAlert;
   final Value<String> description;
   final Value<bool> isActive;
@@ -1622,6 +1751,8 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     this.code = const Value.absent(),
     this.hsn = const Value.absent(),
     this.unit = const Value.absent(),
+    this.secondUnit = const Value.absent(),
+    this.secondUnitSize = const Value.absent(),
     this.category = const Value.absent(),
     this.salePrice = const Value.absent(),
     this.salePriceInclTax = const Value.absent(),
@@ -1630,6 +1761,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     this.mrp = const Value.absent(),
     this.taxRate = const Value.absent(),
     this.openingStock = const Value.absent(),
+    this.openingCost = const Value.absent(),
     this.lowStockAlert = const Value.absent(),
     this.description = const Value.absent(),
     this.isActive = const Value.absent(),
@@ -1642,6 +1774,8 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     this.code = const Value.absent(),
     this.hsn = const Value.absent(),
     this.unit = const Value.absent(),
+    this.secondUnit = const Value.absent(),
+    this.secondUnitSize = const Value.absent(),
     this.category = const Value.absent(),
     this.salePrice = const Value.absent(),
     this.salePriceInclTax = const Value.absent(),
@@ -1650,6 +1784,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     this.mrp = const Value.absent(),
     this.taxRate = const Value.absent(),
     this.openingStock = const Value.absent(),
+    this.openingCost = const Value.absent(),
     this.lowStockAlert = const Value.absent(),
     this.description = const Value.absent(),
     this.isActive = const Value.absent(),
@@ -1662,6 +1797,8 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     Expression<String>? code,
     Expression<String>? hsn,
     Expression<String>? unit,
+    Expression<String>? secondUnit,
+    Expression<double>? secondUnitSize,
     Expression<String>? category,
     Expression<double>? salePrice,
     Expression<bool>? salePriceInclTax,
@@ -1670,6 +1807,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     Expression<double>? mrp,
     Expression<double>? taxRate,
     Expression<double>? openingStock,
+    Expression<double>? openingCost,
     Expression<double>? lowStockAlert,
     Expression<String>? description,
     Expression<bool>? isActive,
@@ -1682,6 +1820,8 @@ class ItemsCompanion extends UpdateCompanion<Item> {
       if (code != null) 'code': code,
       if (hsn != null) 'hsn': hsn,
       if (unit != null) 'unit': unit,
+      if (secondUnit != null) 'second_unit': secondUnit,
+      if (secondUnitSize != null) 'second_unit_size': secondUnitSize,
       if (category != null) 'category': category,
       if (salePrice != null) 'sale_price': salePrice,
       if (salePriceInclTax != null) 'sale_price_incl_tax': salePriceInclTax,
@@ -1691,6 +1831,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
       if (mrp != null) 'mrp': mrp,
       if (taxRate != null) 'tax_rate': taxRate,
       if (openingStock != null) 'opening_stock': openingStock,
+      if (openingCost != null) 'opening_cost': openingCost,
       if (lowStockAlert != null) 'low_stock_alert': lowStockAlert,
       if (description != null) 'description': description,
       if (isActive != null) 'is_active': isActive,
@@ -1705,6 +1846,8 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     Value<String>? code,
     Value<String>? hsn,
     Value<String>? unit,
+    Value<String>? secondUnit,
+    Value<double>? secondUnitSize,
     Value<String>? category,
     Value<double>? salePrice,
     Value<bool>? salePriceInclTax,
@@ -1713,6 +1856,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     Value<double>? mrp,
     Value<double>? taxRate,
     Value<double>? openingStock,
+    Value<double?>? openingCost,
     Value<double>? lowStockAlert,
     Value<String>? description,
     Value<bool>? isActive,
@@ -1725,6 +1869,8 @@ class ItemsCompanion extends UpdateCompanion<Item> {
       code: code ?? this.code,
       hsn: hsn ?? this.hsn,
       unit: unit ?? this.unit,
+      secondUnit: secondUnit ?? this.secondUnit,
+      secondUnitSize: secondUnitSize ?? this.secondUnitSize,
       category: category ?? this.category,
       salePrice: salePrice ?? this.salePrice,
       salePriceInclTax: salePriceInclTax ?? this.salePriceInclTax,
@@ -1733,6 +1879,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
       mrp: mrp ?? this.mrp,
       taxRate: taxRate ?? this.taxRate,
       openingStock: openingStock ?? this.openingStock,
+      openingCost: openingCost ?? this.openingCost,
       lowStockAlert: lowStockAlert ?? this.lowStockAlert,
       description: description ?? this.description,
       isActive: isActive ?? this.isActive,
@@ -1761,6 +1908,12 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     if (unit.present) {
       map['unit'] = Variable<String>(unit.value);
     }
+    if (secondUnit.present) {
+      map['second_unit'] = Variable<String>(secondUnit.value);
+    }
+    if (secondUnitSize.present) {
+      map['second_unit_size'] = Variable<double>(secondUnitSize.value);
+    }
     if (category.present) {
       map['category'] = Variable<String>(category.value);
     }
@@ -1787,6 +1940,9 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     if (openingStock.present) {
       map['opening_stock'] = Variable<double>(openingStock.value);
     }
+    if (openingCost.present) {
+      map['opening_cost'] = Variable<double>(openingCost.value);
+    }
     if (lowStockAlert.present) {
       map['low_stock_alert'] = Variable<double>(lowStockAlert.value);
     }
@@ -1811,6 +1967,8 @@ class ItemsCompanion extends UpdateCompanion<Item> {
           ..write('code: $code, ')
           ..write('hsn: $hsn, ')
           ..write('unit: $unit, ')
+          ..write('secondUnit: $secondUnit, ')
+          ..write('secondUnitSize: $secondUnitSize, ')
           ..write('category: $category, ')
           ..write('salePrice: $salePrice, ')
           ..write('salePriceInclTax: $salePriceInclTax, ')
@@ -1819,6 +1977,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
           ..write('mrp: $mrp, ')
           ..write('taxRate: $taxRate, ')
           ..write('openingStock: $openingStock, ')
+          ..write('openingCost: $openingCost, ')
           ..write('lowStockAlert: $lowStockAlert, ')
           ..write('description: $description, ')
           ..write('isActive: $isActive, ')
@@ -4258,6 +4417,18 @@ class $TxnLinesTable extends TxnLines with TableInfo<$TxnLinesTable, TxnLine> {
     requiredDuringInsert: false,
     defaultValue: const Constant(1),
   );
+  static const VerificationMeta _unitFactorMeta = const VerificationMeta(
+    'unitFactor',
+  );
+  @override
+  late final GeneratedColumn<double> unitFactor = GeneratedColumn<double>(
+    'unit_factor',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
   static const VerificationMeta _rateMeta = const VerificationMeta('rate');
   @override
   late final GeneratedColumn<double> rate = GeneratedColumn<double>(
@@ -4393,6 +4564,7 @@ class $TxnLinesTable extends TxnLines with TableInfo<$TxnLinesTable, TxnLine> {
     hsn,
     unit,
     qty,
+    unitFactor,
     rate,
     discountPercent,
     discount,
@@ -4473,6 +4645,12 @@ class $TxnLinesTable extends TxnLines with TableInfo<$TxnLinesTable, TxnLine> {
       context.handle(
         _qtyMeta,
         qty.isAcceptableOrUnknown(data['qty']!, _qtyMeta),
+      );
+    }
+    if (data.containsKey('unit_factor')) {
+      context.handle(
+        _unitFactorMeta,
+        unitFactor.isAcceptableOrUnknown(data['unit_factor']!, _unitFactorMeta),
       );
     }
     if (data.containsKey('rate')) {
@@ -4592,6 +4770,10 @@ class $TxnLinesTable extends TxnLines with TableInfo<$TxnLinesTable, TxnLine> {
         DriftSqlType.double,
         data['${effectivePrefix}qty'],
       )!,
+      unitFactor: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}unit_factor'],
+      )!,
       rate: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}rate'],
@@ -4655,6 +4837,10 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
   final String hsn;
   final String unit;
   final double qty;
+
+  /// How many of the item's own unit are in one [unit] of this line: 12 for
+  /// a BOX of 12 PCS. Stock moves by [qty] times this.
+  final double unitFactor;
   final double rate;
   final double discountPercent;
   final double discount;
@@ -4680,6 +4866,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
     required this.hsn,
     required this.unit,
     required this.qty,
+    required this.unitFactor,
     required this.rate,
     required this.discountPercent,
     required this.discount,
@@ -4706,6 +4893,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
     map['hsn'] = Variable<String>(hsn);
     map['unit'] = Variable<String>(unit);
     map['qty'] = Variable<double>(qty);
+    map['unit_factor'] = Variable<double>(unitFactor);
     map['rate'] = Variable<double>(rate);
     map['discount_percent'] = Variable<double>(discountPercent);
     map['discount'] = Variable<double>(discount);
@@ -4735,6 +4923,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
       hsn: Value(hsn),
       unit: Value(unit),
       qty: Value(qty),
+      unitFactor: Value(unitFactor),
       rate: Value(rate),
       discountPercent: Value(discountPercent),
       discount: Value(discount),
@@ -4766,6 +4955,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
       hsn: serializer.fromJson<String>(json['hsn']),
       unit: serializer.fromJson<String>(json['unit']),
       qty: serializer.fromJson<double>(json['qty']),
+      unitFactor: serializer.fromJson<double>(json['unitFactor']),
       rate: serializer.fromJson<double>(json['rate']),
       discountPercent: serializer.fromJson<double>(json['discountPercent']),
       discount: serializer.fromJson<double>(json['discount']),
@@ -4792,6 +4982,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
       'hsn': serializer.toJson<String>(hsn),
       'unit': serializer.toJson<String>(unit),
       'qty': serializer.toJson<double>(qty),
+      'unitFactor': serializer.toJson<double>(unitFactor),
       'rate': serializer.toJson<double>(rate),
       'discountPercent': serializer.toJson<double>(discountPercent),
       'discount': serializer.toJson<double>(discount),
@@ -4816,6 +5007,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
     String? hsn,
     String? unit,
     double? qty,
+    double? unitFactor,
     double? rate,
     double? discountPercent,
     double? discount,
@@ -4837,6 +5029,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
     hsn: hsn ?? this.hsn,
     unit: unit ?? this.unit,
     qty: qty ?? this.qty,
+    unitFactor: unitFactor ?? this.unitFactor,
     rate: rate ?? this.rate,
     discountPercent: discountPercent ?? this.discountPercent,
     discount: discount ?? this.discount,
@@ -4862,6 +5055,9 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
       hsn: data.hsn.present ? data.hsn.value : this.hsn,
       unit: data.unit.present ? data.unit.value : this.unit,
       qty: data.qty.present ? data.qty.value : this.qty,
+      unitFactor: data.unitFactor.present
+          ? data.unitFactor.value
+          : this.unitFactor,
       rate: data.rate.present ? data.rate.value : this.rate,
       discountPercent: data.discountPercent.present
           ? data.discountPercent.value
@@ -4892,6 +5088,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
           ..write('hsn: $hsn, ')
           ..write('unit: $unit, ')
           ..write('qty: $qty, ')
+          ..write('unitFactor: $unitFactor, ')
           ..write('rate: $rate, ')
           ..write('discountPercent: $discountPercent, ')
           ..write('discount: $discount, ')
@@ -4908,7 +5105,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     txnId,
     itemId,
@@ -4918,6 +5115,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
     hsn,
     unit,
     qty,
+    unitFactor,
     rate,
     discountPercent,
     discount,
@@ -4929,7 +5127,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
     igst,
     total,
     unitCost,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -4943,6 +5141,7 @@ class TxnLine extends DataClass implements Insertable<TxnLine> {
           other.hsn == this.hsn &&
           other.unit == this.unit &&
           other.qty == this.qty &&
+          other.unitFactor == this.unitFactor &&
           other.rate == this.rate &&
           other.discountPercent == this.discountPercent &&
           other.discount == this.discount &&
@@ -4966,6 +5165,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
   final Value<String> hsn;
   final Value<String> unit;
   final Value<double> qty;
+  final Value<double> unitFactor;
   final Value<double> rate;
   final Value<double> discountPercent;
   final Value<double> discount;
@@ -4987,6 +5187,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
     this.hsn = const Value.absent(),
     this.unit = const Value.absent(),
     this.qty = const Value.absent(),
+    this.unitFactor = const Value.absent(),
     this.rate = const Value.absent(),
     this.discountPercent = const Value.absent(),
     this.discount = const Value.absent(),
@@ -5009,6 +5210,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
     this.hsn = const Value.absent(),
     this.unit = const Value.absent(),
     this.qty = const Value.absent(),
+    this.unitFactor = const Value.absent(),
     this.rate = const Value.absent(),
     this.discountPercent = const Value.absent(),
     this.discount = const Value.absent(),
@@ -5032,6 +5234,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
     Expression<String>? hsn,
     Expression<String>? unit,
     Expression<double>? qty,
+    Expression<double>? unitFactor,
     Expression<double>? rate,
     Expression<double>? discountPercent,
     Expression<double>? discount,
@@ -5054,6 +5257,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
       if (hsn != null) 'hsn': hsn,
       if (unit != null) 'unit': unit,
       if (qty != null) 'qty': qty,
+      if (unitFactor != null) 'unit_factor': unitFactor,
       if (rate != null) 'rate': rate,
       if (discountPercent != null) 'discount_percent': discountPercent,
       if (discount != null) 'discount': discount,
@@ -5078,6 +5282,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
     Value<String>? hsn,
     Value<String>? unit,
     Value<double>? qty,
+    Value<double>? unitFactor,
     Value<double>? rate,
     Value<double>? discountPercent,
     Value<double>? discount,
@@ -5100,6 +5305,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
       hsn: hsn ?? this.hsn,
       unit: unit ?? this.unit,
       qty: qty ?? this.qty,
+      unitFactor: unitFactor ?? this.unitFactor,
       rate: rate ?? this.rate,
       discountPercent: discountPercent ?? this.discountPercent,
       discount: discount ?? this.discount,
@@ -5143,6 +5349,9 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
     }
     if (qty.present) {
       map['qty'] = Variable<double>(qty.value);
+    }
+    if (unitFactor.present) {
+      map['unit_factor'] = Variable<double>(unitFactor.value);
     }
     if (rate.present) {
       map['rate'] = Variable<double>(rate.value);
@@ -5192,6 +5401,7 @@ class TxnLinesCompanion extends UpdateCompanion<TxnLine> {
           ..write('hsn: $hsn, ')
           ..write('unit: $unit, ')
           ..write('qty: $qty, ')
+          ..write('unitFactor: $unitFactor, ')
           ..write('rate: $rate, ')
           ..write('discountPercent: $discountPercent, ')
           ..write('discount: $discount, ')

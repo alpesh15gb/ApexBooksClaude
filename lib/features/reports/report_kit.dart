@@ -7,12 +7,14 @@ import '../../core/format.dart';
 import '../../data/business.dart';
 import '../../data/db.dart';
 import '../../data/gst_filing.dart';
+import '../../data/item_costs.dart';
 import '../../data/providers.dart';
 import '../../pdf/pdf_actions.dart';
 import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import '../../widgets/period.dart';
 import 'report_pdf.dart';
+import 'reports_screen.dart' show ReportDef, reportCatalog;
 
 /// Everything a report needs, loaded together.
 class ReportData {
@@ -24,6 +26,13 @@ class ReportData {
 
   /// Stock changes made by hand.
   final List<StockAdjustment> adjustments;
+
+  /// What the goods cost, from the bills they came on.
+  late final ItemCosts costs = costsUntil(null);
+
+  /// The same at the end of [day].
+  ItemCosts costsUntil(DateTime? day) => ItemCosts.fromBooks(books.txns, lines, books.allItems,
+      registered: business.isGstRegistered, adjustments: adjustments, until: day);
 }
 
 final reportDataProvider = FutureProvider<ReportData>((ref) async => ReportData(
@@ -223,7 +232,7 @@ class _ReportPageState extends ConsumerState<ReportPage> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(widget.title, style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+            ReportSwitcher(title: widget.title),
             Text(widget.usePeriod ? _period.rangeText : 'As on ${dateFmt(_asOn)}',
                 style: context.tt.bodySmall),
           ],
@@ -287,6 +296,56 @@ class _ReportPageState extends ConsumerState<ReportPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The report's name; a click lists the other reports, to go straight from
+/// one to the next.
+class ReportSwitcher extends StatelessWidget {
+  const ReportSwitcher({super.key, required this.title});
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = Text(title, style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w700));
+    final nav = Navigator.of(context);
+    if (!nav.canPop()) return name;
+    final groups = {for (final r in reportCatalog) r.group};
+    return PopupMenuButton<ReportDef>(
+      key: const Key('report-switch'),
+      tooltip: 'Other reports',
+      position: PopupMenuPosition.under,
+      constraints: const BoxConstraints(minWidth: 280, maxHeight: 520),
+      onSelected: (r) {
+        nav.pop();
+        r.open(nav.context);
+      },
+      itemBuilder: (context) => [
+        for (final g in groups) ...[
+          PopupMenuItem(
+            enabled: false,
+            height: 32,
+            child: Text(g, style: context.tt.labelSmall?.copyWith(color: context.cs.onSurfaceVariant)),
+          ),
+          for (final r in reportCatalog.where((r) => r.group == g))
+            PopupMenuItem(
+              value: r,
+              height: 40,
+              child: Row(children: [
+                Icon(r.icon, size: 18, color: r.color),
+                const SizedBox(width: Space.md),
+                Text(r.title,
+                    style: context.tt.bodyMedium
+                        ?.copyWith(fontWeight: r.title == title ? FontWeight.w800 : FontWeight.w500)),
+              ]),
+            ),
+        ],
+      ],
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(child: name),
+        const Icon(Icons.arrow_drop_down_rounded),
+      ]),
     );
   }
 }

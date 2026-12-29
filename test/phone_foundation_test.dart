@@ -74,9 +74,9 @@ void main() {
     await seed(db);
     await pumpForm(tester, db, const TxnFormScreen(type: TxnType.saleInvoice));
 
-    // Phone layout: one column, no desktop grid or credit/cash toggle.
+    // Phone layout: one column, no desktop grid.
     expect(find.text('New sale'), findsOneWidget);
-    expect(find.byKey(const Key('credit-cash')), findsNothing);
+    expect(tester.widget<Switch>(find.byKey(const Key('credit-cash'))).value, isFalse);
     expect(find.byKey(const Key('add-row')), findsNothing);
     expect(find.byType(PhoneActionBar), findsOneWidget);
 
@@ -85,7 +85,7 @@ void main() {
     await tester.tap(find.text('Kaveri Stores').last);
     await tester.pumpAndSettle();
     expect(find.text('Kaveri Stores'), findsOneWidget);
-    expect(find.text('Other state: IGST applies'), findsOneWidget);
+    expect(find.text('IGST applies'), findsOneWidget);
 
     // One bottle from the item sheet: 500 + 18% = 590.
     await tapKey(tester, 'add-items');

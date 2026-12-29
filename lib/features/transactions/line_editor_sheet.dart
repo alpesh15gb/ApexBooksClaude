@@ -1,22 +1,30 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../core/gst.dart';
+import '../../data/db.dart';
+import '../../data/providers.dart';
+import '../../ui/ui.dart';
 import '../../widgets/common.dart';
 import 'doc_draft.dart';
 import 'last_rates.dart';
+import 'unit_choice.dart';
 
 /// Result: the edited line, or null to delete when [deleted] is true.
 class LineEditResult {
-  LineEditResult(this.line, {this.deleted = false});
+  LineEditResult(this.line, {this.deleted = false, this.another = false});
   final LineDraft? line;
   final bool deleted;
+
+  /// Open the editor again for one more new line.
+  final bool another;
 }
 
 /// [isNew] is a line that isn't on the document yet: closing the editor
 /// leaves it off. [pastRates] are the item's earlier prices for the party.
 Future<LineEditResult?> showLineEditor(BuildContext context, LineDraft line,
-        {required bool interState, bool gst = true, bool isNew = false, Future<List<PastRate>>? pastRates}) =>
+        {required bool interState, bool gst = true, bool isNew = false, bool canAddAnother = false, Future<List<PastRate>>? pastRates}) =>
     showModalBottomSheet<LineEditResult>(
       context: context,
       isScrollControlled: true,
@@ -27,6 +35,7 @@ Future<LineEditResult?> showLineEditor(BuildContext context, LineDraft line,
         interState: interState,
         gst: gst,
         isNew: isNew || line.name.isEmpty,
+        canAddAnother: canAddAnother,
         pastRates: pastRates,
       ),
     );
@@ -37,10 +46,12 @@ class _LineEditor extends StatefulWidget {
     required this.interState,
     required this.gst,
     required this.isNew,
+    required this.canAddAnother,
     required this.pastRates,
   });
 
   final bool isNew;
+  final bool canAddAnother;
   final Future<List<PastRate>>? pastRates;
 
   /// Off for a business that isn't registered for GST.
@@ -59,7 +70,6 @@ class _LineEditorState extends State<_LineEditor> {
   late final _disc = TextEditingController(text: numInput(widget.line.discountPercent));
   late final _discAmt = TextEditingController();
   late final _hsn = TextEditingController(text: widget.line.hsn);
-  late final _unit = TextEditingController(text: widget.line.unit);
   late final _desc = TextEditingController(text: widget.line.description);
 
 
@@ -73,7 +83,7 @@ class _LineEditorState extends State<_LineEditor> {
 
   @override
   void dispose() {
-    for (final c in [_name, _qty, _rate, _disc, _discAmt, _hsn, _unit, _desc]) {
+    for (final c in [_name, _qty, _rate, _disc, _discAmt, _hsn, _desc]) {
       c.dispose();
     }
     super.dispose();
@@ -100,6 +110,24 @@ class _LineEditorState extends State<_LineEditor> {
     _rate.text = numInput(rate);
   }
 
+  Future<void> _pickUnit() async {
+    final id = l.itemId;
+    Item? item;
+    if (id != null) {
+      item = ProviderScope.containerOf(context, listen: false).read(snapshotProvider).value?.itemById[id];
+    }
+    final u = await showChoiceSheet<String>(context, title: 'Unit', selected: l.unit, options: [
+      for (final u in unitChoices(item, l.unit))
+        ChoiceOption(u, u,
+            subtitle: item != null && u == item.secondUnit && item.secondUnitSize > 0
+                ? '1 $u is ${qtyFmt(item.secondUnitSize)} ${item.unit}'
+                : null),
+    ]);
+    if (u == null || !mounted) return;
+    if (!await changeLineUnit(context, l, u) || !mounted) return;
+    _edit(() => _rate.text = numInput(l.rate));
+  }
+
   Widget _pastRates(BuildContext context) => FutureBuilder(
         future: widget.pastRates,
         builder: (context, s) {
@@ -123,6 +151,14 @@ class _LineEditorState extends State<_LineEditor> {
           );
         },
       );
+
+  void _finish({bool another = false}) {
+    if (l.name.isEmpty || l.qty <= 0) {
+      showSnack(context, 'Enter a name and a quantity above zero');
+      return;
+    }
+    Navigator.pop(context, LineEditResult(l, another: another));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -158,11 +194,16 @@ class _LineEditorState extends State<_LineEditor> {
                   ),
                   const SizedBox(width: 12),
                   SizedBox(
-                    width: 90,
-                    child: TextField(
-                      controller: _unit,
-                      decoration: const InputDecoration(labelText: 'Unit'),
-                      onChanged: (v) => l.unit = v.trim(),
+                    width: 112,
+                    child: InkWell(
+                      key: const Key('line-unit'),
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: _pickUnit,
+                      child: InputDecorator(
+                        decoration: const InputDecoration(
+                            labelText: 'Unit', suffixIcon: Icon(Icons.arrow_drop_down_rounded)),
+                        child: Text(l.unit.isEmpty ? 'None' : l.unit, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
                     ),
                   ),
                 ],
@@ -289,24 +330,31 @@ class _LineEditorState extends State<_LineEditor> {
           child: Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton.icon(
-                      icon: Icon(widget.isNew ? Icons.close_rounded : Icons.delete_outline),
-                      label: Text(widget.isNew ? 'Cancel' : 'Remove'),
-                      onPressed: () => widget.isNew
-                          ? Navigator.pop(context)
-                          : Navigator.pop(context, LineEditResult(null, deleted: true)),
-                    ),
+                    child: widget.canAddAnother
+                        ? TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))
+                        : OutlinedButton.icon(
+                            icon: Icon(widget.isNew ? Icons.close_rounded : Icons.delete_outline),
+                            label: Text(widget.isNew ? 'Cancel' : 'Remove'),
+                            onPressed: () => widget.isNew
+                                ? Navigator.pop(context)
+                                : Navigator.pop(context, LineEditResult(null, deleted: true)),
+                          ),
                   ),
-                  const SizedBox(width: 12),
+                  if (widget.canAddAnother) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton(
+                        key: const Key('line-another'),
+                        style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
+                        onPressed: () => _finish(another: true),
+                        child: const FittedBox(fit: BoxFit.scaleDown, child: Text('Add another')),
+                      ),
+                    ),
+                  ],
+                  SizedBox(width: widget.canAddAnother ? 8 : 12),
                   Expanded(
                     child: FilledButton(
-                      onPressed: () {
-                        if (l.name.isEmpty || l.qty <= 0) {
-                          showSnack(context, 'Enter a name and a quantity above zero');
-                          return;
-                        }
-                        Navigator.pop(context, LineEditResult(l));
-                      },
+                      onPressed: _finish,
                       child: const Text('Done'),
                     ),
                   ),

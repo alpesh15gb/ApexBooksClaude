@@ -93,15 +93,23 @@ LineCalc calcLine(LineInput l, {required bool interState}) {
         sgst: 0,
         igst: tax);
   }
-  final half = round2(tax / 2);
+  // When the total is what was agreed (a price with GST, or one worked back
+  // from an amount), the odd paisa goes to the taxable value. Otherwise each
+  // half is its own rate of the taxable value: 9% and 9%, not half of 18%.
+  final agreed = inclusive || _isFineRate(l.rate);
+  final half = agreed ? halfTax(tax) : round2(taxable * l.taxRate / 200);
+  if (agreed) taxable = round2(taxable + tax - 2 * half);
   return LineCalc(
       gross: gross,
       discount: discount,
       taxable: taxable,
       cgst: half,
-      sgst: round2(tax - half),
+      sgst: half,
       igst: 0);
 }
+
+/// CGST, and SGST, of [tax]: always the same amount, as the law has it.
+double halfTax(double tax) => round2(tax / 2);
 
 /// A line's [discount] without the GST inside it, so that subtotal less
 /// discount is the taxable amount.

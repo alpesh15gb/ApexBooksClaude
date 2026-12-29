@@ -17,6 +17,7 @@ TxnWithLines sampleDocument(BusinessProfile b, {String prefix = 'INV-'}) {
     final taxable = qty * rate;
     final half = (taxable * gst / 200 * 100).roundToDouble() / 100;
     return TxnLine(
+      unitFactor: 1,
       id: i,
       txnId: 0,
       sortOrder: i,

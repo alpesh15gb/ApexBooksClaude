@@ -5,6 +5,7 @@ import '../core/gstin.dart';
 import '../core/indian_states.dart';
 import 'books.dart';
 import 'db.dart';
+import 'item_costs.dart';
 import 'txn_type.dart';
 
 /// Tax amounts for a group of supplies.
@@ -530,16 +531,10 @@ double purchaseCostExTax(Item i) => i.purchasePriceInclTax && i.taxRate > 0
     ? i.purchasePrice / (1 + i.taxRate / 100)
     : i.purchasePrice;
 
-/// What a unit cost when [l] was sold, or its price today on lines saved
-/// before the cost was kept. Null when neither is known.
-double? soldCostOf(TxnLine l, Item i, {required bool registered}) {
-  final c = l.unitCost ?? unitCostOf(i, registered: registered);
-  return c > 0 ? c : null;
-}
-
-/// What [items] in stock cost to buy. Stock below zero counts as none.
-double stockValueAtCost(Iterable<Item> items, Map<int, double> stock, {required bool registered}) =>
-    round2(_inStock(items, stock).map((i) => stock[i.id]! * unitCostOf(i, registered: registered)).sum);
+/// What [items] in stock cost to buy, at the average cost of the bills they
+/// came on ([costs]). Stock below zero counts as none.
+double stockValueAtCost(Iterable<Item> items, Map<int, double> stock, ItemCosts costs) =>
+    round2(_inStock(items, stock).map((i) => stock[i.id]! * costs.of(i)).sum);
 
 /// What [items] in stock would sell for. A registered business passes the GST
 /// in the price on, so it is left out.
@@ -558,11 +553,17 @@ final _lossWords =
 /// expired. Other reasons (a recount, own use) are not a loss of the business.
 bool isWriteOff(StockAdjustment a) => a.qty < 0 && _lossWords.hasMatch(a.note);
 
+/// Profit and loss of a period. [costs] says what the goods sold had cost;
+/// without it, it is worked out here, and then [lines] must hold every line in
+/// the books, not only those of the period.
 ProfitLoss buildProfitLoss(List<Txn> txns, List<TxnLine> lines, List<Item> items,
     {required DateTime from,
     required DateTime to,
     bool registered = true,
-    List<StockAdjustment> adjustments = const []}) {
+    List<StockAdjustment> adjustments = const [],
+    ItemCosts? costs}) {
+  final itemCosts =
+      costs ?? ItemCosts.fromBooks(txns, lines, items, registered: registered, adjustments: adjustments);
   final itemById = {for (final i in items) i.id: i};
   final linesByTxn = groupBy(lines, (TxnLine l) => l.txnId);
   var sales = 0.0, returns = 0.0, charges = 0.0, cogs = 0.0, direct = 0.0;
@@ -594,8 +595,8 @@ ProfitLoss buildProfitLoss(List<Txn> txns, List<TxnLine> lines, List<Item> items
         for (final l in linesByTxn[t.id] ?? const <TxnLine>[]) {
           final item = l.itemId == null ? null : itemById[l.itemId];
           if (item != null && item.itemType == 'product') {
-            final cost = soldCostOf(l, item, registered: registered);
-            cogs += sign * l.qty * (cost ?? 0);
+            final cost = itemCosts.ofLine(l, item);
+            cogs += sign * l.stockQty * (cost ?? 0);
             if (cost == null && sign > 0) noCost.add(item.id);
           }
         }
@@ -625,7 +626,7 @@ ProfitLoss buildProfitLoss(List<Txn> txns, List<TxnLine> lines, List<Item> items
   for (final a in adjustments) {
     final item = itemById[a.itemId];
     if (item == null || !isWriteOff(a) || !inRange(a.date, from, to)) continue;
-    lost -= a.qty * unitCostOf(item, registered: registered);
+    lost -= a.qty * itemCosts.ofAdjustment(a, item);
   }
   return ProfitLoss(
     sales: round2(sales),
@@ -668,7 +669,7 @@ Map<int, ItemMovement> itemWiseTotals(List<Txn> txns, List<TxnLine> lines,
     final sign = t.type == main.name ? 1.0 : (t.type == ret.name ? -1.0 : 0.0);
     if (sign == 0) continue;
     final mv = m.putIfAbsent(l.itemId ?? typedInLines, ItemMovement.new);
-    mv.qty += sign * l.qty;
+    mv.qty += sign * l.stockQty;
     mv.amount = round2(mv.amount + sign * l.taxable);
   }
   return m;

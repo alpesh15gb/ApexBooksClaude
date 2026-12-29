@@ -21,7 +21,7 @@ void main() {
     expect(c.gross, 99.99);
     expect(c.discount, 7.5);
     expect(c.taxable, 92.49);
-    expect(c.tax, 16.65);
+    expect((c.cgst, c.sgst, c.tax), (8.32, 8.32, 16.64)); // 9% each
   });
 
   test('a typed line amount is honoured exactly', () {

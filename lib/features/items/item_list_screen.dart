@@ -79,7 +79,8 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
           return r != 0 ? r : (s.stock[a.id] ?? 0).compareTo(s.stock[b.id] ?? 0);
         });
       case _Sort.value:
-        list.sort((a, b) => stockValue([b], s.stock).compareTo(stockValue([a], s.stock)));
+        final costs = ref.watch(itemCostsProvider).value;
+        list.sort((a, b) => stockValue([b], s.stock, costs).compareTo(stockValue([a], s.stock, costs)));
     }
     return list;
   }
@@ -212,7 +213,7 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
       );
     }
     final products = s.items.where((i) => i.itemType == 'product').toList();
-    final value = stockValue(products, s.stock, registered: ref.watch(businessProvider).value?.isGstRegistered ?? true);
+    final value = stockValue(products, s.stock, ref.watch(itemCostsProvider).value);
     final low = products.where((i) => stockState(i, s.stock[i.id] ?? 0) == StockState.low).length;
     final out = products.where((i) => stockState(i, s.stock[i.id] ?? 0) == StockState.out).length;
     final services = s.items.length - products.length;
@@ -331,7 +332,7 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
       ];
     }
     final products = s.items.where((i) => i.itemType == 'product').toList();
-    final value = stockValue(products, s.stock, registered: ref.watch(businessProvider).value?.isGstRegistered ?? true);
+    final value = stockValue(products, s.stock, ref.watch(itemCostsProvider).value);
     final low = products.where((i) => stockState(i, s.stock[i.id] ?? 0) == StockState.low).length;
     final out = products.where((i) => stockState(i, s.stock[i.id] ?? 0) == StockState.out).length;
     final categories = _categories(s);

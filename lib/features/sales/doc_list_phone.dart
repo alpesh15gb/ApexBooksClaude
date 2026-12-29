@@ -135,6 +135,7 @@ class _PhoneDocListState extends ConsumerState<PhoneDocList> {
               showType: type == null,
               onTap: () => openTxn(context, t),
               onLongPress: () => showDocQuickActions(context, ref, t, s.dueOf(t)),
+              onMore: () => showDocQuickActions(context, ref, t, s.dueOf(t)),
             );
           },
         ));

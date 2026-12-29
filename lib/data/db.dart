@@ -43,6 +43,11 @@ class Items extends Table {
   TextColumn get code => text().withDefault(const Constant(''))();
   TextColumn get hsn => text().withDefault(const Constant(''))();
   TextColumn get unit => text().withDefault(const Constant('PCS'))();
+
+  /// A bigger unit the item is also bought or sold in, and how many of
+  /// [unit] are in one: BOX and 12. Empty and 0 without one.
+  TextColumn get secondUnit => text().withDefault(const Constant(''))();
+  RealColumn get secondUnitSize => real().withDefault(const Constant(0))();
   TextColumn get category => text().withDefault(const Constant(''))();
   RealColumn get salePrice => real().withDefault(const Constant(0))();
   BoolColumn get salePriceInclTax => boolean().withDefault(const Constant(false))();
@@ -51,6 +56,10 @@ class Items extends Table {
   RealColumn get mrp => real().withDefault(const Constant(0))();
   RealColumn get taxRate => real().withDefault(const Constant(0))();
   RealColumn get openingStock => real().withDefault(const Constant(0))();
+
+  /// What one unit of the opening stock cost. Kept when the purchase price
+  /// changes; null until then, when the purchase price is the cost.
+  RealColumn get openingCost => real().nullable()();
   RealColumn get lowStockAlert => real().withDefault(const Constant(0))();
   TextColumn get description => text().withDefault(const Constant(''))();
   BoolColumn get isActive => boolean().withDefault(const Constant(true))();
@@ -130,6 +139,10 @@ class TxnLines extends Table {
   TextColumn get hsn => text().withDefault(const Constant(''))();
   TextColumn get unit => text().withDefault(const Constant(''))();
   RealColumn get qty => real().withDefault(const Constant(1))();
+
+  /// How many of the item's own unit are in one [unit] of this line: 12 for
+  /// a BOX of 12 PCS. Stock moves by [qty] times this.
+  RealColumn get unitFactor => real().withDefault(const Constant(1))();
   RealColumn get rate => real().withDefault(const Constant(0))();
   RealColumn get discountPercent => real().withDefault(const Constant(0))();
   RealColumn get discount => real().withDefault(const Constant(0))();
@@ -248,7 +261,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -262,6 +275,12 @@ class AppDatabase extends _$AppDatabase {
             await _addColumn(m, txnLines, txnLines.unitCost);
             await m.createTable(txnHistory);
             await m.createTable(settlements);
+          }
+          if (from < 3) {
+            await _addColumn(m, items, items.secondUnit);
+            await _addColumn(m, items, items.secondUnitSize);
+            await _addColumn(m, items, items.openingCost);
+            await _addColumn(m, txnLines, txnLines.unitFactor);
           }
         },
         beforeOpen: (details) async {

@@ -13,6 +13,7 @@ final insightsProvider = FutureProvider<Insights>((ref) async {
   return buildInsights(
     txns: s.txns,
     lines: lines,
+    costs: await ref.watch(itemCostsProvider.future),
     parties: s.allParties,
     items: s.allItems,
     accounts: s.allAccounts,

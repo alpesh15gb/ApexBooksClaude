@@ -218,6 +218,7 @@ class KeyFigures extends StatelessWidget {
     return AutoGrid(
       minItemWidth: minWidth,
       maxColumns: 4,
+      pairs: true,
       children: [
         StatCard(
           label: 'To collect',
@@ -250,11 +251,11 @@ class KeyFigures extends StatelessWidget {
           color: AppColors.sky,
           trend: [for (final m in six) m.cashBank],
           delta: s.cashBankDelta,
-          caption: 'Net ${s.months.last.net >= 0 ? 'in' : 'out'} ${inrRound(s.months.last.net.abs())} this month',
+          caption: '${inrRound(s.months.last.net.abs())} ${s.months.last.net >= 0 ? 'in' : 'out'} this month',
           onTap: () => goSection(context, AppSection.cashBank),
         ),
         StatCard(
-          label: 'Expenses',
+          label: 'Expenses this month',
           value: inrShort(s.expensesMonth),
           animateValue: s.expensesMonth,
           formatValue: inrShort,
@@ -263,7 +264,7 @@ class KeyFigures extends StatelessWidget {
           trend: [for (final m in six) m.expenses],
           delta: s.expensesDelta,
           goodWhenUp: false,
-          caption: s.expenseByCategory.isEmpty ? 'None this month' : 'This month, most on ${s.expenseByCategory.keys.first}',
+          caption: s.expenseByCategory.isEmpty ? 'None yet' : 'Most on ${s.expenseByCategory.keys.first}',
           onTap: () => push(context, const CategoryReport()),
         ),
       ],

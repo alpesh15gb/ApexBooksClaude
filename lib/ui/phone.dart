@@ -113,6 +113,7 @@ class PhoneListRow extends StatelessWidget {
     this.leading,
     this.onTap,
     this.onLongPress,
+    this.onMore,
     this.divider = true,
   });
 
@@ -131,6 +132,10 @@ class PhoneListRow extends StatelessWidget {
   /// Opens the row's quick actions (see [showActionSheet]).
   final VoidCallback? onLongPress;
 
+  /// Shows a ⋮ button at the end of the row for the same quick actions, so
+  /// they can be found without knowing about the long press.
+  final VoidCallback? onMore;
+
   /// Hairline under the row, inset to the text.
   final bool divider;
 
@@ -138,7 +143,7 @@ class PhoneListRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final muted = context.tt.bodySmall?.copyWith(color: context.cs.onSurfaceVariant, fontSize: 13);
     final row = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: kPhonePad, vertical: 12),
+      padding: EdgeInsets.fromLTRB(kPhonePad, 12, onMore == null ? kPhonePad : 0, 12),
       child: Row(
         children: [
           if (leading != null) ...[leading!, const SizedBox(width: Space.md)],
@@ -154,7 +159,7 @@ class PhoneListRow extends StatelessWidget {
                     Expanded(
                       child: Text(
                         title,
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: context.tt.titleSmall?.copyWith(fontSize: 15, fontWeight: FontWeight.w600),
                       ),
@@ -187,6 +192,12 @@ class PhoneListRow extends StatelessWidget {
               ],
             ),
           ),
+          if (onMore != null)
+            IconButton(
+              tooltip: 'More actions',
+              onPressed: onMore,
+              icon: Icon(Icons.more_vert_rounded, size: 20, color: context.cs.onSurfaceVariant),
+            ),
         ],
       ),
     );
@@ -497,7 +508,8 @@ class PhoneFab extends StatelessWidget {
     onPressed: onPressed,
     backgroundColor: AppColors.brand,
     foregroundColor: Colors.white,
-    elevation: 3,
+    elevation: 0,
+    highlightElevation: 0,
     icon: Icon(icon),
     label: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
   );
@@ -509,8 +521,8 @@ class PhoneFab extends StatelessWidget {
 /// search button turns the bar into a search field. [filterBar] stays
 /// pinned under the bar (put a [FilterDropdownButton] in it), [header]
 /// scrolls away (e.g. a [SummaryStrip]). Content goes in [slivers]; leave
-/// [empty] for when there is nothing to show. The list keeps room at the
-/// bottom so the [fab] never covers the last row.
+/// [empty] for when there is nothing to show. The [fab] sits in a bar under
+/// the list, so it never covers a row.
 class PhoneListScaffold extends StatefulWidget {
   const PhoneListScaffold({
     super.key,
@@ -633,7 +645,7 @@ class _PhoneListScaffoldState extends State<PhoneListScaffold> {
         )
       else ...[
         ...widget.slivers,
-        SliverToBoxAdapter(child: SizedBox(height: widget.fab == null ? Space.xl : 96)),
+        const SliverToBoxAdapter(child: SizedBox(height: Space.xl)),
       ],
     ];
     Widget body = CustomScrollView(
@@ -647,7 +659,26 @@ class _PhoneListScaffoldState extends State<PhoneListScaffold> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _close();
       },
-      child: Scaffold(appBar: appBar, body: body, floatingActionButton: widget.fab),
+      child: Scaffold(
+        appBar: appBar,
+        body: body,
+        // In its own bar under the list, never over a name or an amount.
+        bottomNavigationBar: widget.fab == null
+            ? null
+            : DecoratedBox(
+                decoration: BoxDecoration(
+                  color: context.panel,
+                  border: Border(top: BorderSide(color: context.line, width: 0.8)),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: kPhonePad, vertical: Space.sm),
+                    child: SizedBox(height: kTapTarget, width: double.infinity, child: widget.fab),
+                  ),
+                ),
+              ),
+      ),
     );
   }
 }
@@ -935,6 +966,7 @@ class PhoneTextField extends StatelessWidget {
     super.key,
     required this.label,
     this.controller,
+    this.focusNode,
     this.hint,
     this.keyboardType,
     this.textInputAction,
@@ -955,6 +987,7 @@ class PhoneTextField extends StatelessWidget {
 
   final String label;
   final TextEditingController? controller;
+  final FocusNode? focusNode;
   final String? hint;
   final TextInputType? keyboardType;
   final TextInputAction? textInputAction;
@@ -991,6 +1024,7 @@ class PhoneTextField extends StatelessWidget {
         TextField(
           key: fieldKey,
           controller: controller,
+          focusNode: focusNode,
           keyboardType: keyboardType,
           textInputAction: textInputAction ?? (maxLines == 1 ? TextInputAction.next : TextInputAction.newline),
           onChanged: onChanged,
